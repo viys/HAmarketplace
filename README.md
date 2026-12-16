@@ -41,11 +41,11 @@ Open the repository in your Home Assistant using the button above. Follow the pr
 
 ## Use the Hub
 
-- [User guide (Chinese)](docs/zh-CN/user-guide.zh-CN.md) · Find devices, manage extensions, switch catalog sources, and download diagnostics.
+- [User guide](docs/user-guide.md) · Find devices, manage extensions, switch catalog sources, and download diagnostics.
 
 ## Development
 
-See the [development guide (Chinese)](docs/zh-CN/development.zh-CN.md) for local builds, tests, and catalog checks. The [test index](tests/README.md) lists the Hub test entry points. Extension checks are in [Contributing](CONTRIBUTING.md).
+See the [development guide](docs/development.md) for local builds, tests, and catalog checks. The [test index](tests/README.md) lists the Hub test entry points. Extension checks are in [Contributing](CONTRIBUTING.md).
 
 ## License
 

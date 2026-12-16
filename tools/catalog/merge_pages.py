@@ -16,11 +16,12 @@ import sys
 import time
 from urllib.error import HTTPError
 
-from catalog_sources import download, quirk_artifact
+from catalog_sources import download, pages_relative
 
 
 SKIP_FILES = {"changed.txt", "acceptance.json", "resource-digests.previous.json"}
-SKIP_DIRS = {"preview"}
+SKIP_DIRS = {"preview", "previous-hosted"}
+_HOSTED_FIELDS = (("blueprints", "import_url"), ("quirks", "download_url"), ("dashboard", "download_url"))
 OPTIONAL_FILES = ("catalog.previous.json", "resource-digests.json", "LICENSE")
 
 
@@ -57,16 +58,23 @@ def _required(url: str) -> bytes:
         raise ValueError(f"could not read {url}") from error
 
 
-def _quirk_paths(document: dict) -> list[str]:
-    """List the quirk files one catalog promises to serve."""
-    quirks = document.get("quirks") or {}
-    if not isinstance(quirks, dict):
-        raise ValueError("catalog quirks must be an object")
+def _hosted_paths(document: dict, base: str) -> list[str]:
+    """List the files one catalog serves from this Pages prefix."""
     paths = []
-    for key, entry in quirks.items():
-        if not isinstance(entry, dict) or not isinstance(entry.get("version"), str):
-            raise ValueError(f"invalid quirk entry: {key}")
-        paths.append(quirk_artifact(key, entry))
+    for section, field in _HOSTED_FIELDS:
+        entries = document.get(section) or {}
+        if isinstance(entries, dict):
+            values = list(entries.values())
+        elif isinstance(entries, list):
+            values = entries
+        else:
+            raise ValueError(f"catalog {section} must be an object")
+        for entry in values:
+            if not isinstance(entry, dict):
+                raise ValueError(f"invalid {section} entry")
+            relative = pages_relative(base, entry.get(field))
+            if relative and relative not in paths:
+                paths.append(relative)
     return paths
 
 
@@ -126,7 +134,7 @@ def preserve_prefix(catalog_url: str) -> dict[str, bytes] | None:
             if isinstance(previous, dict):
                 documents.append(previous)
     for item in documents:
-        for relative in _quirk_paths(item):
+        for relative in _hosted_paths(item, base):
             if relative not in files:
                 files[relative] = _required(f"{base}/{relative}")
     return files
@@ -165,6 +173,15 @@ def rollback_files(source: Path) -> dict[str, bytes]:
     if not previous.is_file():
         raise ValueError("no previous snapshot to restore")
     files = read_source(source)
+    previous_root = source / "previous-hosted"
+    if previous_root.is_dir():
+        for path in previous_root.rglob("*"):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(previous_root).as_posix()
+            if ".." in relative.split("/"):
+                raise ValueError(f"unsafe pages path: {relative}")
+            files[relative] = path.read_bytes()
     files["catalog.json"] = previous.read_bytes()
     old_digest = source / "resource-digests.previous.json"
     if old_digest.is_file():
@@ -196,7 +213,7 @@ def verify_published(catalog_url: str, source: Path) -> None:
         raise ValueError("published catalog does not match the accepted snapshot")
     base = catalog_url.removesuffix("/catalog.json")
     document = json.loads(expected)
-    for relative in _quirk_paths(document):
+    for relative in _hosted_paths(document, base):
         if _required(f"{base}/{relative}") != (source / relative).read_bytes():
             raise ValueError(f"published file does not match the accepted snapshot: {relative}")
     digest = source / "resource-digests.json"

@@ -1,5 +1,7 @@
 # Sonoff Device Hub 使用指南
 
+[English](../user-guide.md) · 简体中文
+
 先按 [README](README.zh-CN.md) 安装集成，再用 Home Assistant 管理员账户从侧边栏打开 **Sonoff Device Hub**。下文保留 Hub 当前显示的英文按钮名称。目录的来源和维护方式见 [extensions](README.zh-CN.md#extensions)。
 
 ## 查找设备和扩展

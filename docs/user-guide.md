@@ -1,0 +1,62 @@
+# Sonoff Device Hub user guide
+
+English · [简体中文](zh-CN/user-guide.zh-CN.md)
+
+Install the integration from the [README](../README.md), then open **Sonoff Device Hub** from the sidebar with a Home Assistant administrator account. Catalog sources and how they are maintained are described under [extensions](../README.md#extensions).
+
+## Find devices and extensions
+
+- **My Devices** shows SONOFF devices already matched in Home Assistant. Search for and open a device to see its **Blueprints**, **ZHA Quirks**, and **Dashboard cards**.
+- **Supported** lists device models from the active catalog. Open a model to see the extensions in the catalog. Some actions start from the model details; use the buttons and status on the page. **In home** means a local device matches that model.
+
+If a device appears only under **Supported**, check its model, manufacturer, and integration in Home Assistant, then choose **Refresh catalog** in the Hub menu. A match only means the catalog has a record for that model. Each extension may also require a specific integration, entity, or device capability.
+
+## Import a Blueprint and create an automation
+
+1. In **Blueprints** on the device or model details, find the template and select **Import**. The Hub opens Home Assistant's Blueprint import page and fills in the source address.
+2. Confirm the import, then create an automation from that Blueprint under **Settings → Automations & Scenes → Blueprints**.
+3. Select the devices and entities described by the template and save the automation. Confirm the required roles and prerequisites first. For example, the TP-WGZBA door and window link needs ZHA and a Quirk that supports an external contact.
+
+When **Update** appears, the Hub opens Home Assistant's import page again and you confirm the overwrite. If you select **Delete** in the Hub while an automation still references the Blueprint, the Hub blocks the deletion. Remove or update those automations in Home Assistant before deleting the Blueprint.
+
+## Manage a ZHA Quirk
+
+1. Open a matched ZHA device, or open a model under **Supported** that has the Quirk.
+2. Under **ZHA Quirks**, select **Install**, **Update**, or **Uninstall**, and confirm the prompt. A Quirk applies by matched model, so devices of the same model may share it.
+3. If the Hub says it wrote the custom Quirk path into `configuration.yaml`, restart Home Assistant, then return to the Hub and select **Install**. If it cannot write the configuration, check the existing `zha:` configuration and `custom_quirks_path`, add the path for the current Home Assistant configuration layout, and restart.
+4. After the Quirk file state changes, finish the current action as the page directs, and check the expected entities and behavior in the ZHA device details. If a Quirk for the same model is already present, follow the Hub prompt for the backup or conflict.
+
+## Install a Dashboard card
+
+1. Under **Dashboard cards** on the device or model details, select a card and select **Install**. Whether the button is available depends on the current catalog source, the downloadable asset, and any resource that already exists.
+2. Register the resource.
+   - **UI-managed resources**: the Hub registers a Dashboard resource for each card it manages. If the page says the card is managed externally, check the existing entry in Home Assistant's Dashboard resource settings.
+   - **YAML-managed resources**: add the module to `lovelace.resources` with the URL shown by the Hub, set `type: module`, reload Dashboard resources, and select **Retry**. When updating, remove the old URL and add the new URL as prompted.
+3. Refresh the browser, open the editor for the target Dashboard, add the card, and select the device or entity the card requires.
+
+When a card shows **Update**, start the update from the device or model details and complete the switch for the current resource mode. Before uninstalling, remove Dashboard cards that use the module, then select **Uninstall** in the Hub. For a YAML-managed resource, remove it as prompted and reload. **More actions → Manage installed cards** can manage cards installed by the Hub after the device is removed.
+
+A clean install and real-device use of the current Dashboard cards are still unverified.
+
+## Refresh or switch the catalog
+
+Choose a source under **More actions → Catalog source**.
+
+| Source | How to use it |
+| --- | --- |
+| **Official** | Use the default published catalog. Select **Refresh catalog** to check again. |
+| **Custom URL** | Use a public HTTPS catalog URL. This suits a test catalog that Home Assistant can reach. |
+| **Paste JSON** | Paste generated catalog content to preview it. Paste new content here to update that preview. |
+
+Save the source with **Validate and save**. To install extensions from a source other than the official catalog, save and review the content first, then open the settings, select **Allow installation from this source**, and save. Confirm again after changing the source, URL, or pasted content. Home Assistant must still be able to reach the extension addresses in the catalog.
+
+## Diagnose common problems
+
+| What you see | Check first |
+| --- | --- |
+| The sidebar entry is missing | Confirm the integration is installed and added, use an administrator account, then refresh the browser. |
+| A device is listed but an extension is missing | Check the integration, the extension prerequisites, the selected catalog, and when that catalog was updated. |
+| Catalog refresh fails | When a validated catalog is available, the Hub keeps showing it. Check that Home Assistant can reach the catalog source, then try again. |
+| Install or Update is unavailable | Check whether this is a catalog preview, whether a downloadable asset exists, whether an external entry already manages the card, and whether the page says the catalog is stale or there is a conflict. |
+
+To record a problem, select **Download diagnostics** under **More actions** and save the diagnostics JSON. When you report it, include the Home Assistant and Hub versions, the model, the integration, the steps, and the message on the page.

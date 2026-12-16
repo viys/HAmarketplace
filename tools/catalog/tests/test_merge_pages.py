@@ -154,3 +154,90 @@ class MergePagesTests(TestCase):
             with patch("merge_pages.download", download):
                 with self.assertRaisesRegex(ValueError, "does not match"):
                     verify_published(PRODUCTION, source)
+
+    def test_preview_update_keeps_hosted_blueprint_and_dashboard_files(self):
+        """A preview deploy copies production files whose catalog URLs stay on that prefix."""
+        blueprint = "blueprints/automation/sonoff/door.yaml"
+        card = "dashboard/sonoff/card.js"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, public = root / "snapshot", root / "public"
+            write_snapshot(source, b"from-preview")
+            live_catalog = json.dumps({
+                "schema_version": 1,
+                "blueprints": {"door": {"version": "1.0.0", "import_url": "https://pages.example/" + blueprint}},
+                "quirks": {},
+                "dashboard": {"card": {"version": "1.0.0", "download_url": "https://pages.example/" + card}},
+            }).encode()
+            pages = {
+                PRODUCTION: live_catalog,
+                "https://pages.example/" + blueprint: b"blueprint\n",
+                "https://pages.example/" + card: b"card\n",
+            }
+
+            def download(url, headers=None):
+                if url not in pages:
+                    raise http_error(url, 404)
+                return pages[url]
+
+            with patch("merge_pages.download", download):
+                merge(update="preview", source=source, production_url=PRODUCTION,
+                      preview_url=PREVIEW, destination=public)
+            self.assertEqual((public / blueprint).read_bytes(), b"blueprint\n")
+            self.assertEqual((public / card).read_bytes(), b"card\n")
+            self.assertFalse((public / "preview" / blueprint).exists())
+
+    def test_production_update_does_not_require_preview_repository_links(self):
+        """Preview blueprint, quirk, and dashboard links stay in the repository and are not Pages files."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, public = root / "snapshot", root / "public"
+            write_snapshot(source, b"from-production")
+            preview_catalog = json.dumps({
+                "schema_version": 1,
+                "blueprints": {"door": {
+                    "version": "1.0.0",
+                    "import_url": "https://github.com/owner/repo/blob/master/extensions/blueprints/automation/sonoff/door.yaml",
+                }},
+                "quirks": {"swv2c-quirk": {
+                    "version": "1.0.0",
+                    "download_url": "https://raw.githubusercontent.com/owner/up/" + "a" * 40 + "/file.py",
+                }},
+                "dashboard": {"card": {
+                    "version": "1.0.0",
+                    "download_url": "https://raw.githubusercontent.com/owner/repo/master/extensions/dashboard/sonoff/card.js",
+                }},
+            }).encode()
+
+            def download(url, headers=None):
+                if url == PREVIEW:
+                    return preview_catalog
+                raise http_error(url, 404)
+
+            with patch("merge_pages.download", download):
+                merge(update="production", source=source, production_url=PRODUCTION,
+                      preview_url=PREVIEW, destination=public)
+            self.assertEqual((public / "preview" / "catalog.json").read_bytes(), preview_catalog)
+            self.assertFalse((public / "preview" / RELATIVE).exists())
+            self.assertEqual((public / RELATIVE).read_bytes(), b"from-production")
+
+    def test_rollback_restores_the_previous_file_bytes(self):
+        """Rollback serves the bytes saved before the fixed path was overwritten."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, public = root / "snapshot", root / "public"
+            previous = b'{"schema_version":1,"quirks":{}}'
+            write_snapshot(source, b"new", previous=previous)
+            saved = source / "previous-hosted" / RELATIVE
+            saved.parent.mkdir(parents=True)
+            saved.write_bytes(b"old")
+
+            def download(url, headers=None):
+                raise http_error(url, 404)
+
+            with patch("merge_pages.download", download):
+                rollback(update="production", source=source, production_url=PRODUCTION,
+                         preview_url=PREVIEW, destination=public)
+            self.assertEqual((public / "catalog.json").read_bytes(), previous)
+            self.assertEqual((public / RELATIVE).read_bytes(), b"old")
+            self.assertFalse((public / "previous-hosted").exists())

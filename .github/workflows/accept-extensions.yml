@@ -65,6 +65,7 @@ jobs:
           python tools/catalog/generate_catalog.py \
             --repository "$GITHUB_REPOSITORY" \
             --ref "$ACCEPTED_SHA" \
+            --host-on-pages \
             --output snapshot/catalog.json \
             --published-url "$base/catalog.json" \
             --initialize \

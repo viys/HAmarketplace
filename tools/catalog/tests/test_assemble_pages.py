@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from assemble_pages import _copy_tree, assemble, main
 
-RELATIVE = "quirks/swv2c-quirk/1.0.0/quirk.py"
+RELATIVE = "quirks/swv2c-quirk/quirk.py"
 COMMIT = "a" * 40
 RAW = f"https://raw.githubusercontent.com/zigpy/zha-device-handlers/{COMMIT}/zhaquirks/sonoff/sonoff_swv2c.py"
 
@@ -51,13 +51,13 @@ class AssemblePagesTests(TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             prod, preview, destination = root / "prod", root / "preview-src", root / "public"
-            write_catalog(prod, "https://pages.example/quirks/swv2c-quirk/1.0.0/quirk.py", b"from-master")
+            write_catalog(prod, "https://pages.example/quirks/swv2c-quirk/quirk.py", b"from-master")
             evil = prod / "preview" / RELATIVE
             evil.parent.mkdir(parents=True)
             evil.write_bytes(b"evil")
-            write_catalog(preview, "https://pages.example/preview/quirks/swv2c-quirk/1.0.0/quirk.py", b"from-dev")
+            write_catalog(preview, "https://pages.example/preview/quirks/swv2c-quirk/quirk.py", b"from-dev")
             pages = {
-                "https://pages.example/preview/quirks/swv2c-quirk/1.0.0/quirk.py": b"live-preview",
+                "https://pages.example/preview/quirks/swv2c-quirk/quirk.py": b"live-preview",
             }
 
             def download(url, headers=None):
@@ -82,7 +82,7 @@ class AssemblePagesTests(TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             src, dest = root / "src", root / "dest"
-            write_catalog(src, "https://pages.example/quirks/swv2c-quirk/1.0.0/quirk.py", b"from-master")
+            write_catalog(src, "https://pages.example/quirks/swv2c-quirk/quirk.py", b"from-master")
             kept = dest / "preview" / "secret"
             kept.parent.mkdir(parents=True)
             kept.write_bytes(b"keep")
@@ -96,11 +96,11 @@ class AssemblePagesTests(TestCase):
             root = Path(directory)
             prod, preview = root / "prod", root / "preview-src"
             prod_sources, preview_sources = root / "master", root / "dev"
-            write_catalog(prod, "https://pages.example/quirks/swv2c-quirk/1.0.0/quirk.py")
-            write_catalog(preview, "https://pages.example/preview/quirks/swv2c-quirk/1.0.0/quirk.py")
+            write_catalog(prod, "https://pages.example/quirks/swv2c-quirk/quirk.py")
+            write_catalog(preview, "https://pages.example/preview/quirks/swv2c-quirk/quirk.py")
             write_sources(prod_sources)
             pages = {
-                "https://pages.example/preview/quirks/swv2c-quirk/1.0.0/quirk.py": b"live-preview",
+                "https://pages.example/preview/quirks/swv2c-quirk/quirk.py": b"live-preview",
                 RAW: b"restored-master",
             }
 
@@ -127,12 +127,12 @@ class AssemblePagesTests(TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             prod, preview, public = root / "prod", root / "preview-src", root / "public"
-            write_catalog(prod, "https://pages.example/quirks/swv2c-quirk/1.0.0/quirk.py", b"master")
-            write_catalog(preview, "https://pages.example/preview/quirks/swv2c-quirk/1.0.0/quirk.py", b"dev")
+            write_catalog(prod, "https://pages.example/quirks/swv2c-quirk/quirk.py", b"master")
+            write_catalog(preview, "https://pages.example/preview/quirks/swv2c-quirk/quirk.py", b"dev")
             flag = root / "github.out"
             pages = {
-                "https://pages.example/quirks/swv2c-quirk/1.0.0/quirk.py": b"live-master",
-                "https://pages.example/preview/quirks/swv2c-quirk/1.0.0/quirk.py": b"live-preview",
+                "https://pages.example/quirks/swv2c-quirk/quirk.py": b"live-master",
+                "https://pages.example/preview/quirks/swv2c-quirk/quirk.py": b"live-preview",
             }
 
             def download(url, headers=None):
@@ -160,8 +160,8 @@ class AssemblePagesTests(TestCase):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             prod, preview = root / "prod", root / "preview-src"
-            write_catalog(prod, "https://pages.example/quirks/swv2c-quirk/1.0.0/quirk.py")
-            write_catalog(preview, "https://pages.example/preview/quirks/swv2c-quirk/1.0.0/quirk.py", b"from-dev")
+            write_catalog(prod, "https://pages.example/quirks/swv2c-quirk/quirk.py")
+            write_catalog(preview, "https://pages.example/preview/quirks/swv2c-quirk/quirk.py", b"from-dev")
             sources = root / "master"
             write_sources(sources)
             (sources / "quirks" / "catalog.yaml").write_text("other-quirk:\n  version: 1.0.0\n", encoding="utf-8")

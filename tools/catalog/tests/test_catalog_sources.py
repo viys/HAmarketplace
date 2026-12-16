@@ -7,6 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_sources import resolve_card, resolve_quirk
@@ -81,6 +82,55 @@ class TestCatalogSources(TestCase):
         for key in upstream:
             self.assertIsNone(doc["dashboard"][key]["download_url"])
 
+    def test_preview_links_follow_master_and_production_copies_files(self):
+        """Preview uses branch links. Production serves fixed Pages copies of the same files."""
+        sha = "a" * 40
+        pages = "https://owner.github.io/fork"
+
+        def quirk(_key, source, _models, *, include_url):
+            """Return a local stand-in so the compiler does not contact GitHub."""
+            assert include_url
+            return {"version": source["version"], "download_url": "https://example.invalid/quirk.py"}, self.script
+
+        with patch("generate_catalog.resolve_quirk", side_effect=quirk), patch(
+            "generate_catalog.verify_remote_file",
+        ) as verify, patch("catalog_sources.github_api", side_effect=OSError("offline")):
+            preview, preview_blobs = build_from_sources(
+                {}, repository="example/fork", ref=sha, link_ref="master", publish=True,
+            )
+            hosted, hosted_blobs = build_from_sources(
+                {}, repository="example/fork", ref=sha, pages=pages, publish=True, host_on_pages=True,
+            )
+        checked = [call.args[0] for call in verify.call_args_list]
+        self.assertTrue(any(f"/{sha}/extensions/blueprints/" in url for url in checked))
+        self.assertTrue(any(f"/{sha}/extensions/dashboard/" in url for url in checked))
+        self.assertFalse(any(path.startswith(("blueprints/", "dashboard/")) for path in preview_blobs))
+        _, local, _ = catalog_groups()
+        for key, entry in preview["blueprints"].items():
+            self.assertEqual(
+                entry["import_url"],
+                f"https://github.com/example/fork/blob/master/extensions/blueprints/automation/sonoff/{key}.yaml",
+            )
+            self.assertNotIn(sha, entry["import_url"])
+        for key in local:
+            url = preview["dashboard"][key]["download_url"]
+            self.assertIn("/master/extensions/dashboard/sonoff/", url)
+            self.assertNotIn(sha, url)
+        for entry in preview["quirks"].values():
+            self.assertEqual(entry["download_url"], "https://example.invalid/quirk.py")
+        for key, entry in hosted["blueprints"].items():
+            relative = f"blueprints/automation/sonoff/{key}.yaml"
+            self.assertEqual(entry["import_url"], f"{pages}/{relative}")
+            self.assertIn(relative, hosted_blobs)
+        for key, source in local.items():
+            relative = f"dashboard/sonoff/{card_asset(key, source)}"
+            self.assertEqual(hosted["dashboard"][key]["download_url"], f"{pages}/{relative}")
+            self.assertIn(relative, hosted_blobs)
+        for key, entry in hosted["quirks"].items():
+            relative = f"quirks/{key}/quirk.py"
+            self.assertEqual(entry["download_url"], f"{pages}/{relative}")
+            self.assertEqual(hosted_blobs[relative], self.script)
+
     def test_pushed_repository_resolves_links_and_keeps_digest(self):
         """A pushed ref supplies install links; Pages and fork Quirks share one digest."""
         quirks, local, upstream = catalog_groups()
@@ -134,7 +184,7 @@ class TestCatalogSources(TestCase):
                 return scripts[quirk]
             raise OSError("missing " + url)
 
-        def build(previous=None, pages=None, *, publish=False, **download_args):
+        def build(previous=None, pages=None, *, publish=False, host_on_pages=False, **download_args):
             """Generate one catalog from the fake published branch."""
             payload = download_args.get("release", True)
             served = {
@@ -150,6 +200,7 @@ class TestCatalogSources(TestCase):
             ), patch("generate_catalog.download", side_effect=fetch):
                 return build_from_sources(
                     previous or {}, repository="example/fork", ref="feature/test", pages=pages, publish=publish,
+                    host_on_pages=host_on_pages,
                 )[0]
 
         doc = build(publish=True)
@@ -175,13 +226,21 @@ class TestCatalogSources(TestCase):
                 f"https://github.com/{source['repository']}/releases/download/v1.2.3/{asset}",
             )
             self.assertEqual(doc["dashboard"][key]["version"], "1.2.3")
-        pages = build(pages="https://pages.example.com", publish=True)
-        for key, source in quirks.items():
-            self.assertEqual(
-                pages["quirks"][key]["download_url"],
-                f"https://pages.example.com/quirks/{key}/{source['version']}/quirk.py",
-            )
+        pages_base = "https://owner.github.io/fork"
+        pages = build(pages=pages_base, publish=True, host_on_pages=True)
+        for key in quirks:
+            self.assertEqual(pages["quirks"][key]["download_url"], f"{pages_base}/quirks/{key}/quirk.py")
             self.assertNotIn("sha256", pages["quirks"][key])
+        for key in pages["blueprints"]:
+            self.assertEqual(
+                pages["blueprints"][key]["import_url"],
+                f"{pages_base}/blueprints/automation/sonoff/{key}.yaml",
+            )
+        for key, source in local.items():
+            self.assertEqual(
+                pages["dashboard"][key]["download_url"],
+                f"{pages_base}/dashboard/sonoff/{card_asset(key, source)}",
+            )
         fallback = build(previous=doc, release=None, publish=True)
         for key in upstream:
             self.assertEqual(fallback["dashboard"][key]["download_url"], doc["dashboard"][key]["download_url"])
@@ -312,21 +371,21 @@ class TestCatalogSources(TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate card"):
                 load_cards(path)
 
-    def test_stage_keeps_older_versions_and_replaces_the_same_path(self):
-        """Keep an older version file and allow the current version path to change."""
-        relative = "quirks/sonoff.test/1.0.0/quirk.py"
-        newer = "quirks/sonoff.test/1.1.0/quirk.py"
+    def test_stage_keeps_previous_bytes_for_rollback(self):
+        """Overwrite the fixed path and keep the bytes it replaced for a later restore."""
+        relative = "quirks/sonoff.test/quirk.py"
         second_raw = self.script + b"# new\n"
         old = {"quirks": {"sonoff.test": {"version": "1.0.0"}}}
         current = {"quirks": {"sonoff.test": {"version": "1.1.0"}}}
         with TemporaryDirectory() as directory:
             root = Path(directory)
             with patch("generate_catalog.download", return_value=self.script):
-                stage_quirks(root, "https://example.com", old, current, {newer: second_raw})
-            self.assertEqual((root / relative).read_bytes(), self.script)
-            self.assertEqual((root / newer).read_bytes(), second_raw)
-            replaced = self.script + b"# replaced\n"
-            stage_quirks(root, "https://example.com", old, old, {relative: replaced})
+                stage_quirks(root, "https://example.com", old, current, {relative: second_raw})
+                self.assertEqual((root / relative).read_bytes(), second_raw)
+                self.assertEqual((root / "previous-hosted" / relative).read_bytes(), self.script)
+                self.assertTrue((root / "catalog.previous.json").is_file())
+                replaced = self.script + b"# replaced\n"
+                stage_quirks(root, "https://example.com", old, old, {relative: replaced})
             self.assertEqual((root / relative).read_bytes(), replaced)
             self.assertFalse((root / "quirk-checksums.json").exists())
 
@@ -377,7 +436,7 @@ class TestCatalogSources(TestCase):
     def test_missing_published_quirk_is_staged_again(self):
         """Republish when the catalog JSON matches but its quirk file is gone."""
         url = "https://example.com/catalog.json"
-        relative = "quirks/swv2c-quirk/1.0.0/quirk.py"
+        relative = "quirks/swv2c-quirk/quirk.py"
         catalog = {
             "schema_version": 1, "devices": [],
             "quirks": {"swv2c-quirk": {
@@ -388,12 +447,17 @@ class TestCatalogSources(TestCase):
             root = Path(directory)
             output = root / "catalog.json"
             flag = root / "github.out"
-            args = ["generate_catalog", "--repository", "owner/repo", "--output", str(output), "--published-url", url]
+            args = [
+                "generate_catalog", "--repository", "owner/repo", "--output", str(output),
+                "--published-url", url, "--host-on-pages",
+            ]
             with patch.object(sys, "argv", args), patch.dict(os.environ, {"GITHUB_OUTPUT": str(flag)}), patch(
                 "generate_catalog.read_baseline", return_value=(catalog, False),
             ), patch("generate_catalog.build_from_sources", return_value=(catalog, {relative: b"print('swv')\n"})), patch(
                 "generate_catalog.validate_catalog",
-            ), patch("generate_catalog.download", side_effect=OSError("missing")):
+            ), patch("generate_catalog.download", side_effect=HTTPError(
+                "https://example.com/quirks/swv2c-quirk/quirk.py", 404, "missing", hdrs=None, fp=None,
+            )):
                 self.assertEqual(main(), 0)
             self.assertEqual((root / relative).read_bytes(), b"print('swv')\n")
             self.assertIn("changed=true", flag.read_text(encoding="utf-8"))

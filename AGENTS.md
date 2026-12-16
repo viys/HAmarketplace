@@ -44,20 +44,21 @@ A device's `blueprints`, `quirks`, and `dashboard` lists use stable ids. Cards d
 - Define third-party sources under `upstream` in `extensions/dashboard/catalog.yaml`. The generator records the current stable Release asset selected for Hub.
 - Define first-party modules under `sonoff`. The JavaScript file carries `// sonoff_version: X.Y.Z` on its first line. These entries need no license or version field.
 - Devices list card ids. Optional fields are `element` and `asset`. Rare blocklists are `blocked_tags` and `blocked_sha256`.
-- An upstream card must come from a stable GitHub Release that contains the JavaScript asset. Branch and commit distribution is not supported. The default asset name is `<id>.js`; set `asset` when the filename differs.
+- An upstream card must come from a stable GitHub Release that contains the JavaScript asset. Branch and commit distribution is not supported. The default asset name is `<id>.js`; set `asset` when the filename differs. Third-party cards keep their GitHub Release URLs.
+- Production serves a first-party module from a fixed Pages path. Preview uses the raw `master` URL and does not copy the file. The addresses and the same-version check are defined under Catalog.
 - Cover first-party protocol helpers with Node tests under `extensions/dashboard/tests/`.
 
 ## Blueprints
 
 Store automation YAML under `extensions/blueprints/automation/sonoff/`. The filename without `.yaml` is the Blueprint id. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update it when the Blueprint changes. Add the id to each applicable device's `blueprints` list. Keep one dedicated test per stem under `extensions/blueprints/tests/`.
 
-The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files.
+The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files. The production import URL is a fixed Pages path. The preview import URL is the `master` blob link in this repository, without a commit SHA. Home Assistant updates a Blueprint by fetching that stored address again.
 
 ## Quirks
 
 Record `repository`, `file`, the full 40-character `commit`, either `pr` or `branch`, and a SemVer `version` in `extensions/quirks/catalog.yaml`. The upstream script must explicitly register the ZHA manufacturer and model for every referenced device, including when several models share one Quirk.
 
-Local generation copies `version` and the pinned download URL into the catalog and does not contact GitHub. Record the upstream change when updating a source.
+Local generation copies `version` and the upstream pin URL into the catalog and does not contact GitHub. Production serves the current script at `quirks/<id>/quirk.py`. The version stays in the catalog entry. Preview keeps the upstream pin. Record the upstream change when updating a source.
 
 ## Catalog
 
@@ -69,7 +70,17 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 python -B -m unittest discover -s tools/catalog/tests
 ```
 
-Local generation reads the working tree. When GitHub cannot be reached, third-party card entries stay in the catalog and their download URL and version stay empty.
+Local generation reads the working tree. When GitHub cannot be reached, third-party card entries stay in the catalog and their download URL and version stay empty. This command does not publish Pages files. Its Blueprint and first-party Dashboard links use the repository ref, and its Quirk links use the upstream pin.
+
+Production and preview publish different addresses. The version stays in the catalog entry and is not part of the path. The `extensions-vX.Y.Z` tag copies the accepted snapshot to fixed paths beside `catalog.json`:
+
+- `blueprints/automation/sonoff/<id>.yaml`
+- `dashboard/sonoff/<file>.js`
+- `quirks/<id>/quirk.py`
+
+A push to `master` updates `preview/catalog.json` only and does not copy those files. Preview Blueprint links use `blob/master` in this repository. Preview first-party Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
+
+When the published catalog already has the same version, production compares the live Pages file before replacing it. Identical content does not need another publish. Different content fails and leaves the file in place. A higher version replaces the file at the same path. Preview does not compare production files.
 
 ## Panel
 
@@ -91,6 +102,7 @@ Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonof
 - Preserve licenses, Quirk provenance, Home Assistant authorization checks, user-owned files, and automation references. Keep the last valid catalog when refresh fails.
 - Use an isolated Home Assistant instance and simulated devices for unattended tests.
 - Get explicit approval before a release, a production catalog change, a destructive operation, or a write to a real device.
+- When a workflow, publish path, command, or other behavior changes, update the documents that describe it in the same change. Check the README, AGENTS.md, Contributing, the development guide, and the user guide.
 
 ## Commits
 
@@ -135,4 +147,4 @@ npm --prefix frontend test
 
 Hub Python tests need an environment that can import Home Assistant and ZHA. Browser tests need Playwright Chromium. `pwsh -File tests/ha/run-quirk-restart.ps1` covers Quirk install across a restart and needs Docker plus the image pinned by the script. `pwsh -File tests/ha/run-dashboard-cards.ps1` still reads removed fixture paths, so do not treat either mode as a passing entry point until those fixtures are migrated.
 
-`.github/workflows/` publishes two independent tags. `vX.Y.Z` publishes the Hub package already built for that commit. `extensions-vX.Y.Z` publishes the extensions production site from that commit's accepted snapshot. A push to `master` updates the preview site only. Both tags must already point at the current `master` tip and do not move a branch. Run the local checks above when those workflows have not run.
+`.github/workflows/` publishes two independent tags. `vX.Y.Z` publishes the Hub package already built for that commit. `extensions-vX.Y.Z` publishes the extensions production site from that commit's accepted snapshot. A push to `master` updates the preview site only. Both tags must already point at the current `master` tip and do not move a branch. The production and preview addresses, and the same-version file check, are defined under Catalog. Run the local checks above when those workflows have not run.

@@ -17,11 +17,13 @@
 2. 在 YAML 中描述角色与所需设备或实体，并声明最低 Home Assistant 版本。
 3. 将 ID 加入适用设备的 `blueprints` 列表。在 [`extensions/blueprints/tests/`](../../extensions/blueprints/tests) 添加或更新匹配的 `test_<filename>.py`，覆盖支持的集成、输入校验，以及变更涉及的状态流转或时序。
 
+正式发布把每个蓝图放到一个固定的 Pages 地址，地址中不包含版本号。Home Assistant 更新时会再次获取已保存的地址。相同版本的 YAML 内容不同则发布失败。
+
 ## 注册或更新 ZHA Quirk
 
 1. 在 [`extensions/quirks/catalog.yaml`](../../extensions/quirks/catalog.yaml) 设置 `repository`、`file`、完整 40 位 `commit` 与 SemVer `version`。用 `pr` 或 `branch` 标明提交来源。
 2. 将 ID 加入适用设备的 `quirks` 列表。确认上游脚本为所有引用设备明确注册了 ZHA 制造商与型号。
-3. 更新来源时记录上游变更与版本。本地生成写入固定下载 URL，并且不访问 GitHub。
+3. 更新来源时记录上游变更，并在已发布脚本变化时提高 `version`。正式发布把脚本放在 `quirks/<id>/quirk.py`，版本号留在目录中。相同版本的内容不同则发布失败。本地生成写入上游固定提交的下载 URL，并且不访问 GitHub。
 
 ## 添加或更新 Dashboard 卡片
 
@@ -30,7 +32,9 @@
 | 第一方卡片 | 将 JS 放在 [`extensions/dashboard/sonoff/`](../../extensions/dashboard/sonoff)，第一行写 `// sonoff_version: X.Y.Z`。在 [`extensions/dashboard/catalog.yaml`](../../extensions/dashboard/catalog.yaml) 的 `sonoff` 下添加元数据与 `integrations`。 |
 | 第三方卡片 | 在 `extensions/dashboard/catalog.yaml` 的 `upstream` 下添加 `repository`、标题、作者、许可与 `integrations`。上游须发布带 JS 资源的稳定 GitHub Release。默认资源名为 `<id>.js`，不同则设置 `asset`。 |
 
-将卡片 ID 加入设备的 `dashboard` 列表，并用卡片的 `integrations` 声明支持的集成。第三方卡片要核对许可、Release 资源和实体要求。无法访问 GitHub 时，离线生成保留卡片条目，下载地址留空。第一方协议辅助函数请在 [`extensions/dashboard/tests/`](../../extensions/dashboard/tests) 补充 Node 测试。
+将卡片 ID 加入设备的 `dashboard` 列表，并用卡片的 `integrations` 声明支持的集成。第三方卡片要核对许可、Release 资源和实体要求。无法访问 GitHub 时，离线生成保留卡片条目，下载地址留空。第三方卡片仍使用各自的 GitHub Release 地址。
+
+正式发布把第一方模块放到固定的 `dashboard/sonoff/<file>.js` 地址。模块变化时提高 `sonoff_version`。相同版本的内容不同则发布失败。第一方协议辅助函数请在 [`extensions/dashboard/tests/`](../../extensions/dashboard/tests) 补充 Node 测试。
 
 ## 提交前校验
 

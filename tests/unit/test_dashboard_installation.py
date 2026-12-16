@@ -238,6 +238,10 @@ class DashboardSourceTests(unittest.IsolatedAsyncioTestCase):
             card = {"id": "test-card", "source": "extensions", "version": "1.0.0", "download_url": url}
             self.assertEqual((await resolve_candidate(card))["raw"], raw)
             session.get.assert_called_once_with(url, allow_redirects=False)
+            pages = "https://owner.github.io/HAmarketplace/dashboard/sonoff/test-card.js"
+            self.assertEqual((await resolve_candidate({**card, "download_url": pages}))["raw"], raw)
+            with self.assertRaisesRegex(CardError, "card_selection_changed"):
+                await resolve_candidate({**card, "download_url": pages, "version": "2.0.0"})
             with self.assertRaisesRegex(CardError, "card_selection_changed"):
                 await resolve_candidate({**card, "version": "2.0.0"})
 

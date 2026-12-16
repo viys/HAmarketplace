@@ -60,6 +60,7 @@ jobs:
           python tools/catalog/generate_catalog.py \
             --repository "$GITHUB_REPOSITORY" \
             --ref "$ACCEPTED_SHA" \
+            --link-ref master \
             --output snapshot/catalog.json \
             --published-url "$preview" \
             --initialize \

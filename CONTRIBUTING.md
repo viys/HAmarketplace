@@ -17,11 +17,13 @@ Include the extension definition, device references, and relevant tests in the s
 2. Describe the roles and required devices or entities in the YAML, and declare the minimum Home Assistant version.
 3. Add the ID to each applicable device's `blueprints` list. Add or update the matching `test_<filename>.py` in [`extensions/blueprints/tests/`](extensions/blueprints/tests). Cover supported integrations, input validation, and any state transitions or timing affected by the change.
 
+Production publishes each Blueprint to one fixed Pages address and does not put the version in that address. Home Assistant fetches the stored address again when updating. Publishing the same version with different YAML fails.
+
 ## Register or update a ZHA Quirk
 
 1. In [`extensions/quirks/catalog.yaml`](extensions/quirks/catalog.yaml), set `repository`, `file`, the full 40-character `commit`, and a SemVer `version`. Use either `pr` or `branch` to identify the source of the commit.
 2. Add the ID to each applicable device's `quirks` list. Confirm that the upstream script explicitly registers the ZHA manufacturer and model for every referenced device, including when several models share one Quirk.
-3. Document the upstream change and version when updating a source. Local generation writes the pinned download URL and does not contact GitHub.
+3. Record the upstream change and raise `version` when the published script changes. Production serves `quirks/<id>/quirk.py` and keeps the version in the catalog. Publishing the same version with different content fails. Local generation writes the upstream pin URL and does not contact GitHub.
 
 ## Add or update a Dashboard card
 
@@ -30,7 +32,9 @@ Include the extension definition, device references, and relevant tests in the s
 | First-party card | Put the JavaScript file in [`extensions/dashboard/sonoff/`](extensions/dashboard/sonoff) and place `// sonoff_version: X.Y.Z` on the first line. Add the card metadata and supported `integrations` under `sonoff` in [`extensions/dashboard/catalog.yaml`](extensions/dashboard/catalog.yaml). |
 | Third-party card | Add the `repository`, title, author, license, and `integrations` under `upstream` in `extensions/dashboard/catalog.yaml`. The upstream project must publish a stable GitHub Release with a JavaScript asset. The default asset name is `<id>.js`. Set `asset` if the filename differs. |
 
-Add the card ID to the device's `dashboard` list and use the card's `integrations` to specify supported integrations. For third-party cards, verify the license, Release asset, and entity requirements. Offline generation keeps the card entry and leaves the download URL empty when GitHub cannot be reached.
+Add the card ID to the device's `dashboard` list and use the card's `integrations` to specify supported integrations. For third-party cards, verify the license, Release asset, and entity requirements. Offline generation keeps the card entry and leaves the download URL empty when GitHub cannot be reached. Third-party cards keep their GitHub Release URLs.
+
+Production publishes a first-party module to a fixed `dashboard/sonoff/<file>.js` address. Raise `sonoff_version` when the module changes. Publishing the same version with different content fails.
 
 For first-party protocol helpers, add or update Node tests under [`extensions/dashboard/tests/`](extensions/dashboard/tests).
 

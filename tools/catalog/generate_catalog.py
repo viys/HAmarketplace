@@ -17,7 +17,10 @@ from urllib.parse import quote, urlsplit
 import yaml
 from jsonschema import ValidationError
 
-from catalog_sources import unique_json_object, validate_catalog, REPOSITORY, download, quirk_artifact, resolve_card, resolve_quirk
+from catalog_sources import (
+    unique_json_object, validate_catalog, REPOSITORY, download, pages_relative, quirk_artifact,
+    resolve_card, resolve_quirk,
+)
 SCHEMA_VERSION = 1
 REPO_ROOT = Path(__file__).resolve().parents[2] / "extensions"
 BLUEPRINTS_ROOT = REPO_ROOT / "blueprints"
@@ -168,19 +171,21 @@ def write_catalog(path: Path, document: dict) -> None:
         temp_path.unlink(missing_ok=True)
 
 
-def published_quirks_missing(catalog: dict) -> bool:
-    """Report a catalog whose Pages quirk files are absent or unreadable."""
-    quirks = catalog.get("quirks") or {}
-    if not isinstance(quirks, dict) or not quirks:
-        return False
-    for entry in quirks.values():
-        url = entry.get("download_url") if isinstance(entry, dict) else None
-        if not isinstance(url, str) or not url.endswith(".py"):
+def published_files_missing(catalog: dict, pages_base: str) -> bool:
+    """Report a catalog whose fixed Pages files are absent or unreadable."""
+    fields = (("blueprints", "import_url"), ("quirks", "download_url"), ("dashboard", "download_url"))
+    for section, field in fields:
+        entries = catalog.get(section) or {}
+        if not isinstance(entries, dict):
             return True
-        try:
-            download(url)
-        except (OSError, ValueError):
-            return True
+        for entry in entries.values():
+            url = entry.get(field) if isinstance(entry, dict) else None
+            if pages_relative(pages_base, url) is None:
+                continue
+            try:
+                download(url)
+            except (OSError, ValueError):
+                return True
     return False
 
 
@@ -256,31 +261,59 @@ def load_resource_digests(catalog_url: str) -> dict:
     return document
 
 
-def reject_live_quirk_replacement(pages_base: str, blobs: dict) -> None:
-    """Keep a versioned Quirk path immutable once Pages is already serving it."""
-    for relative, raw in blobs.items():
-        url = f"{pages_base}/{relative}"
-        try:
-            live = download(url)
-        except HTTPError as error:
-            error.close()
-            if error.code == 404:
+def reject_same_version_bytes(pages_base: str, previous: dict, current: dict, blobs: dict) -> None:
+    """Refuse a production publish that keeps a version but changes the file Pages already serves."""
+    if not previous:
+        return
+    fields = {"blueprints": "import_url", "quirks": "download_url", "dashboard": "download_url"}
+    for section, field in fields.items():
+        old_section = previous.get(section) or {}
+        new_section = current.get(section) or {}
+        if not isinstance(old_section, dict) or not isinstance(new_section, dict):
+            raise ValueError(f"catalog {section} must be an object")
+        for key, item in new_section.items():
+            old = old_section.get(key)
+            if not isinstance(item, dict) or not isinstance(old, dict):
                 continue
-            raise ValueError(f"could not verify published quirk {url}") from error
-        except OSError as error:
-            raise ValueError(f"could not verify published quirk {url}") from error
-        if live != raw:
-            raise ValueError(f"refusing to replace published quirk bytes: {relative}")
+            if not old.get("version") or old.get("version") != item.get("version"):
+                continue
+            relative = pages_relative(pages_base, item.get(field))
+            if relative is None or relative not in blobs:
+                continue
+            url = f"{pages_base.rstrip('/')}/{relative}"
+            try:
+                live = download(url)
+            except HTTPError as error:
+                error.close()
+                if error.code == 404:
+                    continue
+                raise ValueError(f"could not verify published file {url}") from error
+            except OSError as error:
+                raise ValueError(f"could not verify published file {url}") from error
+            if live.replace(b"\r\n", b"\n") != blobs[relative].replace(b"\r\n", b"\n"):
+                raise ValueError(
+                    f"{section} {key} version {item.get('version')} already published with different content"
+                )
 
 
 def stage_quirks(directory: Path, url: str, previous: dict, current: dict, blobs: dict) -> None:
-    """Stage the current Quirk scripts and keep earlier version files on Pages."""
+    """Stage the fixed Pages files and keep the bytes they replace for rollback."""
     if previous:
-        for key, entry in previous.get("quirks", {}).items():
-            relative = quirk_artifact(key, entry)
-            if relative not in blobs:
-                blobs[relative] = download(f"{url}/{relative}")
         write_catalog(directory / "catalog.previous.json", previous)
+        for relative in blobs:
+            live_url = f"{url}/{relative}"
+            try:
+                old = download(live_url)
+            except HTTPError as error:
+                error.close()
+                if error.code == 404:
+                    continue
+                raise ValueError(f"could not read {live_url}") from error
+            except OSError as error:
+                raise ValueError(f"could not read {live_url}") from error
+            target = directory / "previous-hosted" / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(old)
     for relative, raw in blobs.items():
         target = directory / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -309,8 +342,9 @@ def preview_quirk(source: dict) -> dict:
 
 
 def build_from_sources(
-    previous: dict, *, repository: str | None = None, ref: str = "master", pages: str | None = None,
-    publish: bool = False,
+    previous: dict, *, repository: str | None = None, ref: str = "master",
+    link_ref: str | None = None, pages: str | None = None, publish: bool = False,
+    host_on_pages: bool = False,
 ) -> tuple[dict, dict]:
     """Assemble a local catalog, or resolve and check sources for a Pages build."""
     devices = load_devices(REPO_ROOT / "devices" / "catalog.yaml")
@@ -348,18 +382,33 @@ def build_from_sources(
     if repository is None:
         raise ValueError("--repository is required")
 
+    if host_on_pages and not pages:
+        raise ValueError("hosting files on Pages requires a Pages URL")
     # Authoring files are stored under extensions/ in this repository.
+    # Preview links follow one branch. Production copies the files to fixed Pages
+    # paths, because Home Assistant updates a blueprint by fetching the stored source URL.
     source_root = "extensions"
-    raw_root = f"https://raw.githubusercontent.com/{repository}/{quote(ref, safe='/')}/{source_root}"
-    blob_root = f"https://github.com/{repository}/blob/{quote(ref, safe='/')}/{source_root}"
+    pinned = quote(ref, safe="/")
+    link = quote(link_ref or ref, safe="/")
+    raw_root = f"https://raw.githubusercontent.com/{repository}/{pinned}/{source_root}"
+    link_raw = f"https://raw.githubusercontent.com/{repository}/{link}/{source_root}"
+    link_blob = f"https://github.com/{repository}/blob/{link}/{source_root}"
     for key, entry in base["blueprints"].items():
         relative = f"blueprints/{entry.pop('path')}"
+        local = REPO_ROOT / relative
         if publish:
-            verify_remote_file(f"{raw_root}/{relative}", REPO_ROOT / relative)
-        entry["import_url"] = f"{blob_root}/{relative}"
+            verify_remote_file(f"{raw_root}/{relative}", local)
+        if host_on_pages:
+            blobs[relative] = local.read_bytes().replace(b"\r\n", b"\n")
+            entry["import_url"] = f"{pages}/{relative}"
+        else:
+            entry["import_url"] = f"{link_blob}/{relative}"
     for key, entry in quirks.items():
-        if pages:
-            entry["download_url"] = f"{pages}/{quirk_artifact(key, entry)}"
+        if host_on_pages:
+            relative = quirk_artifact(key, entry)
+            if relative not in blobs:
+                raise ValueError(f"missing quirk bytes: {key}")
+            entry["download_url"] = f"{pages}/{relative}"
 
     dashboard = {}
     for key, card in cards.items():
@@ -369,9 +418,14 @@ def build_from_sources(
             version = (card.get("version") or release["tag"]) if release else None
         else:
             relative = f"dashboard/sonoff/{card['asset']}"
-            url = f"{raw_root}/{relative}"
+            local = REPO_ROOT / relative
             if publish:
-                verify_remote_file(url, REPO_ROOT / relative)
+                verify_remote_file(f"{raw_root}/{relative}", local)
+            if host_on_pages:
+                blobs[relative] = local.read_bytes().replace(b"\r\n", b"\n")
+                url = f"{pages}/{relative}"
+            else:
+                url = f"{link_raw}/{relative}"
             version = card["version"]
         dashboard[key] = {"title": card["title"], "integrations": card["integrations"],
                           "version": version, "download_url": url}
@@ -411,7 +465,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repository", help="GitHub Extensions repository (owner/repo)")
-    parser.add_argument("--ref", default="master", help="Published Git branch used for first-party files")
+    parser.add_argument("--ref", default="master",
+                        help="Commit or branch used to verify first-party files")
+    parser.add_argument("--link-ref",
+                        help="Stable Git ref for preview blueprint and dashboard links. Defaults to --ref")
+    parser.add_argument("--host-on-pages", action="store_true",
+                        help="Copy blueprint, quirk, and first-party dashboard files to fixed Pages paths")
     baseline_source = parser.add_mutually_exclusive_group()
     baseline_source.add_argument("--previous", type=Path, help="Last valid catalog for Release fallback")
     baseline_source.add_argument("--published-url", help="Official catalog URL and Pages build baseline")
@@ -424,10 +483,11 @@ def main() -> int:
     args = parser.parse_args()
     if args.repository and not REPOSITORY.fullmatch(args.repository):
         parser.error("--repository must use owner/repo")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", args.ref) or any(
-        part in {"", ".", ".."} for part in args.ref.split("/")
-    ):
-        parser.error("--ref must be a valid branch")
+    for name, value in (("--ref", args.ref), ("--link-ref", args.link_ref)):
+        if value and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", value) or any(
+            part in {"", ".", ".."} for part in value.split("/")
+        )):
+            parser.error(f"{name} must be a valid Git ref")
     url = args.published_url
     if url and (
         urlsplit(url).scheme != "https" or not url.endswith("/catalog.json")
@@ -440,6 +500,8 @@ def main() -> int:
         parser.error("--rollback requires --published-url and an existing publication")
     if args.enforce_version_lock and not url:
         parser.error("--enforce-version-lock requires --published-url")
+    if args.host_on_pages and not url:
+        parser.error("--host-on-pages requires --published-url")
     if not args.repository and not args.rollback:
         parser.error("--repository is required")
 
@@ -455,25 +517,28 @@ def main() -> int:
         else:
             catalog, blobs = build_from_sources(
                 previous, repository=args.repository, ref=args.ref,
+                link_ref=args.link_ref,
                 pages=url.removesuffix("/catalog.json") if url else None,
                 publish=url is not None,
+                host_on_pages=args.host_on_pages,
             )
         previous_digest = {}
         digests = None
+        pages_base = url.removesuffix("/catalog.json") if url else ""
         # Production bytes are locked here. Preview builds do not pass this flag.
         if not args.rollback and args.enforce_version_lock:
             previous_digest = load_resource_digests(url)
             digests = current_digests(catalog, blobs)
             reject_version_reuse(previous_digest, digests)
-            reject_live_quirk_replacement(url.removesuffix("/catalog.json"), blobs)
+            reject_same_version_bytes(pages_base, previous, catalog, blobs)
         changed = catalog != previous or legacy_revision
-        # Identical JSON still needs a republish when Pages lost the quirk scripts.
-        if url and not changed and published_quirks_missing(catalog):
+        # Identical JSON still needs a republish when a fixed Pages file is gone.
+        if url and not changed and published_files_missing(catalog, pages_base):
             changed = True
-        if url and changed:
+        if url and changed and (args.host_on_pages or args.rollback):
             if previous:
                 validate_catalog(catalog)
-            stage_quirks(args.output.parent, url.removesuffix("/catalog.json"), previous, catalog, blobs)
+            stage_quirks(args.output.parent, pages_base, previous, catalog, blobs)
             if digests is not None:
                 write_catalog(args.output.parent / "resource-digests.json", digests)
                 if previous_digest:

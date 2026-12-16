@@ -138,9 +138,9 @@ async def _fetch_catalog_card(session: ClientSession, card: dict) -> tuple[str, 
                 async with session.get(target, allow_redirects=False) as asset:
                     return parsed.path.rsplit("/", 2)[-2], await _read_body(asset)
             raw = await _read_body(response)
-        if parsed.hostname == "raw.githubusercontent.com" and "/dashboard/sonoff/" in parsed.path:
-            if local_card_version(raw) != tag:
-                raise CardError("card_selection_changed")
+        # First-party modules are served from the repository or from the fixed Pages copy.
+        if "/dashboard/sonoff/" in parsed.path and local_card_version(raw) != tag:
+            raise CardError("card_selection_changed")
         return tag, raw
     except CardError:
         raise

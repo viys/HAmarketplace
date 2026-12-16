@@ -56,6 +56,22 @@ def validate_public_url(url: str) -> str:
     return url
 
 
+def _valid_blueprint_import(url: str, key: str) -> bool:
+    """Accept a repository blob link or the fixed Pages copy of one blueprint."""
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    name = re.escape(key)
+    if host == "github.com":
+        return re.fullmatch(
+            rf"/[A-Za-z0-9][A-Za-z0-9-]{{0,38}}/[A-Za-z0-9][A-Za-z0-9._-]{{0,99}}/blob/.+/{name}\.yaml",
+            parsed.path,
+        ) is not None
+    # Production copies live at a fixed GitHub Pages path. The version stays in the catalog.
+    return host.endswith(".github.io") and re.fullmatch(
+        rf"(?:/[^/]+)*/blueprints/(?:[^/]+/)+{name}\.yaml", parsed.path,
+    ) is not None
+
+
 def _validate_catalog(document: dict) -> dict:
     """Check a schema 1 document and adapt card keys for Hub consumers."""
     schema = json.loads(Path(__file__).with_name("catalog.schema.json").read_bytes())
@@ -76,9 +92,7 @@ def _validate_catalog(document: dict) -> dict:
                 continue
             validate_public_url(url)
             path = urlsplit(url).path
-            if kind == "blueprints" and (urlsplit(url).hostname != "github.com" or not re.fullmatch(
-                rf"/[A-Za-z0-9][A-Za-z0-9-]{{0,38}}/[A-Za-z0-9][A-Za-z0-9._-]{{0,99}}/blob/.+/{re.escape(key)}\.yaml", path,
-            )):
+            if kind == "blueprints" and not _valid_blueprint_import(url, key):
                 raise ValueError(f"invalid Blueprint import URL: {key}")
             if kind == "quirks" and not path.endswith(".py"):
                 raise ValueError(f"invalid Quirk download URL: {key}")

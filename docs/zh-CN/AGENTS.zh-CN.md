@@ -44,20 +44,21 @@ tools/package/package_local.py
 - 第三方来源写在 `extensions/dashboard/catalog.yaml` 的 `upstream` 下。生成器记录当前为 Hub 选定的稳定 Release 资源。
 - 第一方模块写在 `sonoff` 下。JavaScript 文件第一行是 `// sonoff_version: X.Y.Z`。这些条目不需要许可或版本字段。
 - 设备列出卡片 ID。可选字段是 `element` 和 `asset`。少用的屏蔽列表是 `blocked_tags` 和 `blocked_sha256`。
-- 上游卡片必须来自带 JavaScript 资源的稳定 GitHub Release。不支持用分支加提交分发。默认资源名是 `<id>.js`，文件名不同则设置 `asset`。
+- 上游卡片必须来自带 JavaScript 资源的稳定 GitHub Release。不支持用分支加提交分发。默认资源名是 `<id>.js`，文件名不同则设置 `asset`。第三方卡片仍使用各自的 GitHub Release 地址。
+- 正式发布从固定的 Pages 路径提供第一方模块。预览使用 `master` 上的 raw 地址，并且不复制文件。地址和相同版本检查见目录生成。
 - 第一方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。
 
 ## 蓝图
 
 自动化 YAML 放在 `extensions/blueprints/automation/sonoff/`。去掉 `.yaml` 的文件名就是蓝图 ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，蓝图变更时更新版本。把 ID 加入每个适用设备的 `blueprints` 列表。每个文件名在 `extensions/blueprints/tests/` 下保留一个专用测试。
 
-面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。
+面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。正式导入地址是固定的 Pages 路径。预览导入地址是本仓库的 `master` blob 链接，不带 commit SHA。Home Assistant 更新蓝图时会再次获取这个已保存的地址。
 
 ## Quirk
 
 在 `extensions/quirks/catalog.yaml` 记录 `repository`、`file`、完整 40 位 `commit`、`pr` 或 `branch` 之一，以及 SemVer `version`。上游脚本必须为每个被引用的设备明确注册 ZHA 制造商和型号，多个型号共用一个 Quirk 时也一样。
 
-本地生成把 `version` 和固定下载 URL 写入目录，并且不访问 GitHub。更新来源时记录上游变更。
+本地生成把 `version` 和上游固定提交的下载 URL 写入目录，并且不访问 GitHub。正式发布把当前脚本放在 `quirks/<id>/quirk.py`。版本号留在目录条目中。预览保持上游固定提交。更新来源时记录上游变更。
 
 ## 目录生成
 
@@ -69,7 +70,17 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 python -B -m unittest discover -s tools/catalog/tests
 ```
 
-本地生成读取当前工作树。访问不到 GitHub 时，第三方卡片仍留在目录中，下载 URL 和版本留空。
+本地生成读取当前工作树。访问不到 GitHub 时，第三方卡片仍留在目录中，下载 URL 和版本留空。这条命令不发布 Pages 文件。它的蓝图和第一方 Dashboard 链接使用仓库引用，Quirk 链接使用上游固定提交。
+
+正式发布和预览使用不同地址。版本号留在目录条目中，不写进路径。`extensions-vX.Y.Z` 把已验收快照复制到 `catalog.json` 旁边的固定路径：
+
+- `blueprints/automation/sonoff/<id>.yaml`
+- `dashboard/sonoff/<file>.js`
+- `quirks/<id>/quirk.py`
+
+推送 `master` 只更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接。预览的第一方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
+
+正式目录里已经有相同版本时，发布前先对比 Pages 上的文件。内容相同则不需要再次发布。内容不同则失败，并保留原文件。版本升高后，用新内容替换同一路径。预览不对比正式文件。
 
 ## 面板
 
@@ -91,6 +102,7 @@ Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sono
 - 保留许可、Quirk 出处、Home Assistant 授权检查、用户文件和自动化引用。目录刷新失败时保留最后一份有效目录。
 - 无人值守测试使用隔离的 Home Assistant 实例和模拟设备。
 - 发布、更改生产目录、破坏性操作或写入真实设备之前，先取得明确批准。
+- 流程、发布路径、命令或其他行为发生变化时，在同一次变更里更新描述该行为的文档。检查 README、AGENTS.md、贡献指南、开发指南和使用指南。
 
 ## 提交
 
@@ -135,4 +147,4 @@ npm --prefix frontend test
 
 Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览器测试需要 Playwright Chromium。`pwsh -File tests/ha/run-quirk-restart.ps1` 覆盖 Quirk 跨重启安装，需要 Docker 和脚本固定的镜像。`pwsh -File tests/ha/run-dashboard-cards.ps1` 仍读取已删除的夹具路径，夹具迁移完成前，不要把任一模式当作可以通过的入口。
 
-`.github/workflows/` 用两套独立标签发布。`vX.Y.Z` 发布该提交已经构建好的 Hub 安装包。`extensions-vX.Y.Z` 发布该提交已验收的扩展正式站点。推送 `master` 只更新预览站点。两个标签都必须已经指向当前 `master` 顶端，并且不会移动分支。这些工作流还没运行时，执行上面的本地检查。
+`.github/workflows/` 用两套独立标签发布。`vX.Y.Z` 发布该提交已经构建好的 Hub 安装包。`extensions-vX.Y.Z` 发布该提交已验收的扩展正式站点。推送 `master` 只更新预览站点。两个标签都必须已经指向当前 `master` 顶端，并且不会移动分支。正式地址、预览地址和相同版本的文件检查见目录生成。这些工作流还没运行时，执行上面的本地检查。

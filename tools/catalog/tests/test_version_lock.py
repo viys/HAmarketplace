@@ -11,10 +11,10 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from generate_catalog import current_digests, main, reject_version_reuse
+from generate_catalog import current_digests, main, reject_same_version_bytes, reject_version_reuse
 
 
-QUIRK = "quirks/demo/1.0.0/quirk.py"
+QUIRK = "quirks/demo/quirk.py"
 BLOB = b"print(1)\n"
 
 
@@ -44,13 +44,14 @@ class VersionLockTests(TestCase):
             reject_version_reuse(current, changed)
 
     def test_live_quirk_bytes_block_the_snapshot(self):
-        """Pages that already serve a Quirk path cannot have those bytes replaced."""
+        """The same version with different Pages bytes is rejected before any file is written."""
+        published = catalog()
         with TemporaryDirectory() as directory:
             output = Path(directory) / "catalog.json"
             args = [
                 "generate_catalog", "--repository", "owner/repo", "--output", str(output),
                 "--published-url", "https://pages.example/catalog.json",
-                "--initialize", "--acceptance", "--enforce-version-lock",
+                "--initialize", "--acceptance", "--enforce-version-lock", "--host-on-pages",
             ]
 
             def download(url, headers=None):
@@ -61,12 +62,51 @@ class VersionLockTests(TestCase):
                 raise HTTPError(url, 404, "missing", hdrs=None, fp=None)
 
             with patch.object(sys, "argv", args), patch.dict(os.environ, {}, clear=False), patch(
-                "generate_catalog.read_baseline", return_value=({}, False),
-            ), patch("generate_catalog.build_from_sources", return_value=(catalog(), {QUIRK: BLOB})), patch(
+                "generate_catalog.read_baseline", return_value=(published, False),
+            ), patch("generate_catalog.build_from_sources", return_value=(published, {QUIRK: BLOB})), patch(
                 "generate_catalog.validate_catalog",
             ), patch("generate_catalog.download", download):
                 self.assertEqual(main(), 1)
             self.assertFalse(output.exists())
+
+    def test_same_version_live_bytes_cover_every_hosted_file(self):
+        """A matching version must match the live blueprint, quirk, and dashboard bytes."""
+        pages = "https://pages.example"
+        previous = {
+            "blueprints": {"door": {
+                "version": "1.0.0", "import_url": f"{pages}/blueprints/automation/sonoff/door.yaml",
+            }},
+            "quirks": {"demo": {"version": "1.0.0", "download_url": f"{pages}/{QUIRK}"}},
+            "dashboard": {"card": {
+                "version": "1.0.0", "download_url": f"{pages}/dashboard/sonoff/card.js",
+            }},
+        }
+        blobs = {
+            "blueprints/automation/sonoff/door.yaml": b"blueprint\n",
+            QUIRK: BLOB,
+            "dashboard/sonoff/card.js": b"// sonoff_version: 1.0.0\n",
+        }
+
+        def download(url, headers=None):
+            relative = url.removeprefix(pages + "/")
+            if relative == "blueprints/automation/sonoff/door.yaml":
+                return b"changed\n"
+            return blobs[relative]
+
+        with patch("generate_catalog.download", download), self.assertRaisesRegex(ValueError, "blueprints door"):
+            reject_same_version_bytes(pages, previous, previous, blobs)
+        bumped = {
+            **previous,
+            "blueprints": {"door": {**previous["blueprints"]["door"], "version": "1.1.0"}},
+        }
+        with patch("generate_catalog.download", download):
+            reject_same_version_bytes(pages, previous, bumped, blobs)
+
+        def missing(url, headers=None):
+            raise HTTPError(url, 404, "missing", hdrs=None, fp=None)
+
+        with patch("generate_catalog.download", missing):
+            reject_same_version_bytes(pages, previous, previous, blobs)
 
     def test_first_production_snapshot_records_the_digest(self):
         """A 404 digest and a 404 Quirk path start the lock instead of blocking it."""
@@ -75,7 +115,7 @@ class VersionLockTests(TestCase):
             args = [
                 "generate_catalog", "--repository", "owner/repo", "--output", str(output),
                 "--published-url", "https://pages.example/catalog.json",
-                "--initialize", "--acceptance", "--enforce-version-lock",
+                "--initialize", "--acceptance", "--enforce-version-lock", "--host-on-pages",
             ]
 
             def download(url, headers=None):

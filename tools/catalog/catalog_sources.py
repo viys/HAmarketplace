@@ -39,8 +39,25 @@ def github_api(route: str) -> dict | list:
 
 
 def quirk_artifact(key: str, entry: dict) -> str:
-    """Derive the immutable Pages path from a validated Quirk ID and version."""
-    return f"quirks/{key}/{entry['version']}/quirk.py"
+    """Return the fixed Pages path for a Quirk. The version stays in the catalog entry."""
+    if not isinstance(entry, dict):
+        raise ValueError(f"invalid quirk entry: {key}")
+    return f"quirks/{key}/quirk.py"
+
+
+def pages_relative(base: str, url: object) -> str | None:
+    """Return a URL's path under one Pages prefix. Other hosts and preview paths are not hosted here."""
+    prefix = base.rstrip("/") + "/"
+    if not isinstance(url, str) or not url.startswith(prefix):
+        return None
+    relative = url[len(prefix):]
+    path = Path(relative)
+    if (
+        not relative or path.is_absolute() or ".." in path.parts
+        or relative == "preview" or relative.startswith("preview/")
+    ):
+        return None
+    return relative
 
 
 def resolve_quirk(key: str, source: dict, models: set[tuple[str, str]], *, include_url: bool = False) -> tuple[dict, bytes]:

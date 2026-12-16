@@ -1,0 +1,61 @@
+# Sonoff Device Hub development guide
+
+English · [简体中文](zh-CN/development.zh-CN.md)
+
+The Hub is the Home Assistant integration, management panel, device matching, catalog client, and extension lifecycle. Device matching data, Blueprints, Quirk sources, and Dashboard cards live under `extensions/`. Verify changes in an isolated Home Assistant instance. [Contributing](../CONTRIBUTING.md)
+
+## Local build
+
+Run these commands from the repository root. The frontend uses **Node.js 24** and npm. Local packaging uses Python. Python unit tests need an environment that can import Home Assistant and the ZHA dependencies. Browser tests use Playwright Chromium. [Frontend scripts](../frontend/package.json) · [Test index](../tests/README.md)
+
+### Build the management panel
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run build
+```
+
+The frontend entry is [`frontend/src/panel.ts`](../frontend/src/panel.ts). Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonoff_device_hub/frontend/`. After TypeScript changes, rebuild before browser tests or packaging. [Vite config](../frontend/vite.config.ts)
+
+### Build a local ZIP
+
+```sh
+python tools/package/package_local.py
+```
+
+The script builds the panel, reads the version from [`manifest.json`](../custom_components/sonoff_device_hub/manifest.json), and writes `sonoff_device_hub.zip` and `SHA256SUMS.txt` under `dist/<version>/`. If the frontend dependency directory is missing, the script runs `npm ci`. If the lockfile changed, run the install command above first.
+
+Extract the ZIP into `custom_components/sonoff_device_hub/` under an isolated Home Assistant configuration directory, and confirm that it contains `manifest.json` and `frontend/panel.js`. Restart Home Assistant, add the **Sonoff Device Hub** integration, and open the sidebar panel with an administrator account. If the panel fails to load, check the Home Assistant log and the built files in the installed directory first. [Package script](../tools/package/package_local.py) · [Installation](../README.md)
+
+## Run tests
+
+| Test | How to run it and what it covers |
+| --- | --- |
+| Frontend static checks | `npm --prefix frontend run typecheck` and `npm --prefix frontend run lint` check types and lint. |
+| Panel browser tests | After the build, run `npm --prefix frontend test`. Playwright Chromium and simulated Home Assistant responses cover the device list, catalog source, and panel actions. |
+| Python unit tests | In an environment with Home Assistant and ZHA dependencies, run `python -B -m unittest discover -s tests`. This covers catalog refresh and cache, device matching, Blueprints, Quirks, Dashboard cards, and diagnostics. |
+| Isolated HA Quirk acceptance | Run `pwsh -File tests/ha/run-quirk-restart.ps1`. This requires PowerShell, Chrome, a working Docker daemon, and the local Home Assistant image named by the script. The script starts a test container on local port `18130` and covers Quirk installation across a Home Assistant restart. |
+| Isolated HA Dashboard acceptance | The entry points are `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage` and `-Mode yaml`. The script still reads `extensions/dashboard/upstream/trv-schedule-card.json` and `extensions/devices/trv-zbl.json`, which are not in the tree. Do not use either mode as an acceptance entry point until the fixtures are migrated. |
+
+Python test data and assertions are mainly in [`tests/support/`](../tests/support) and [`tests/unit/`](../tests/unit). Isolated Home Assistant scripts and fixtures are in [`tests/ha/`](../tests/ha). Record panel simulation, isolated Home Assistant acceptance, and real-device trials separately.
+
+## Extension checks
+
+The catalog contract is in [`custom_components/sonoff_device_hub/catalog/`](../custom_components/sonoff_device_hub/catalog). Coverage thresholds and Python test requirements are in [`config/testing/`](../config/testing).
+
+Generate a catalog from the repository root. Replace `OWNER/REPO` with the repository the catalog should reference.
+
+```sh
+python -m pip install -r config/testing/requirements.txt
+python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
+```
+
+This command reads the working tree and does not publish Pages files. When GitHub cannot be reached, third-party card entries stay in the catalog and their download URL and version stay empty. Blueprint and first-party Dashboard links use the repository ref from the command. Quirk links use the upstream pin. In the Hub, open **More actions → Catalog source → Paste JSON**, paste `build/catalog.json`, and select **Validate and save** to preview device matching. To install from that source, Home Assistant must be able to reach the extension addresses in the catalog.
+
+The production site and the preview site use different addresses. The version stays in the catalog entry and is not part of the path. `extensions-vX.Y.Z` copies the accepted files beside `catalog.json`: `blueprints/automation/sonoff/<id>.yaml`, `dashboard/sonoff/<file>.js`, and `quirks/<id>/quirk.py`. Home Assistant updates a Blueprint by fetching the address stored at import, so the production address stays fixed. A push to `master` updates `preview/catalog.json` only and does not copy those files. Preview Blueprint links use the `blob/master` link in this repository. Preview first-party Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links do not include this repository's commit SHA. Third-party Dashboard cards keep their own GitHub Release URLs.
+
+When the published catalog already has the same version, production compares the live Pages file before replacing it. Identical content does not need another publish. Different content fails and leaves the file in place. A higher version replaces the file at the same path. Preview does not compare production files.
+
+Blueprint coverage, Dashboard coverage, and catalog tests run from the repository root. The commands are in [Contributing](../CONTRIBUTING.md).
