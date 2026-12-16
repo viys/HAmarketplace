@@ -70,7 +70,10 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         # Read a Settings-imported Blueprint without a Hub installation record.
         blueprint = folder / "blueprints" / "automation" / runtime.source.blueprint_owner / "remote_source_link_snzb02dr2.yaml"
         blueprint.parent.mkdir(parents=True)
-        blueprint.write_text("# sonoff_version: 0.9.0\nblueprint: {name: Sensor}\n", encoding="utf-8")
+        blueprint.write_text(
+            "blueprint:\n  name: Sensor\n  description: |\n    version: 0.9.0\n",
+            encoding="utf-8",
+        )
         runtime.quirks = SimpleNamespace(installed_record=Mock(side_effect=lambda extension_id: (
             {"version": "0.9.0"} if extension_id == "tp-wgzba-quirk" else None
         )))

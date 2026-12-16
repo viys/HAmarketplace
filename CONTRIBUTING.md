@@ -13,7 +13,7 @@ Include the extension definition, device references, and relevant tests in the s
 
 ## Add or update a Blueprint
 
-1. Put the automation YAML in [`extensions/blueprints/automation/sonoff/`](extensions/blueprints/automation/sonoff). Use the filename without `.yaml` as the Blueprint ID. Put `# sonoff_version: X.Y.Z` on the first line and update the version when the Blueprint changes.
+1. Put the automation YAML in [`extensions/blueprints/automation/sonoff/`](extensions/blueprints/automation/sonoff). Use the filename without `.yaml` as the Blueprint ID. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update the version when the Blueprint changes.
 2. Describe the roles and required devices or entities in the YAML, and declare the minimum Home Assistant version.
 3. Add the ID to each applicable device's `blueprints` list. Add or update the matching `test_<filename>.py` in [`extensions/blueprints/tests/`](extensions/blueprints/tests). Cover supported integrations, input validation, and any state transitions or timing affected by the change.
 

@@ -13,8 +13,8 @@ Some documents exist in English and in Chinese. The language link at the top of 
 - The integration, management panel, device matching, catalog client, and shared catalog contract live under `custom_components/sonoff_device_hub`. Panel source is `frontend/`. Hub tests are `tests/`.
 - Device matching data, automation Blueprints, ZHA Quirk sources, and Dashboard cards live under `extensions/`. Offline tooling lives under `tools/`.
 - The catalog `schema_version` is 1. Hub reads one catalog URL. Until version 1.0.0, do not keep compatibility with earlier catalog protocols, file layouts, cache shapes, or unpublished snapshots, including drafts of this protocol. Version 1.0.0 and later counts as released.
-- The published catalog URL is `https://viys.github.io/sonoff-device-hub-extensions/catalog.json`. The preview paste URL is `https://viys.github.io/sonoff-device-hub-extensions/preview/catalog.json`.
-- Hosting defaults live in `custom_components/sonoff_device_hub/runtime/const.py` and `tools/catalog/repo_defaults.py`. Change `DEFAULT_HUB_REPOSITORY`, `DEFAULT_EXTENSIONS_REPOSITORY`, and the matching tool defaults together. The integration domain stays `sonoff_device_hub`. The display name is Sonoff Device Hub. Manufacturer matching stays `SONOFF`.
+- The published catalog URL is `https://viys.github.io/HAmarketplace/catalog.json`. The preview paste URL is `https://viys.github.io/HAmarketplace/preview/catalog.json`.
+- Hosting defaults live in `custom_components/sonoff_device_hub/runtime/const.py`. Change `DEFAULT_HUB_REPOSITORY` and `DEFAULT_EXTENSIONS_REPOSITORY` together. The integration domain stays `sonoff_device_hub`. The display name is Sonoff Device Hub. Manufacturer matching stays `SONOFF`.
 - Keep the README focused on installation, usage, and commands that work with the current checkout.
 
 ## Layout
@@ -49,7 +49,7 @@ A device's `blueprints`, `quirks`, and `dashboard` lists use stable ids. Cards d
 
 ## Blueprints
 
-Store automation YAML under `extensions/blueprints/automation/sonoff/`. The filename without `.yaml` is the Blueprint id. Put `# sonoff_version: X.Y.Z` on the first line and update it when the Blueprint changes. Add the id to each applicable device's `blueprints` list. Keep one dedicated test per stem under `extensions/blueprints/tests/`.
+Store automation YAML under `extensions/blueprints/automation/sonoff/`. The filename without `.yaml` is the Blueprint id. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update it when the Blueprint changes. Add the id to each applicable device's `blueprints` list. Keep one dedicated test per stem under `extensions/blueprints/tests/`.
 
 The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files.
 

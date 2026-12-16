@@ -13,7 +13,7 @@
 
 ## 添加或更新 Blueprint
 
-1. 将自动化 YAML 放在 [`extensions/blueprints/automation/sonoff/`](../../extensions/blueprints/automation/sonoff)。以不含 `.yaml` 的文件名作为 Blueprint ID。第一行写 `# sonoff_version: X.Y.Z`，变更时更新版本。
+1. 将自动化 YAML 放在 [`extensions/blueprints/automation/sonoff/`](../../extensions/blueprints/automation/sonoff)。以不含 `.yaml` 的文件名作为 Blueprint ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，变更时更新版本。
 2. 在 YAML 中描述角色与所需设备或实体，并声明最低 Home Assistant 版本。
 3. 将 ID 加入适用设备的 `blueprints` 列表。在 [`extensions/blueprints/tests/`](../../extensions/blueprints/tests) 添加或更新匹配的 `test_<filename>.py`，覆盖支持的集成、输入校验，以及变更涉及的状态流转或时序。
 

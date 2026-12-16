@@ -1,5 +1,3 @@
-# sonoff_version: 1.0.0
-
 blueprint:
   name: "Link TP-WGZBA Target Temperature to TRVs"
   author: Sonoff
@@ -7,6 +5,8 @@ blueprint:
     Links a SONOFF TP-WGZBA thermostat (ZHA or Zigbee2MQTT) to one or more ZHA
     SONOFF TRV-ZBL, TRV-ZBT, or TRVZB valves, so their target temperatures follow
     the panel.
+
+    version: 1.0.0
   domain: automation
   homeassistant:
     min_version: 2025.4.0

@@ -172,24 +172,34 @@ def verify_blueprint(raw: bytes, *, size: int, digest: str) -> Blueprint:
     return blueprint
 
 
-_HUB_VERSION_COMMENT = re.compile(
-    r"(?m)^#\s*sonoff_version:\s*['\"]?(\d+\.\d+\.\d+)['\"]?\s*$",
+_DESCRIPTION_VERSION = re.compile(
+    r"(?m)^[ \t]*version:[ \t]*['\"]?(\d+\.\d+\.\d+)['\"]?[ \t]*$",
 )
 
 
 def blueprint_hub_version(raw: bytes) -> str | None:
-    """Read Hub SemVer from a YAML comment that HA's official importer ignores.
+    """Read Hub SemVer from one ``version:`` line in ``blueprint.description``.
 
-    Authoring form::
+    Official import keeps description text and drops YAML comments. Put the
+    line in its own paragraph so a folded description does not join it to the
+    prose::
 
-        # sonoff_version: 1.0.0
+        version: 1.0.0
     """
     try:
-        text = raw.decode("utf-8")
-    except UnicodeError:
+        document = yaml.load(raw.decode("utf-8"), Loader=_BlueprintLoader)
+    except (UnicodeError, yaml.YAMLError, RecursionError, ArtifactError):
         return None
-    match = _HUB_VERSION_COMMENT.search(text)
-    if match is None:
+    if not isinstance(document, dict):
         return None
-    version = match.group(1)
+    metadata = document.get("blueprint")
+    if not isinstance(metadata, dict):
+        return None
+    description = metadata.get("description")
+    if not isinstance(description, str):
+        return None
+    matches = _DESCRIPTION_VERSION.findall(description)
+    if len(matches) != 1:
+        return None
+    version = matches[0]
     return version if is_semver(version) else None

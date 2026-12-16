@@ -12,18 +12,18 @@ Sonoff Device Hub is a Home Assistant integration for finding compatible automat
 
 ## Install through Marketplace
 
-[![Open Sonoff Device Hub in Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=viys&repository=sonoff-device-hub&category=integration)
+[![Open Sonoff Device Hub in Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=viys&repository=HAmarketplace&category=integration)
 
 Open the repository in your Home Assistant using the button above. Follow the prompts to add the repository, then continue at step 3. To add the repository manually, start at step 1.
 
 1. In Home Assistant, open **Settings → Marketplace** and select **Add from link**. Connect your GitHub account if prompted.
-2. In the **Add from a GitHub link** dialog, paste the [Sonoff Device Hub repository URL](https://github.com/viys/sonoff-device-hub) and select **Add**.
+2. In the **Add from a GitHub link** dialog, paste the [Sonoff Device Hub repository URL](https://github.com/viys/HAmarketplace) and select **Add**.
 3. Open **Sonoff Device Hub** in Marketplace and select **Install**. Restart Home Assistant if prompted.
 4. Complete the integration setup. If setup does not open automatically, go to **Settings → Devices & Services → Add Integration** and search for **Sonoff Device Hub**. Then open it from the sidebar.
 
 ## Install from a ZIP
 
-1. Open GitHub Releases, choose a version, and download `sonoff_device_hub.zip` from **Assets**. [GitHub Releases](https://github.com/viys/sonoff-device-hub/releases)
+1. Open GitHub Releases, choose a version, and download `sonoff_device_hub.zip` from **Assets**. [GitHub Releases](https://github.com/viys/HAmarketplace/releases)
 2. Extract the ZIP contents into `custom_components/sonoff_device_hub/` under your Home Assistant configuration directory. The integration manifest should be at `custom_components/sonoff_device_hub/manifest.json`.
 3. Restart Home Assistant. Go to **Settings → Devices & Services → Add Integration**, search for **Sonoff Device Hub**, and add it.
 4. Open **Sonoff Device Hub** in the sidebar.

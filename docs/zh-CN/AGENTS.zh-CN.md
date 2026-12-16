@@ -13,8 +13,8 @@
 - 集成、管理面板、设备匹配、目录客户端和共享目录契约在 `custom_components/sonoff_device_hub`。面板源码在 `frontend/`。Hub 测试在 `tests/`。
 - 设备匹配数据、自动化蓝图、ZHA Quirk 来源和 Dashboard 卡片在 `extensions/`。离线工具在 `tools/`。
 - 目录 `schema_version` 为 1。Hub 读取一个目录 URL。1.0.0 之前，不要兼容更早的目录协议、文件布局、缓存形态或未发布快照，包括本协议的草稿。1.0.0 及之后视为已发布。
-- 已发布目录地址是 `https://viys.github.io/sonoff-device-hub-extensions/catalog.json`。预览粘贴地址是 `https://viys.github.io/sonoff-device-hub-extensions/preview/catalog.json`。
-- 托管默认值在 `custom_components/sonoff_device_hub/runtime/const.py` 和 `tools/catalog/repo_defaults.py`。修改 `DEFAULT_HUB_REPOSITORY`、`DEFAULT_EXTENSIONS_REPOSITORY` 以及工具中的对应默认值时一起改。集成 domain 保持 `sonoff_device_hub`。显示名称是 Sonoff Device Hub。制造商匹配保持 `SONOFF`。
+- 已发布目录地址是 `https://viys.github.io/HAmarketplace/catalog.json`。预览粘贴地址是 `https://viys.github.io/HAmarketplace/preview/catalog.json`。
+- 托管默认值在 `custom_components/sonoff_device_hub/runtime/const.py`。修改 `DEFAULT_HUB_REPOSITORY` 和 `DEFAULT_EXTENSIONS_REPOSITORY` 时一起改。集成 domain 保持 `sonoff_device_hub`。显示名称是 Sonoff Device Hub。制造商匹配保持 `SONOFF`。
 - README 只写当前检出可以执行的安装、使用和命令。
 
 ## 目录
@@ -49,7 +49,7 @@ tools/package/package_local.py
 
 ## 蓝图
 
-自动化 YAML 放在 `extensions/blueprints/automation/sonoff/`。去掉 `.yaml` 的文件名就是蓝图 ID。第一行写 `# sonoff_version: X.Y.Z`，蓝图变更时更新版本。把 ID 加入每个适用设备的 `blueprints` 列表。每个文件名在 `extensions/blueprints/tests/` 下保留一个专用测试。
+自动化 YAML 放在 `extensions/blueprints/automation/sonoff/`。去掉 `.yaml` 的文件名就是蓝图 ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，蓝图变更时更新版本。把 ID 加入每个适用设备的 `blueprints` 列表。每个文件名在 `extensions/blueprints/tests/` 下保留一个专用测试。
 
 面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。
 

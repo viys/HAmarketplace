@@ -22,7 +22,9 @@ SCHEMA_VERSION = 1
 REPO_ROOT = Path(__file__).resolve().parents[2] / "extensions"
 BLUEPRINTS_ROOT = REPO_ROOT / "blueprints"
 _BLUEPRINT_ID = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")
-_BLUEPRINT_VERSION = re.compile(r"(?m)^#[ \t]*sonoff_version:[ \t]*([^\r\n]*)")
+_DESCRIPTION_VERSION = re.compile(
+    r"(?m)^[ \t]*version:[ \t]*['\"]?([0-9]+\.[0-9]+\.[0-9]+)['\"]?[ \t]*$",
+)
 
 
 class BlueprintLoader(yaml.SafeLoader):
@@ -38,17 +40,16 @@ BlueprintLoader.add_constructor("!input", blueprint_input)
 
 
 def blueprint_version(relative: str) -> tuple[str, str]:
-    """Read a Blueprint's version comment and check that it declares metadata."""
+    """Read the version line in a Blueprint description and check its metadata."""
     path = BLUEPRINTS_ROOT / relative
-    text = path.read_text(encoding="utf-8")
-    comments = _BLUEPRINT_VERSION.findall(text)
-    version = comments[0].strip().strip("'\"") if len(comments) == 1 else ""
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError(f"{path}: expected one # sonoff_version: X.Y.Z comment")
-    document = yaml.load(text, Loader=BlueprintLoader)
+    document = yaml.load(path.read_text(encoding="utf-8"), Loader=BlueprintLoader)
     if not isinstance(document, dict) or not isinstance(document.get("blueprint"), dict):
         raise ValueError(f"{path}: missing Blueprint metadata")
-    return path.stem, version
+    description = document["blueprint"].get("description")
+    matches = _DESCRIPTION_VERSION.findall(description) if isinstance(description, str) else []
+    if len(matches) != 1:
+        raise ValueError(f"{path}: expected one version: X.Y.Z line in blueprint.description")
+    return path.stem, matches[0]
 
 
 def blueprint_relative(blueprint_id: str) -> str:

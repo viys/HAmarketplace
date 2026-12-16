@@ -21,8 +21,16 @@ from custom_components.sonoff_device_hub.runtime.const import (
 EXTENSION = "door_window_link_tp_wgzba"
 OWNER = "a" * 32
 RAW = (
-    "# sonoff_version: 1.0.0\n"
-    "blueprint:\n  name: Fixture\n  domain: automation\n  input: {}\ntriggers: []\nactions: []\n"
+    "blueprint:\n"
+    "  name: Fixture\n"
+    "  description: |\n"
+    "    Fixture blueprint.\n"
+    "\n"
+    "    version: 1.0.0\n"
+    "  domain: automation\n"
+    "  input: {}\n"
+    "triggers: []\n"
+    "actions: []\n"
 )
 
 

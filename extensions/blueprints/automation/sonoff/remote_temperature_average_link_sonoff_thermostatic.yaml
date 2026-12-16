@@ -1,5 +1,3 @@
-# sonoff_version: 1.0.0
-
 blueprint:
   name: Sync Average Temperature to SONOFF Thermostatic Devices
   author: Sonoff
@@ -8,6 +6,8 @@ blueprint:
     Home Assistant with one or more SONOFF TRVZB, TRV-ZBT, TRV-ZBL, or TP-WGZBA devices
     through ZHA or Zigbee2MQTT. Enable external temperature mode on each
     target before use.
+
+    version: 1.0.0
   domain: automation
   homeassistant:
     min_version: 2025.10.0

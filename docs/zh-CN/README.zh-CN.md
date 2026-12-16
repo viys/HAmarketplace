@@ -12,18 +12,18 @@ Sonoff Device Hub 是一个 Home Assistant 集成，帮助你为通过 ZHA 或 Z
 
 ## 通过 Marketplace 安装
 
-[![在 Home Assistant 中打开 Sonoff Device Hub](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=viys&repository=sonoff-device-hub&category=integration)
+[![在 Home Assistant 中打开 Sonoff Device Hub](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=viys&repository=HAmarketplace&category=integration)
 
 点击上方按钮，在你的 Home Assistant 中打开 Hub 的 Marketplace 页面。按提示添加仓库后，从第 3 步继续安装。手动添加仓库时，从第 1 步开始。
 
 1. 在 Home Assistant 中打开 **设置 → Marketplace**，选择 **Add from link**。如果系统提示连接 GitHub 账号，按提示完成授权。
-2. 在 **Add from a GitHub link** 对话框中粘贴 [Sonoff Device Hub 仓库链接](https://github.com/viys/sonoff-device-hub)，点击 **Add**。
+2. 在 **Add from a GitHub link** 对话框中粘贴 [Sonoff Device Hub 仓库链接](https://github.com/viys/HAmarketplace)，点击 **Add**。
 3. 在 Marketplace 中打开 **Sonoff Device Hub**，点击 **Install**。如有重启提示，按提示重启 Home Assistant。
 4. 完成集成配置。如果系统没有自动打开配置页面，进入 **设置 → 设备与服务 → 添加集成**，搜索并添加 **Sonoff Device Hub**，然后从侧边栏打开。
 
 ## 使用 ZIP 手动安装
 
-1. 打开 GitHub Releases，选择要安装的版本，在 **Assets** 中下载 `sonoff_device_hub.zip`。 [GitHub Releases](https://github.com/viys/sonoff-device-hub/releases)
+1. 打开 GitHub Releases，选择要安装的版本，在 **Assets** 中下载 `sonoff_device_hub.zip`。 [GitHub Releases](https://github.com/viys/HAmarketplace/releases)
 2. 将 ZIP 内容解压到 Home Assistant 配置目录下的 `custom_components/sonoff_device_hub/`，确认集成清单位于 `custom_components/sonoff_device_hub/manifest.json`。
 3. 重启 Home Assistant，进入 **设置 → 设备与服务 → 添加集成**，搜索并添加 **Sonoff Device Hub**。
 4. 从侧边栏打开 **Sonoff Device Hub**。

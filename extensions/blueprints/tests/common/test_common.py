@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import io
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -93,6 +94,11 @@ class BlueprintTests(unittest.TestCase):
                 for field in ("name", "author", "description"):
                     self.assertIsInstance(blueprint[field], str)
                     self.assertTrue(blueprint[field].strip())
+                versions = re.findall(
+                    r"(?m)^[ \t]*version:[ \t]*['\"]?(\d+\.\d+\.\d+)['\"]?[ \t]*$",
+                    blueprint["description"],
+                )
+                self.assertEqual(len(versions), 1)
                 self.assertEqual(blueprint["domain"], "automation")
                 self.assertIsInstance(blueprint["input"], dict)
                 for field in ("triggers", "actions"):

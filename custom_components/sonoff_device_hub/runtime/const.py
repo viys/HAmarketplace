@@ -15,9 +15,8 @@ CONF_CATALOG_LOCAL_DIGEST = "catalog_local_digest"
 # Production GitHub hosting (single place to retarget Hub + Extensions)
 # ---------------------------------------------------------------------------
 # When ownership moves, change DEFAULT_HUB_REPOSITORY and
-# DEFAULT_EXTENSIONS_REPOSITORY together, keep manifest.json documentation /
-# issue_tracker in sync (package_marketplace.py verifies), and update the
-# matching defaults in sonoff-device-hub-extensions/tools/catalog/repo_defaults.py.
+# DEFAULT_EXTENSIONS_REPOSITORY together, and keep manifest.json
+# documentation / issue_tracker in sync (package_marketplace.py verifies).
 #
 # DEFAULT_EXTENSIONS_REPOSITORY drives:
 #   - catalog / quirk / blueprint raw.githubusercontent.com URLs
@@ -29,8 +28,8 @@ CONF_CATALOG_LOCAL_DIGEST = "catalog_local_digest"
 # DEFAULT_EXTENSIONS_REF is the branch/tag used in those same URLs.
 # Config-entry options can override both at runtime; defaults below are the
 # production fallback used when options are unset.
-DEFAULT_HUB_REPOSITORY = "viys/sonoff-device-hub"
-DEFAULT_EXTENSIONS_REPOSITORY = "viys/sonoff-device-hub-extensions"
+DEFAULT_HUB_REPOSITORY = "viys/HAmarketplace"
+DEFAULT_EXTENSIONS_REPOSITORY = "viys/HAmarketplace"
 DEFAULT_EXTENSIONS_REF = "master"
 
 DEFAULT_HUB_OWNER, DEFAULT_HUB_REPO_NAME = DEFAULT_HUB_REPOSITORY.split("/", 1)

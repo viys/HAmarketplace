@@ -4,7 +4,9 @@ from hashlib import sha256
 from pathlib import Path
 import unittest
 
-from custom_components.sonoff_device_hub.blueprints.blueprint_artifact import ArtifactError, check_blueprint_source, verify_blueprint
+from custom_components.sonoff_device_hub.blueprints.blueprint_artifact import (
+    ArtifactError, blueprint_hub_version, check_blueprint_source, verify_blueprint,
+)
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "blueprints"
@@ -67,6 +69,31 @@ class BlueprintArtifactTests(unittest.TestCase):
         ):
             with self.subTest(sample=sample[-40:]), self.assertRaisesRegex(ArtifactError, "^unsafe_artifact$"):
                 verify_blueprint(sample, size=len(sample), digest=sha256(sample).hexdigest())
+
+
+class BlueprintVersionTests(unittest.TestCase):
+    """Read the description version that official import keeps."""
+
+    def test_description_line(self) -> None:
+        """Accept one version line, including the quoted form HA writes back."""
+        authored = (
+            "blueprint:\n"
+            "  description: >-\n"
+            "    Does a thing. Minimum version: 2025.4.0 is prose.\n"
+            "\n"
+            "    version: 1.2.3\n"
+            "  domain: automation\n"
+        )
+        dumped = 'blueprint:\n  description: "Does a thing. Minimum version: 2025.4.0 is prose.\\nversion: 1.2.3"\n'
+        self.assertEqual(blueprint_hub_version(authored.encode()), "1.2.3")
+        self.assertEqual(blueprint_hub_version(dumped.encode()), "1.2.3")
+
+    def test_comment_is_not_a_version(self) -> None:
+        """Ignore a header comment, and reject zero or several description lines."""
+        comment_only = b"# sonoff_version: 9.9.9\nblueprint:\n  description: No version line.\n"
+        self.assertIsNone(blueprint_hub_version(comment_only))
+        several = b'blueprint:\n  description: "version: 1.0.0\\nversion: 2.0.0\\n"\n'
+        self.assertIsNone(blueprint_hub_version(several))
 
 
 if __name__ == "__main__":
