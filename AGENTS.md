@@ -6,15 +6,7 @@ Work from the repository root.
 
 ## Documentation languages
 
-Some documents exist in English and in Chinese. When you change either copy, update the other in the same change. Both copies must describe the same behavior, paths, commands, and limits. Do not leave one language behind.
-
-| English | 简体中文 |
-| --- | --- |
-| `README.md` | `docs/zh-CN/README.zh-CN.md` |
-| `CONTRIBUTING.md` | `docs/zh-CN/CONTRIBUTING.zh-CN.md` |
-| `AGENTS.md` | `docs/zh-CN/AGENTS.zh-CN.md` |
-
-`docs/zh-CN/development.zh-CN.md` and `docs/zh-CN/user-guide.zh-CN.md` currently have no English copy. If you add one, list the pair here and keep both copies in sync from then on.
+Some documents exist in English and in Chinese. The language link at the top of a document is the other copy. When you change either copy, update the other in the same change. Both copies must describe the same behavior, paths, commands, and limits. Do not leave one language behind.
 
 ## Repository
 
@@ -99,6 +91,30 @@ Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonof
 - Preserve licenses, Quirk provenance, Home Assistant authorization checks, user-owned files, and automation references. Keep the last valid catalog when refresh fails.
 - Use an isolated Home Assistant instance and simulated devices for unattended tests.
 - Get explicit approval before a release, a production catalog change, a destructive operation, or a write to a real device.
+
+## Commits
+
+Use a short imperative Conventional Commit subject:
+
+```text
+type: what the change does
+```
+
+Keep one concern in each commit. Name the outcome, not the file list. Use only these types:
+
+- `feat`: a new feature
+- `fix`: a bug fix
+- `docs`: documentation only
+- `style`: formatting that does not change the meaning of the code
+- `refactor`: neither a bug fix nor a new feature
+- `perf`: a performance improvement
+- `test`: adding missing tests or correcting existing tests
+- `build`: the build system or external dependencies
+- `ci`: CI configuration and scripts
+- `chore`: other maintenance that does not change product code or tests
+- `revert`: reverting an earlier commit
+
+Leave the body empty when the subject already states the outcome. Otherwise leave one blank line, then write complete sentences about the behavior change.
 
 ## Tests
 

@@ -6,15 +6,7 @@
 
 ## 文档语言
 
-部分文档同时有英文和中文。修改其中一份时，必须在同一次变更里同步另一份。两份文档必须描述相同的行为、路径、命令和限制，不能只改一种语言。
-
-| English | 简体中文 |
-| --- | --- |
-| `README.md` | `docs/zh-CN/README.zh-CN.md` |
-| `CONTRIBUTING.md` | `docs/zh-CN/CONTRIBUTING.zh-CN.md` |
-| `AGENTS.md` | `docs/zh-CN/AGENTS.zh-CN.md` |
-
-`docs/zh-CN/development.zh-CN.md` 和 `docs/zh-CN/user-guide.zh-CN.md` 目前没有英文版。如果补上英文版，把这一对加入上表，并从那时起保持同步。
+部分文档同时有英文和中文。文档开头的语言链接就是另一份。修改其中一份时，必须在同一次变更里同步另一份。两份文档必须描述相同的行为、路径、命令和限制，不能只改一种语言。
 
 ## 仓库
 
@@ -99,6 +91,30 @@ Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sono
 - 保留许可、Quirk 出处、Home Assistant 授权检查、用户文件和自动化引用。目录刷新失败时保留最后一份有效目录。
 - 无人值守测试使用隔离的 Home Assistant 实例和模拟设备。
 - 发布、更改生产目录、破坏性操作或写入真实设备之前，先取得明确批准。
+
+## 提交
+
+使用简短的祈使句 Conventional Commit 主题：
+
+```text
+type: what the change does
+```
+
+每次提交只包含一件事。主题写结果，不写文件清单。只使用这些类型：
+
+- `feat`：新功能
+- `fix`：缺陷修复
+- `docs`：仅文档
+- `style`：不改变代码含义的格式调整
+- `refactor`：既不修复缺陷也不新增功能
+- `perf`：性能改进
+- `test`：补充缺失测试或修正现有测试
+- `build`：构建系统或外部依赖
+- `ci`：持续集成配置和脚本
+- `chore`：不改产品代码和测试的其他维护
+- `revert`：撤销先前的提交
+
+主题已经说明结果时，正文留空。否则空一行，再用完整句子说明行为变化。
 
 ## 测试
 
