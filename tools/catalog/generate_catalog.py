@@ -348,8 +348,10 @@ def build_from_sources(
     if repository is None:
         raise ValueError("--repository is required")
 
-    raw_root = f"https://raw.githubusercontent.com/{repository}/{quote(ref, safe='/')}"
-    blob_root = f"https://github.com/{repository}/blob/{quote(ref, safe='/')}"
+    # Authoring files are stored under extensions/ in this repository.
+    source_root = "extensions"
+    raw_root = f"https://raw.githubusercontent.com/{repository}/{quote(ref, safe='/')}/{source_root}"
+    blob_root = f"https://github.com/{repository}/blob/{quote(ref, safe='/')}/{source_root}"
     for key, entry in base["blueprints"].items():
         relative = f"blueprints/{entry.pop('path')}"
         if publish:

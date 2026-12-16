@@ -65,7 +65,7 @@ class TestCatalogSources(TestCase):
         self.assertEqual(verify.call_count, len(authored) + len(local))
         for key, entry in doc["blueprints"].items():
             self.assertTrue(entry["import_url"].startswith(
-                "https://github.com/example/fork/blob/feature/test/blueprints/",
+                "https://github.com/example/fork/blob/feature/test/extensions/blueprints/",
             ))
             self.assertTrue(entry["import_url"].endswith(f"/{key}.yaml"))
         for key, source in quirks.items():
@@ -76,7 +76,7 @@ class TestCatalogSources(TestCase):
             self.assertNotIn("sha256", doc["quirks"][key])
         for key, source in local.items():
             self.assertTrue(doc["dashboard"][key]["download_url"].endswith(
-                f"/feature/test/dashboard/sonoff/{card_asset(key, source)}",
+                f"/feature/test/extensions/dashboard/sonoff/{card_asset(key, source)}",
             ))
         for key in upstream:
             self.assertIsNone(doc["dashboard"][key]["download_url"])
@@ -155,7 +155,7 @@ class TestCatalogSources(TestCase):
         doc = build(publish=True)
         for key, entry in doc["blueprints"].items():
             self.assertTrue(entry["import_url"].startswith(
-                "https://github.com/example/fork/blob/feature/test/blueprints/",
+                "https://github.com/example/fork/blob/feature/test/extensions/blueprints/",
             ))
             self.assertTrue(entry["import_url"].endswith(f"/{key}.yaml"))
         for key, source in quirks.items():
