@@ -54,6 +54,8 @@ tools/package/package_local.py
 
 面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。正式导入地址是固定的 Pages 路径。预览导入地址是本仓库的 `master` blob 链接，不带 commit SHA。Home Assistant 更新蓝图时会再次获取这个已保存的地址。
 
+Hub 根据当前目录里该条目的导入地址定位已安装蓝图，并且只检查目录中列出的蓝图。GitHub 地址对应 `blueprints/automation/<所有者>/<id>.yaml`，所有者来自该地址。其他地址，包括 GitHub Pages，对应 `blueprints/automation/<主机名>/<id>.yaml`。
+
 ## Quirk
 
 在 `extensions/quirks/catalog.yaml` 记录 `repository`、`file`、完整 40 位 `commit`、`pr` 或 `branch` 之一，以及 SemVer `version`。上游脚本必须为每个被引用的设备明确注册 ZHA 制造商和型号，多个型号共用一个 Quirk 时也一样。

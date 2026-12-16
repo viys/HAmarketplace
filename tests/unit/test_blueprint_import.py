@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from homeassistant.core import CoreState
 
-from custom_components.sonoff_device_hub.blueprints.blueprint_ha import BlueprintHAError
+from custom_components.sonoff_device_hub.blueprints.blueprint_ha import BlueprintHAError, native_blueprint_path
 from custom_components.sonoff_device_hub.blueprints.blueprint_lifecycle import BlueprintLifecycle, LifecycleError
 from custom_components.sonoff_device_hub.runtime.const import (
     DEFAULT_EXTENSIONS_OWNER,
@@ -144,6 +144,34 @@ class FixtureRegistry:
         return self.status()
 
 
+class NativePathTests(unittest.TestCase):
+    """Map each catalog import URL to the file Home Assistant stores."""
+
+    def test_catalog_urls_select_their_own_folders(self):
+        stem = "door_window_link_tp_wgzba.yaml"
+        cases = {
+            f"https://github.com/viys/HAmarketplace/blob/master/extensions/blueprints/automation/sonoff/{stem}":
+                f"viys/{stem}",
+            f"https://github.com/fork-user/extensions/blob/dev/blueprints/automation/sonoff/{stem}":
+                f"fork-user/{stem}",
+            f"https://raw.githubusercontent.com/other/repo/abc/extensions/blueprints/automation/sonoff/{stem}":
+                f"other/{stem}",
+            f"https://viys.github.io/HAmarketplace/blueprints/automation/sonoff/{stem}":
+                f"viys.github.io/{stem}",
+            f"https://cdn.example.com/packs/{stem}":
+                f"cdn.example.com/{stem}",
+            "https://www.home-assistant.io/blueprints/tutorial.yaml":
+                "homeassistant/tutorial.yaml",
+        }
+        for url, path in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(native_blueprint_path(url), path)
+
+    def test_non_file_urls_have_no_local_path(self):
+        self.assertIsNone(native_blueprint_path("https://gist.github.com/someone/abc"))
+        self.assertIsNone(native_blueprint_path("https://github.com/viys/HAmarketplace"))
+
+
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
     """Verify import plans, stale rejection and native remove."""
 
@@ -165,6 +193,30 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         status = await self.hub.async_status(OWNER, EXTENSION)
         self.assertEqual(status["installed_version"], "1.0.0")
         self.assertFalse(status["remove_in_settings"])
+
+    async def test_pages_file_is_found_from_the_catalog_url(self):
+        """Recognize a Pages import in the host folder, including after the configured owner changes."""
+        url = (
+            "https://viys.github.io/HAmarketplace/blueprints/automation/sonoff/"
+            f"{EXTENSION}.yaml"
+        )
+        self.registry.catalog.data["blueprints"][EXTENSION]["import_url"] = url
+        from custom_components.sonoff_device_hub.catalog.extensions_source import ExtensionsSource
+
+        self.registry.source = ExtensionsSource("fork-user/HAmarketplace", DEFAULT_EXTENSIONS_REF)
+        relative = f"viys.github.io/{EXTENSION}.yaml"
+        self.assertEqual(self.hub._native_path(EXTENSION), relative)
+        missed = Path(self.scratch.name) / "blueprints" / "automation" / "HAmarketplace" / f"{EXTENSION}.yaml"
+        missed.parent.mkdir(parents=True)
+        missed.write_text(RAW, encoding="utf-8")
+        self.assertFalse((await self.hub.async_status(OWNER, EXTENSION))["imported"])
+        target = Path(self.scratch.name) / "blueprints" / "automation" / relative
+        target.parent.mkdir(parents=True)
+        target.write_text(RAW, encoding="utf-8")
+        status = await self.hub.async_status(OWNER, EXTENSION)
+        self.assertTrue(status["imported"])
+        self.assertEqual(status["path"], relative)
+        self.assertEqual(status["installed_version"], "1.0.0")
 
     async def test_fork_import_preserves_the_official_install_record(self):
         """Keep distinct native Blueprint ownership under official and fork owners."""

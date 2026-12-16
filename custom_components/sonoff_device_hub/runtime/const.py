@@ -21,8 +21,10 @@ CONF_CATALOG_LOCAL_DIGEST = "catalog_local_digest"
 # DEFAULT_EXTENSIONS_REPOSITORY drives:
 #   - catalog / quirk / blueprint raw.githubusercontent.com URLs
 #   - GitHub blob URLs stored as HA blueprint source_url (Settings → Re-import)
-#   - native HA folder blueprints/automation/<owner>/… where <owner> is the
-#     GitHub owner segment. Do NOT hardcode the owner elsewhere — use
+#   - the fallback folder blueprints/automation/<owner>/… when a catalog
+#     Blueprint has no import URL, and the journal key when Home Assistant
+#     stored that file under <owner>. The folder for a catalog Blueprint comes
+#     from its import URL. Do NOT hardcode the owner elsewhere — use
 #     ExtensionsSource.blueprint_owner / DEFAULT_EXTENSIONS_OWNER /
 #     DEFAULT_EXTENSIONS_REPO_NAME / ExtensionsSource.repository_name.
 # DEFAULT_EXTENSIONS_REF is the branch/tag used in those same URLs.

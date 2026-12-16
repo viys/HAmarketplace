@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from posixpath import normpath
 import re
+from urllib.parse import unquote, urlsplit
 
 from homeassistant.components.automation import automations_with_blueprint
 from homeassistant.components.automation.config import async_validate_config_item
@@ -26,6 +27,46 @@ _GITHUB_BLOB = re.compile(
 _GITHUB_RAW = re.compile(
     r"^https://raw\.githubusercontent\.com/(?P<repo>[^/]+/[^/]+)/(?P<ref>[^/]+)/(?P<path>.+)$"
 )
+_HA_WEBSITE = re.compile(r"[a-z0-9-]+\.home-assistant\.io")
+
+
+def native_blueprint_path(url: str) -> str | None:
+    """Return the automation path Home Assistant assigns to one import URL.
+
+    A GitHub blob or raw address uses the repository owner in that address.
+    Any other HTTPS address, including GitHub Pages, uses the URL host.
+    The filename is the last segment of the address. Gist and community
+    topic addresses are named from a network response, so they have no path here.
+    """
+    parsed = urlsplit(url.strip())
+    host = (parsed.hostname or "").lower()
+    parts = [unquote(part) for part in parsed.path.split("/") if part]
+    if (
+        parsed.scheme != "https" or not host or not parts
+        or any(part in {".", ".."} for part in parts)
+        or host in {"gist.github.com", "community.home-assistant.io"}
+    ):
+        return None
+    filename = parts[-1]
+    if host == "github.com":
+        if len(parts) < 5 or parts[2] != "blob":
+            return None
+        return _yaml_path(parts[0], filename)
+    if host == "raw.githubusercontent.com":
+        if len(parts) < 4:
+            return None
+        return _yaml_path(parts[0], filename)
+    if _HA_WEBSITE.fullmatch(host) and filename.endswith(".yaml"):
+        return _yaml_path("homeassistant", filename)
+    return _yaml_path(host, filename)
+
+
+def _yaml_path(folder: str, filename: str) -> str | None:
+    """Match Home Assistant's suggested stem, then the Hub's ``.yaml`` suffix."""
+    stem = filename.removesuffix(".yaml")
+    if not folder or not stem or stem.endswith(".yaml"):
+        return None
+    return f"{folder}/{stem}.yaml"
 
 
 class BlueprintHAError(ValueError):

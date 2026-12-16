@@ -54,6 +54,8 @@ Store automation YAML under `extensions/blueprints/automation/sonoff/`. The file
 
 The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files. The production import URL is a fixed Pages path. The preview import URL is the `master` blob link in this repository, without a commit SHA. Home Assistant updates a Blueprint by fetching that stored address again.
 
+Hub locates each installed Blueprint from that entry's import URL in the catalog it is using. It checks only the Blueprints listed there. A GitHub address is stored at `blueprints/automation/<owner>/<id>.yaml`, using the owner in the address. Any other address, including GitHub Pages, is stored at `blueprints/automation/<host>/<id>.yaml`.
+
 ## Quirks
 
 Record `repository`, `file`, the full 40-character `commit`, either `pr` or `branch`, and a SemVer `version` in `extensions/quirks/catalog.yaml`. The upstream script must explicitly register the ZHA manufacturer and model for every referenced device, including when several models share one Quirk.

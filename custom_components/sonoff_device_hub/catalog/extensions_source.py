@@ -79,11 +79,13 @@ class ExtensionsSource:
 
     @property
     def blueprint_owner(self) -> str:
-        """HA folder under ``blueprints/automation/<owner>/`` for native imports.
+        """GitHub owner of the configured repository.
 
-        Always the GitHub owner of ``repository``. With production defaults that
-        equals ``DEFAULT_EXTENSIONS_OWNER`` (from ``DEFAULT_EXTENSIONS_REPOSITORY``).
-        Not the Hub domain ``sonoff_device_hub``.
+        A catalog Blueprint is stored under the folder selected by its import URL.
+        This owner is used when that URL is missing, and as the journal key when
+        Home Assistant stored the file under this owner. With production defaults
+        it equals ``DEFAULT_EXTENSIONS_OWNER``. It is not the Hub domain
+        ``sonoff_device_hub``.
         """
         return self.repository.split("/", 1)[0]
 

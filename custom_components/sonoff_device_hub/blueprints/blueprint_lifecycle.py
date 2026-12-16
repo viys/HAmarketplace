@@ -15,11 +15,10 @@ from uuid import uuid4
 from homeassistant.core import HomeAssistant
 
 from .blueprint_artifact import ArtifactError, blueprint_hub_version, verify_blueprint
-from .blueprint_ha import BlueprintHA, BlueprintHAError
+from .blueprint_ha import BlueprintHA, BlueprintHAError, native_blueprint_path
 from .blueprint_journal import MAX_INSTALLED, BlueprintJournal, JournalError
 from ..catalog.registry import Registry
 from ..catalog.registry_schema import catalog_blueprint_version, is_semver, semver_update_available
-from urllib.parse import urlsplit
 
 _PLAN_TTL = 300
 _PLAN_LIMIT = 100
@@ -71,10 +70,19 @@ class BlueprintLifecycle:
             self._journal_ready = True
 
     def _native_path(self, extension_id: str) -> str:
-        """Match HA's GitHub import filename while retaining the official owner by default."""
-        url = ((self._catalog_data() or {}).get("blueprints", {}).get(extension_id) or {}).get("import_url")
-        owner = urlsplit(url).path.split("/")[1] if url else self.registry.source.blueprint_owner
-        return f"{owner}/{extension_id}.yaml"
+        """Resolve one catalog Blueprint to the file Home Assistant stored for its import URL."""
+        entry = ((self._catalog_data() or {}).get("blueprints") or {}).get(extension_id) or {}
+        url = entry.get("import_url") if isinstance(entry, dict) else None
+        if isinstance(url, str) and (path := native_blueprint_path(url)):
+            return path
+        return f"{self.registry.source.blueprint_owner}/{extension_id}.yaml"
+
+    def _automation_files(self, extension_id: str) -> list[Path]:
+        """Return the YAML candidates for one catalog Blueprint, without scanning the tree."""
+        base = (
+            Path(self.hass.config.config_dir) / "blueprints" / "automation" / self._native_path(extension_id)
+        ).with_suffix("")
+        return [base.with_suffix(".yaml"), base.with_suffix(".yml"), base]
 
     def _journal_id(self, extension_id: str, path: str) -> str:
         """Keep official journal keys compatible and isolate fork installations by path."""
@@ -104,24 +112,13 @@ class BlueprintLifecycle:
         return catalog_blueprint_version(self._catalog_data(), extension_id)
 
     def _local_present(self, extension_id: str) -> bool:
-        path = self._native_path(extension_id)
-        base = (Path(self.hass.config.config_dir) / "blueprints" / "automation" / path).with_suffix("")
         try:
-            return (
-                base.with_suffix(".yaml").is_file()
-                or base.with_suffix(".yml").is_file()
-                or base.is_file()
-            )
+            return any(candidate.is_file() for candidate in self._automation_files(extension_id))
         except OSError:
             return False
 
     def _read_local_version(self, extension_id: str) -> str | None:
-        root = Path(self.hass.config.config_dir) / "blueprints" / "automation" / Path(self._native_path(extension_id)).parent
-        for candidate in (
-            root / f"{extension_id}.yaml",
-            root / f"{extension_id}.yml",
-            root / extension_id,
-        ):
+        for candidate in self._automation_files(extension_id):
             try:
                 if candidate.is_file():
                     return blueprint_hub_version(candidate.read_bytes())
