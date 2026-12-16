@@ -147,4 +147,4 @@ npm --prefix frontend test
 
 Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览器测试需要 Playwright Chromium。`pwsh -File tests/ha/run-quirk-restart.ps1` 覆盖 Quirk 跨重启安装，需要 Docker 和脚本固定的镜像。`pwsh -File tests/ha/run-dashboard-cards.ps1` 仍读取已删除的夹具路径，夹具迁移完成前，不要把任一模式当作可以通过的入口。
 
-`.github/workflows/` 用两套独立标签发布。`vX.Y.Z` 发布该提交已经构建好的 Hub 安装包。`extensions-vX.Y.Z` 发布该提交已验收的扩展正式站点。推送 `master` 只更新预览站点。两个标签都必须已经指向当前 `master` 顶端，并且不会移动分支。正式地址、预览地址和相同版本的文件检查见目录生成。这些工作流还没运行时，执行上面的本地检查。
+`.github/workflows/` 用两套独立标签发布。`vX.Y.Z` 发布该提交已经构建好的 Hub 安装包。`extensions-vX.Y.Z` 发布该提交已验收的扩展正式站点。推送 `master` 只更新预览站点。两个标签都必须已经指向当前 `master` 顶端，并且不会移动分支。Pages 在 GitHub 接受部署后保留该部署，再检查线上文件，并等待站点变得可读。线上文件和快照不一致时，工作流恢复上一份快照。正式地址、预览地址和相同版本的文件检查见目录生成。这些工作流还没运行时，执行上面的本地检查。
