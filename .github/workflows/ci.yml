@@ -123,6 +123,7 @@ jobs:
             node tools/dashboard/run_coverage.mjs --base "$BASE_SHA"
           else
             node tools/dashboard/run_coverage.mjs
+          fi
 
   catalog:
     name: Catalog tests
