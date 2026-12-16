@@ -1,0 +1,22 @@
+{
+  "name": "sonoff-device-hub-panel",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24 <25" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings src vite.config.ts",
+    "test": "node --test ../tests/browser/hub-device-list.test.mjs",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "oxlint": "1.96.0",
+    "playwright": "1.65.2",
+    "typescript": "5.9.3",
+    "vite": "8.4.1"
+  }
+}

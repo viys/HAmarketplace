@@ -1,0 +1,404 @@
+"""Strict, authenticated and read-only C1 WebSocket operations."""
+
+from hashlib import sha256
+import hmac
+import json
+from uuid import UUID
+
+import probatio
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from ..blueprints.blueprint_artifact import ArtifactError
+from ..blueprints.blueprint_ha import BlueprintHAError
+from ..blueprints.blueprint_journal import JournalError
+from ..blueprints.blueprint_lifecycle import LifecycleError
+from ..blueprints.blueprint_target import TargetError
+from ..cards.card_asset import CardError
+from ..runtime.const import CONF_CATALOG_FILE, CONF_CATALOG_LOCAL_DIGEST, DOMAIN
+from ..runtime.events import SAFE_ERRORS
+from ..quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, ReviewedQuirkBinding
+from ..quirks.quirk_preflight import QuirkPreflightError
+from ..catalog.registry_schema import CatalogError, MAX_BODY
+from ..runtime.runtime import API_VERSION, CAPABILITIES, Runtime, active_runtime
+
+DEFAULT_LIMIT = 50
+_CURSOR = probatio.All(str, probatio.Match(r"^[1-9][0-9]{0,8}\.[a-f0-9]{64}\Z"))
+_DEVICE = probatio.All(str, probatio.Match(r"^[a-zA-Z0-9_-]{1,64}\Z"))
+_CATALOG_DEVICE = probatio.All(str, probatio.Match(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z"))
+# Blueprint stem ids (remote_temperature_...) or quirk slugs (tp-wgzba-quirk).
+_EXTENSION = probatio.All(
+    str, probatio.Length(max=129),
+    probatio.Match(
+        r"^(?:[a-z0-9]+(?:_[a-z0-9]+)*|[a-z0-9]+(?:-[a-z0-9]+)*)\Z"
+    ),
+)
+_OPERATION = probatio.All(str, probatio.Match(r"^[a-f0-9]{32}\Z"))
+_CARD = probatio.All(str, probatio.Match(r"^[a-z0-9][a-z0-9-]{0,63}\Z"))
+_DIGEST = probatio.All(str, probatio.Match(r"^[a-f0-9]{64}\Z"))
+_BLUEPRINT_ACTION = probatio.All(str, probatio.Match(r"^(import|install|update|restore|remove)\Z"))
+_QUIRK_ACTION = probatio.All(str, probatio.Match(r"^(install|update|remove)\Z"))
+_QUIRK_ERRORS = {
+    "local_preview", "artifact_unavailable",
+    "compatibility_unknown", "incompatible_device", "invalid_operation", "invalid_plan", "journal_unavailable",
+    "operation_pending", "ownership_conflict", "quirks_not_configured", "quirks_restart_required",
+    "quirks_config_unavailable", "recovery_required", "target_changed",
+    "unidentified_quirk", "unreviewed_code", "verification_pending", "version_conflict", "built_in_quirk_conflict",
+    "custom_quirk_conflict", "no_update",
+}
+
+
+def _limit(value: object) -> int:
+    """Require an actual integer without bool/string coercion."""
+    if type(value) is not int or not 1 <= value <= 100:
+        raise probatio.Invalid("limit must be an integer from 1 to 100")
+    return value
+
+
+class CursorError(ValueError):
+    """A stale, invalid or forged page token."""
+
+
+def _page(runtime: Runtime, items: list[dict], msg: dict, inventory: str, catalog: int | None) -> dict:
+    """Bind paged results to the view, active runtime, filter and request size."""
+    limit = msg.get("limit", DEFAULT_LIMIT)
+    binding = json.dumps([msg["type"], inventory, catalog, msg.get("device_id"), limit])
+    offset = 0
+    if cursor := msg.get("cursor"):
+        requested, signature = cursor.split(".")
+        expected = hmac.new(runtime.cursor_key, f"{binding}:{requested}".encode(), sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected) or int(requested) >= len(items):
+            raise CursorError
+        offset = int(requested)
+    end = offset + limit
+
+    # The token carries no device identifiers or user-controlled strings.
+    cursor = None
+    if end < len(items):
+        digest = hmac.new(runtime.cursor_key, f"{binding}:{end}".encode(), sha256).hexdigest()
+        cursor = f"{end}.{digest}"
+    return {
+        "items": items[offset:end], "next_cursor": cursor,
+        "inventory_revision": inventory, "catalog_revision": catalog,
+    }
+
+
+async def _handle(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict,
+) -> None:
+    """Dispatch only explicitly registered operations on the live entry."""
+    runtime = active_runtime(hass)
+    suffix = msg["type"].split("/", 1)[1]
+    message_id = msg["id"]
+    if runtime is None:
+        connection.send_error(message_id, "not_ready", "Sonoff Device Hub is not ready")
+        return
+    if suffix == "get_status":
+        reply = {
+            "api_version": API_VERSION, "app_version": runtime.version,
+            "readiness": "ready", "capabilities": CAPABILITIES,
+        }
+    elif suffix == "get_catalog_status":
+        reply = runtime.registry.status()
+    elif suffix == "get_catalog_source":
+        registry = runtime.registry
+        reply = {
+            "mode": registry.mode or "official", "url": registry.url,
+            "pasted": registry.remembered_pasted(), "allow_install": registry.allow_install,
+        }
+    elif suffix == "set_catalog_source":
+        registry = runtime.registry
+        try:
+            await registry.async_select(msg["mode"], msg.get("url", "").strip(), msg.get("pasted"), msg.get("allow_install", False))
+        except (CatalogError, OSError) as error:
+            code = str(error) if isinstance(error, CatalogError) else "cache_write"
+            connection.send_error(message_id, code, "Catalog source could not be saved")
+            return
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        options = {key: value for key, value in entry.options.items() if key not in {CONF_CATALOG_FILE, CONF_CATALOG_LOCAL_DIGEST}}
+        options.update(registry.source_options())
+        hass.config_entries.async_update_entry(entry, options=options)
+        reply = registry.status()
+    elif suffix == "refresh_catalog":
+        reply = await runtime.registry.async_refresh(manual=True)
+        # Quirk artifacts download on Install/Update only; journal stays for display.
+    elif suffix in {"list_dashboard_cards", "install_dashboard_card", "remove_dashboard_card"}:
+        device_id = msg.get("device_id")
+        catalog_device_id = msg.get("catalog_device_id")
+
+        async def resolve_card():
+            """Resolve from device applicability, catalog model, or full trusted catalog."""
+            if suffix == "install_dashboard_card" and not runtime.registry.allow_install:
+                raise CardError("local_preview")
+            if catalog_device_id is not None:
+                cards = await runtime.async_cards_for_catalog_device(catalog_device_id)
+            else:
+                cards = await runtime.async_card_catalog(device_id)
+            return next((item for item in cards if item["id"] == msg["card_id"]), None)
+
+        try:
+            if suffix == "list_dashboard_cards":
+                if catalog_device_id is not None:
+                    cards = await runtime.async_cards_for_catalog_device(catalog_device_id)
+                    installed_only = False
+                else:
+                    cards = await runtime.async_card_catalog(device_id)
+                    installed_only = device_id is None
+                items = await runtime.cards.async_list(cards, installed_only=installed_only)
+                # Suggest a config only when the selected device has one enabled climate entity.
+                climates = [
+                    entry.entity_id for entry in er.async_entries_for_device(er.async_get(hass), device_id)
+                    if entry.domain == "climate" and entry.disabled_by is None
+                ] if device_id else []
+                reply = {"items": items, "entity": climates[0] if len(climates) == 1 else None}
+            else:
+                remove = suffix == "remove_dashboard_card"
+                if not remove and (runtime.registry.catalog_file or not runtime.registry.allow_install):
+                    raise CardError("local_preview")
+                await runtime.cards.async_change(
+                    msg["card_id"], resolve_card, digest=msg.get("sha256"), selection=msg.get("selection"), remove=remove,
+                )
+                reply = {"success": True}
+        except (CardError, HomeAssistantError, OSError) as error:
+            code = str(error) if isinstance(error, CardError) else "card_operation_failed"
+            connection.send_error(message_id, code, "Dashboard card operation could not be completed")
+            return
+    elif suffix == "list_supported_devices":
+        items = await runtime.async_supported_devices()
+        try:
+            reply = _page(runtime, items, msg, "supported", runtime.registry.catalog_token())
+        except CursorError:
+            connection.send_error(message_id, "stale_cursor", "Restart the list from the first page")
+            return
+    elif suffix == "get_catalog_device":
+        reply = await runtime.async_catalog_device(msg["catalog_device_id"])
+    elif suffix.endswith("_quirk"):
+        try:
+            reply = await _quirk(runtime, connection.user.id, suffix, msg)
+        except QuirkPreflightError as error:
+            code = str(error)
+            code = code if code in _QUIRK_ERRORS else "quirk_unavailable"
+            runtime.events.record("quirk_failure", error=code)
+            connection.send_error(message_id, code,
+                                  "Quirk operation could not be completed")
+            return
+        if suffix in {"approve_quirk", "verify_quirk", "rollback_quirk"}:
+            runtime.events.record("quirk_transition")
+    elif suffix.endswith("_blueprint") or suffix in {"get_blueprint_lifecycle", "list_blueprint_installations"}:
+        try:
+            reply = await _blueprint(runtime, connection, suffix, msg)
+        except (ArtifactError, BlueprintHAError, JournalError, LifecycleError, TargetError) as error:
+            code = str(error)
+            if code not in SAFE_ERRORS:
+                code = "verification_failed"
+            runtime.events.record("blueprint_failure", error=code)
+            connection.send_error(message_id, code, "Blueprint operation could not be completed")
+            return
+    else:
+        view, revision = await runtime.async_view(include_updates=suffix == "list_devices")
+        if suffix == "get_extension":
+            reply = view.extension(msg["extension_id"], msg.get("device_id"))
+        else:
+            items = view.devices if suffix == "list_devices" else view.blueprints(msg.get("device_id"))
+            try:
+                reply = None if items is None else _page(runtime, items, msg, view.inventory_revision, revision)
+            except CursorError:
+                connection.send_error(message_id, "stale_cursor", "Restart the list from the first page")
+                return
+
+    # A worker result for an unloaded entry must not be returned on an old request.
+    if active_runtime(hass) is not runtime:
+        connection.send_error(message_id, "not_ready", "Sonoff Device Hub is not ready")
+    elif reply is None:
+        connection.send_error(message_id, "not_found", "Device or blueprint not found")
+    else:
+        connection.send_result(message_id, reply)
+
+
+async def _blueprint(runtime: Runtime, connection: websocket_api.ActiveConnection, suffix: str, msg: dict) -> dict:
+    """Run one typed blueprint command after native administrator authorization."""
+    owner = connection.user.id
+    lifecycle = runtime.blueprints
+    if suffix == "get_blueprint_lifecycle":
+        return await lifecycle.async_status(owner, msg["extension_id"])
+    if suffix == "list_blueprint_installations":
+        return await lifecycle.async_list_installed(owner)
+    if suffix == "prepare_blueprint":
+        plan = await lifecycle.async_plan(owner=owner, extension_id=msg["extension_id"], action=msg["action"])
+        runtime.events.record("blueprint_preflight", correlation=UUID(plan["plan_id"]))
+        return plan
+    if suffix == "approve_blueprint":
+        result = await lifecycle.async_approve(owner=owner, plan_id=msg["plan_id"], key=msg["idempotency_key"])
+    else:
+        result = await lifecycle.async_recover(owner=owner, operation_id=msg["operation_id"])
+    runtime.events.record(
+        "blueprint_result" if result["state"] in {"succeeded", "rolled_back"} else "blueprint_failure",
+        correlation=UUID(result["operation_id"]), error=result["error"],
+    )
+    return result
+
+
+async def _quirk(runtime: Runtime, owner: str, suffix: str, msg: dict) -> dict:
+    """Display from catalog+journal; download the reviewed artifact only for prepare."""
+    extension_id = msg.get("extension_id")
+    device_id = msg.get("device_id")
+    device_model = None
+    if extension_id is None and device_id is not None:
+        view, _ = await runtime.async_view()
+        device = next((item for item in view.devices if item["id"] == device_id), None)
+        matches = [
+            item["id"] for item in (device["applicable_extensions"] if device else [])
+            if item["type"] == "zha_quirk" and item["state"] == "compatible"
+        ]
+        extension_id = matches[0] if matches else None
+        device_model = device.get("model") if device else None
+    if extension_id is None:
+        if suffix == "get_quirk":
+            return {"quirk": None}
+        raise QuirkPreflightError("quirk_unavailable")
+
+    if suffix == "get_quirk":
+        binding = runtime.binding_for(extension_id=extension_id)
+        if binding is not None and runtime.registry.catalog_file is None:
+            display = ReviewedQuirkBinding(
+                binding.lifecycle, device_id or binding.device_id, binding.candidate,
+            )
+            return {"quirk": await binding.lifecycle.async_auto_verify(owner, display)}
+        return {
+            "quirk": await runtime.async_quirk_display_status(
+                    extension_id, owner=owner, device_id=device_id, device_model=device_model,
+            ),
+        }
+
+    if runtime.registry.catalog_file is not None:
+        await runtime.async_init_quirks()
+        lifecycle = runtime.quirks
+        if lifecycle is None:
+            raise QuirkPreflightError("quirk_unavailable")
+        if suffix == "prepare_quirk":
+            action = msg["action"]
+            candidate = None
+            generation = runtime.registry.source_generation
+            if action != "remove":
+                binding = await runtime.async_ensure_quirk_binding(extension_id)
+                candidate = binding.candidate
+            return await lifecycle.async_prepare(
+                owner, GLOBAL_DEVICE_ID, action, extension_id, candidate, source_generation=generation,
+            )
+        if suffix == "approve_quirk":
+            # The original plan owns the approved bytes even if the catalog refreshed.
+            await lifecycle.async_approve(
+                owner, msg["plan_id"], extension_id=extension_id,
+                remove_only=bool(runtime.registry.catalog_file) or not runtime.registry.allow_install,
+                source_generation=runtime.registry.source_generation,
+            )
+        else:
+            operation_id = msg["operation_id"]
+            active = lifecycle.status()
+            if active.get("extension_id") != extension_id or active.get("operation_id") != operation_id:
+                raise QuirkPreflightError("invalid_operation")
+            if suffix == "verify_quirk":
+                await lifecycle.async_verify(owner, operation_id)
+            else:
+                await lifecycle.async_rollback(owner, operation_id)
+        return {"quirk": await runtime.async_quirk_display_status(
+            extension_id, owner=owner, device_id=device_id, device_model=device_model,
+        )}
+
+    binding = await runtime.async_ensure_quirk_binding(extension_id)
+    lifecycle = binding.lifecycle
+    candidate = binding.candidate
+    # Always operate on the model-global journal key; device_id is UI context only.
+    display = ReviewedQuirkBinding(lifecycle, device_id or binding.device_id, candidate)
+    match suffix:
+        case "prepare_quirk":
+            action = msg["action"]
+            return await lifecycle.async_prepare(
+                owner, GLOBAL_DEVICE_ID, action, candidate.extension_id,
+                candidate if action != "remove" else None,
+            )
+        case "approve_quirk":
+            await lifecycle.async_approve(owner, msg["plan_id"], binding=binding)
+            return {"quirk": lifecycle.describe(owner, display)}
+        case "verify_quirk" | "rollback_quirk":
+            operation_id = msg["operation_id"]
+            if lifecycle.describe(owner, display)["operation_id"] != operation_id:
+                raise QuirkPreflightError("invalid_operation")
+            if suffix == "verify_quirk":
+                await lifecycle.async_verify(owner, operation_id)
+            else:
+                await lifecycle.async_rollback(owner, operation_id)
+            return {"quirk": lifecycle.describe(owner, display)}
+    return {"quirk": lifecycle.describe(owner, display)}
+
+
+
+@callback
+def register_commands(hass: HomeAssistant) -> None:
+    """Register each command once with strict schema and native admin checks."""
+    page = {probatio.Optional("cursor"): _CURSOR, probatio.Optional("limit"): _limit}
+    device = {probatio.Optional("device_id"): _DEVICE}
+    catalog_device = {probatio.Optional("catalog_device_id"): _CATALOG_DEVICE}
+    card_scope = {**device, **catalog_device}
+    commands = {
+        "get_status": {},
+        "get_catalog_status": {},
+        "get_catalog_source": {},
+        "set_catalog_source": {
+            "mode": probatio.All(str, probatio.Match(r"^(official|custom|local)\Z")),
+            probatio.Optional("url"): probatio.All(str, probatio.Length(max=2048)),
+            probatio.Optional("pasted"): probatio.All(str, probatio.Length(max=MAX_BODY)),
+            probatio.Optional("allow_install"): bool,
+        },
+        "get_quirk": {**device, probatio.Optional("extension_id"): _EXTENSION},
+        "prepare_quirk": {"action": _QUIRK_ACTION, **device, probatio.Optional("extension_id"): _EXTENSION},
+        "approve_quirk": {"plan_id": _OPERATION, **device, probatio.Optional("extension_id"): _EXTENSION},
+        "verify_quirk": {"operation_id": _OPERATION, **device},
+        "rollback_quirk": {"operation_id": _OPERATION, **device},
+        "refresh_catalog": {},
+        "list_dashboard_cards": card_scope,
+        "install_dashboard_card": {
+            "card_id": _CARD,
+            probatio.Optional("sha256"): _DIGEST,
+            probatio.Optional("selection"): _DIGEST,
+            probatio.Optional("device_id"): _DEVICE,
+            probatio.Optional("catalog_device_id"): _CATALOG_DEVICE,
+        },
+        "remove_dashboard_card": {
+            "card_id": _CARD,
+            probatio.Optional("device_id"): _DEVICE,
+            probatio.Optional("catalog_device_id"): _CATALOG_DEVICE,
+        },
+        "list_devices": page,
+        "list_supported_devices": page,
+        "get_catalog_device": {"catalog_device_id": _CATALOG_DEVICE},
+        "list_extensions": {**page, **device},
+        "get_extension": {"extension_id": _EXTENSION, **device},
+        "get_blueprint_lifecycle": {"extension_id": _EXTENSION},
+        "list_blueprint_installations": {},
+        "prepare_blueprint": {"extension_id": _EXTENSION, "action": _BLUEPRINT_ACTION},
+        "approve_blueprint": {"plan_id": _OPERATION, "idempotency_key": _OPERATION},
+        "recover_blueprint": {"operation_id": _OPERATION},
+    }
+    schemas = {
+        f"{DOMAIN}/{suffix}": probatio.Schema({"type": f"{DOMAIN}/{suffix}", "id": int, **fields}, required=True)
+        for suffix, fields in commands.items()
+    }
+
+    async def validate_and_handle(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+        """Reject command fields without echoing their values to HA or the client."""
+        try:
+            validated = schemas[msg["type"]](msg)
+        except probatio.Invalid:
+            connection.send_error(msg["id"], "invalid_format", "Invalid Sonoff Device Hub request")
+            return
+        await _handle(hass, connection, validated)
+
+    # HA validates its native envelope. Validate our command fields after HA
+    # authorization because its automatic command errors log rejected values.
+    for command in schemas:
+        envelope = probatio.All(probatio.Schema({"type": command}, extra=probatio.ALLOW_EXTRA))
+        handler = websocket_api.require_admin(websocket_api.async_response(validate_and_handle))
+        websocket_api.async_register_command(hass, websocket_api.websocket_command(envelope)(handler))

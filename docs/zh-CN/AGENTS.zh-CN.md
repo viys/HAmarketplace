@@ -1,0 +1,122 @@
+# AGENTS.md — Sonoff Device Hub
+
+[English](../../AGENTS.md) · 简体中文
+
+从仓库根目录开始工作。
+
+## 文档语言
+
+部分文档同时有英文和中文。修改其中一份时，必须在同一次变更里同步另一份。两份文档必须描述相同的行为、路径、命令和限制，不能只改一种语言。
+
+| English | 简体中文 |
+| --- | --- |
+| `README.md` | `docs/zh-CN/README.zh-CN.md` |
+| `CONTRIBUTING.md` | `docs/zh-CN/CONTRIBUTING.zh-CN.md` |
+| `AGENTS.md` | `docs/zh-CN/AGENTS.zh-CN.md` |
+
+`docs/zh-CN/development.zh-CN.md` 和 `docs/zh-CN/user-guide.zh-CN.md` 目前没有英文版。如果补上英文版，把这一对加入上表，并从那时起保持同步。
+
+## 仓库
+
+- 集成、管理面板、设备匹配、目录客户端和共享目录契约在 `custom_components/sonoff_device_hub`。面板源码在 `frontend/`。Hub 测试在 `tests/`。
+- 设备匹配数据、自动化蓝图、ZHA Quirk 来源和 Dashboard 卡片在 `extensions/`。离线工具在 `tools/`。
+- 目录 `schema_version` 为 1。Hub 读取一个目录 URL。1.0.0 之前，不要兼容更早的目录协议、文件布局、缓存形态或未发布快照，包括本协议的草稿。1.0.0 及之后视为已发布。
+- 已发布目录地址是 `https://viys.github.io/sonoff-device-hub-extensions/catalog.json`。预览粘贴地址是 `https://viys.github.io/sonoff-device-hub-extensions/preview/catalog.json`。
+- 托管默认值在 `custom_components/sonoff_device_hub/runtime/const.py` 和 `tools/catalog/repo_defaults.py`。修改 `DEFAULT_HUB_REPOSITORY`、`DEFAULT_EXTENSIONS_REPOSITORY` 以及工具中的对应默认值时一起改。集成 domain 保持 `sonoff_device_hub`。显示名称是 Sonoff Device Hub。制造商匹配保持 `SONOFF`。
+- README 只写当前检出可以执行的安装、使用和命令。
+
+## 目录
+
+```text
+custom_components/sonoff_device_hub/    集成与共享目录契约
+frontend/                               面板源码
+tests/                                  Hub 单元、浏览器和隔离 HA 测试
+extensions/devices/catalog.yaml
+extensions/blueprints/automation/sonoff/*.yaml
+extensions/blueprints/tests/test_<stem>.py
+extensions/quirks/catalog.yaml
+extensions/dashboard/catalog.yaml
+extensions/dashboard/sonoff/<id>.js
+extensions/dashboard/tests/*.test.mjs
+config/testing/                         覆盖率门槛和 Python 测试依赖
+tools/catalog/generate_catalog.py
+tools/blueprints/
+tools/dashboard/run_coverage.mjs
+tools/package/package_local.py
+```
+
+设备的 `blueprints`、`quirks` 和 `dashboard` 列表使用稳定 ID。卡片声明 `integrations`。Zigbee2MQTT 匹配 `model_id`。ZHA 匹配 `model`。
+
+## Dashboard 卡片
+
+- 第三方来源写在 `extensions/dashboard/catalog.yaml` 的 `upstream` 下。生成器记录当前为 Hub 选定的稳定 Release 资源。
+- 第一方模块写在 `sonoff` 下。JavaScript 文件第一行是 `// sonoff_version: X.Y.Z`。这些条目不需要许可或版本字段。
+- 设备列出卡片 ID。可选字段是 `element` 和 `asset`。少用的屏蔽列表是 `blocked_tags` 和 `blocked_sha256`。
+- 上游卡片必须来自带 JavaScript 资源的稳定 GitHub Release。不支持用分支加提交分发。默认资源名是 `<id>.js`，文件名不同则设置 `asset`。
+- 第一方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。
+
+## 蓝图
+
+自动化 YAML 放在 `extensions/blueprints/automation/sonoff/`。去掉 `.yaml` 的文件名就是蓝图 ID。第一行写 `# sonoff_version: X.Y.Z`，蓝图变更时更新版本。把 ID 加入每个适用设备的 `blueprints` 列表。每个文件名在 `extensions/blueprints/tests/` 下保留一个专用测试。
+
+面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。
+
+## Quirk
+
+在 `extensions/quirks/catalog.yaml` 记录 `repository`、`file`、完整 40 位 `commit`、`pr` 或 `branch` 之一，以及 SemVer `version`。上游脚本必须为每个被引用的设备明确注册 ZHA 制造商和型号，多个型号共用一个 Quirk 时也一样。
+
+本地生成把 `version` 和固定下载 URL 写入目录，并且不访问 GitHub。更新来源时记录上游变更。
+
+## 目录生成
+
+以下命令从仓库根目录运行。把 `OWNER/REPO` 换成目录要引用的仓库。
+
+```sh
+python -m pip install -r config/testing/requirements.txt
+python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
+python -B -m unittest discover -s tools/catalog/tests
+```
+
+本地生成读取当前工作树。访问不到 GitHub 时，第三方卡片仍留在目录中，下载 URL 和版本留空。
+
+## 面板
+
+面板使用 Node.js 24。修改 TypeScript 后，先重新构建，再跑浏览器测试或打包。
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run build
+python tools/package/package_local.py
+```
+
+Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。本地打包脚本写出 `dist/<version>/sonoff_device_hub.zip` 和 `SHA256SUMS.txt`。ZIP 包含集成，不包含 `extensions/` 源码。
+
+## 变更
+
+- 用最小改动处理根因。先复用已有代码，再考虑新增辅助函数。为新函数和重要步骤写注释。涉及时间、状态流转、并发和超时时要核对。
+- 保留许可、Quirk 出处、Home Assistant 授权检查、用户文件和自动化引用。目录刷新失败时保留最后一份有效目录。
+- 无人值守测试使用隔离的 Home Assistant 实例和模拟设备。
+- 发布、更改生产目录、破坏性操作或写入真实设备之前，先取得明确批准。
+
+## 测试
+
+- 测试、夹具和运行器按行为命名。例如 `test_quirk_config.py`、`test_blueprint_import.py`。蓝图测试的文件名主干与 YAML 主干一致。读者应能从名称和源码看出测试覆盖什么。
+- 移动测试时保留功能和回归覆盖。同时更新导入、夹具路径和发现入口。只有在确认行为已退役或已有其他测试覆盖后，才删除检查。
+- 覆盖率门槛是 `config/testing/coverage_thresholds.json` 和 `config/testing/dashboard_coverage_thresholds.json`。不要降低门槛。
+
+从仓库根目录运行的本地检查：
+
+```sh
+python -B -m unittest discover -s extensions/blueprints/tests
+python -m tools.blueprints.run_coverage
+npm ci --prefix extensions/dashboard
+node tools/dashboard/run_coverage.mjs
+python -B -m unittest discover -s tests
+npm --prefix frontend test
+```
+
+Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览器测试需要 Playwright Chromium。`pwsh -File tests/ha/run-quirk-restart.ps1` 覆盖 Quirk 跨重启安装，需要 Docker 和脚本固定的镜像。`pwsh -File tests/ha/run-dashboard-cards.ps1` 仍读取已删除的夹具路径，夹具迁移完成前，不要把任一模式当作可以通过的入口。
+
+当前检出没有 CI 工作流文件。运行上面的本地检查，并说明哪些已通过、哪些尚未验证。

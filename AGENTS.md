@@ -1,0 +1,122 @@
+# AGENTS.md — Sonoff Device Hub
+
+English · [简体中文](docs/zh-CN/AGENTS.zh-CN.md)
+
+Work from the repository root.
+
+## Documentation languages
+
+Some documents exist in English and in Chinese. When you change either copy, update the other in the same change. Both copies must describe the same behavior, paths, commands, and limits. Do not leave one language behind.
+
+| English | 简体中文 |
+| --- | --- |
+| `README.md` | `docs/zh-CN/README.zh-CN.md` |
+| `CONTRIBUTING.md` | `docs/zh-CN/CONTRIBUTING.zh-CN.md` |
+| `AGENTS.md` | `docs/zh-CN/AGENTS.zh-CN.md` |
+
+`docs/zh-CN/development.zh-CN.md` and `docs/zh-CN/user-guide.zh-CN.md` currently have no English copy. If you add one, list the pair here and keep both copies in sync from then on.
+
+## Repository
+
+- The integration, management panel, device matching, catalog client, and shared catalog contract live under `custom_components/sonoff_device_hub`. Panel source is `frontend/`. Hub tests are `tests/`.
+- Device matching data, automation Blueprints, ZHA Quirk sources, and Dashboard cards live under `extensions/`. Offline tooling lives under `tools/`.
+- The catalog `schema_version` is 1. Hub reads one catalog URL. Until version 1.0.0, do not keep compatibility with earlier catalog protocols, file layouts, cache shapes, or unpublished snapshots, including drafts of this protocol. Version 1.0.0 and later counts as released.
+- The published catalog URL is `https://viys.github.io/sonoff-device-hub-extensions/catalog.json`. The preview paste URL is `https://viys.github.io/sonoff-device-hub-extensions/preview/catalog.json`.
+- Hosting defaults live in `custom_components/sonoff_device_hub/runtime/const.py` and `tools/catalog/repo_defaults.py`. Change `DEFAULT_HUB_REPOSITORY`, `DEFAULT_EXTENSIONS_REPOSITORY`, and the matching tool defaults together. The integration domain stays `sonoff_device_hub`. The display name is Sonoff Device Hub. Manufacturer matching stays `SONOFF`.
+- Keep the README focused on installation, usage, and commands that work with the current checkout.
+
+## Layout
+
+```text
+custom_components/sonoff_device_hub/    integration and shared catalog contract
+frontend/                               panel source
+tests/                                  Hub unit, browser, and isolated HA tests
+extensions/devices/catalog.yaml
+extensions/blueprints/automation/sonoff/*.yaml
+extensions/blueprints/tests/test_<stem>.py
+extensions/quirks/catalog.yaml
+extensions/dashboard/catalog.yaml
+extensions/dashboard/sonoff/<id>.js
+extensions/dashboard/tests/*.test.mjs
+config/testing/                         coverage thresholds and Python test requirements
+tools/catalog/generate_catalog.py
+tools/blueprints/
+tools/dashboard/run_coverage.mjs
+tools/package/package_local.py
+```
+
+A device's `blueprints`, `quirks`, and `dashboard` lists use stable ids. Cards declare `integrations`. Zigbee2MQTT matches `model_id`. ZHA matches `model`.
+
+## Dashboard cards
+
+- Define third-party sources under `upstream` in `extensions/dashboard/catalog.yaml`. The generator records the current stable Release asset selected for Hub.
+- Define first-party modules under `sonoff`. The JavaScript file carries `// sonoff_version: X.Y.Z` on its first line. These entries need no license or version field.
+- Devices list card ids. Optional fields are `element` and `asset`. Rare blocklists are `blocked_tags` and `blocked_sha256`.
+- An upstream card must come from a stable GitHub Release that contains the JavaScript asset. Branch and commit distribution is not supported. The default asset name is `<id>.js`; set `asset` when the filename differs.
+- Cover first-party protocol helpers with Node tests under `extensions/dashboard/tests/`.
+
+## Blueprints
+
+Store automation YAML under `extensions/blueprints/automation/sonoff/`. The filename without `.yaml` is the Blueprint id. Put `# sonoff_version: X.Y.Z` on the first line and update it when the Blueprint changes. Add the id to each applicable device's `blueprints` list. Keep one dedicated test per stem under `extensions/blueprints/tests/`.
+
+The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files.
+
+## Quirks
+
+Record `repository`, `file`, the full 40-character `commit`, either `pr` or `branch`, and a SemVer `version` in `extensions/quirks/catalog.yaml`. The upstream script must explicitly register the ZHA manufacturer and model for every referenced device, including when several models share one Quirk.
+
+Local generation copies `version` and the pinned download URL into the catalog and does not contact GitHub. Record the upstream change when updating a source.
+
+## Catalog
+
+Run these commands from the repository root. Replace `OWNER/REPO` with the repository the catalog should reference.
+
+```sh
+python -m pip install -r config/testing/requirements.txt
+python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
+python -B -m unittest discover -s tools/catalog/tests
+```
+
+Local generation reads the working tree. When GitHub cannot be reached, third-party card entries stay in the catalog and their download URL and version stay empty.
+
+## Panel
+
+The panel uses Node.js 24. After TypeScript changes, rebuild before browser tests or packaging.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run build
+python tools/package/package_local.py
+```
+
+Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonoff_device_hub/frontend/`. The local package script writes `dist/<version>/sonoff_device_hub.zip` and `SHA256SUMS.txt`. The ZIP contains the integration, not the `extensions/` sources.
+
+## Changes
+
+- Make the smallest change that addresses the root cause. Reuse existing code before adding helpers. Comment new functions and important steps. Check timing, state transitions, concurrency, and timeouts when they apply.
+- Preserve licenses, Quirk provenance, Home Assistant authorization checks, user-owned files, and automation references. Keep the last valid catalog when refresh fails.
+- Use an isolated Home Assistant instance and simulated devices for unattended tests.
+- Get explicit approval before a release, a production catalog change, a destructive operation, or a write to a real device.
+
+## Tests
+
+- Name tests, fixtures, and runners by behavior. Examples: `test_quirk_config.py`, `test_blueprint_import.py`. A Blueprint test stem matches its YAML stem. A reader should be able to tell what a test covers from its name and source.
+- When moving tests, keep feature and regression coverage. Update imports, fixture paths, and discovery together. Remove a check only after confirming its behavior was retired or is covered elsewhere.
+- Coverage gates are `config/testing/coverage_thresholds.json` and `config/testing/dashboard_coverage_thresholds.json`. Do not lower them.
+
+Local checks from the repository root:
+
+```sh
+python -B -m unittest discover -s extensions/blueprints/tests
+python -m tools.blueprints.run_coverage
+npm ci --prefix extensions/dashboard
+node tools/dashboard/run_coverage.mjs
+python -B -m unittest discover -s tests
+npm --prefix frontend test
+```
+
+Hub Python tests need an environment that can import Home Assistant and ZHA. Browser tests need Playwright Chromium. `pwsh -File tests/ha/run-quirk-restart.ps1` covers Quirk install across a restart and needs Docker plus the image pinned by the script. `pwsh -File tests/ha/run-dashboard-cards.ps1` still reads removed fixture paths, so do not treat either mode as a passing entry point until those fixtures are migrated.
+
+This checkout has no CI workflow files. Run the local checks above and report what passed and what remains unverified.

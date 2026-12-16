@@ -1,0 +1,12 @@
+{
+  "name": "sonoff-device-hub-extensions-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "coverage": "node ../../tools/dashboard/run_coverage.mjs"
+  },
+  "devDependencies": {
+    "c8": "10.1.3"
+  }
+}

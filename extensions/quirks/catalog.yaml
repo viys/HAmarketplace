@@ -1,0 +1,42 @@
+snzb-02dr2-quirk:
+  repository: zigpy/zha-device-handlers
+  pr: 5271
+  commit: 15a213fbc1670a8e154a3760900ccf4b77069143
+  file: zhaquirks/sonoff/snzb02dr2.py
+  version: 1.0.0
+snzb-02ul-quirk:
+  repository: zigpy/zha-device-handlers
+  pr: 5340
+  commit: b6903d5dc006613fa867a97785996689948260d9
+  file: zhaquirks/sonoff/snzb02ul.py
+  version: 1.0.0
+tp-wgzba-quirk:
+  repository: zigpy/zha-device-handlers
+  pr: 5201
+  commit: 022275ddeeb579cd0335b7fe5b517c9594abca39
+  file: zhaquirks/sonoff/tp_wgzba.py
+  version: 1.0.0
+trv-zbt-quirk:
+  repository: zigpy/zha-device-handlers
+  pr: 5234
+  commit: 69b16e882efe0de6dea6dc5156bf2444cfbd83fb
+  file: zhaquirks/sonoff/trv_zbt.py
+  version: 1.0.0
+trv-zbl-quirk:
+  repository: zigpy/zha-device-handlers
+  pr: 5740
+  commit: 58f2b9217e6347a91880a17b1a7b367db2f29be4
+  file: zhaquirks/sonoff/trvzbl.py
+  version: 1.0.0
+swv1c-quirk:
+  repository: zigpy/zha-device-handlers
+  pr: 5114
+  commit: 6ff697e094501c60eb02d44baf31432da227f55e
+  file: zhaquirks/sonoff/swv1c.py
+  version: 1.0.0
+swv2c-quirk:
+  repository: zigpy/zha-device-handlers
+  pr: 5110
+  commit: 49392dcc1d457c366f1ef47f12203da3f274c0a8
+  file: zhaquirks/sonoff/sonoff_swv2c.py
+  version: 1.0.0

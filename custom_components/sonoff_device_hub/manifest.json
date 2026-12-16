@@ -1,0 +1,13 @@
+{
+  "domain": "sonoff_device_hub",
+  "name": "Sonoff Device Hub",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["diagnostics", "frontend", "http", "lovelace", "panel_custom", "websocket_api"],
+  "documentation": "https://github.com/viys/sonoff-device-hub",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/viys/sonoff-device-hub/issues",
+  "requirements": [],
+  "version": "0.4.4"
+}

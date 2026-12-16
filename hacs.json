@@ -1,0 +1,6 @@
+{
+  "name": "Sonoff Device Hub",
+  "filename": "sonoff_device_hub.zip",
+  "homeassistant": "2026.11.0",
+  "zip_release": true
+}

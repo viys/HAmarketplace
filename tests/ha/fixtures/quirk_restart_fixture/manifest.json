@@ -1,0 +1,7 @@
+{
+  "domain": "quirk_restart_fixture",
+  "name": "C3 disposable restart fixture",
+  "dependencies": ["http", "websocket_api"],
+  "iot_class": "local_push",
+  "version": "0.1.0"
+}

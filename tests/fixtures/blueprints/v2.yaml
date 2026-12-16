@@ -1,0 +1,13 @@
+blueprint:
+  name: C2 Synthetic Blueprint
+  description: Inert synthetic automation used to verify installation and recovery.
+  domain: automation
+  input:
+    note:
+      name: Test note
+      default: synthetic
+triggers: []
+actions:
+  - variables:
+      fixture_note: !input note
+      fixture_revision: 2

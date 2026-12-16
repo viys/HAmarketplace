@@ -1,0 +1,151 @@
+"""Resolve the public sources consumed by the catalog generator."""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+
+# Load the single contract without importing HA or the integration entrypoint.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components/sonoff_device_hub/catalog"))
+from catalog_contract import local_card_version, unique_json_object, validate_catalog
+
+MAX_DOWNLOAD = 1024 * 1024
+REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+RELEASE_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+
+
+def download(url: str, headers: dict | None = None) -> bytes:
+    """Read one bounded response from a configured public source."""
+    with urlopen(Request(url, headers={"Cache-Control": "no-cache", **(headers or {})}), timeout=25) as response:
+        data = response.read(MAX_DOWNLOAD + 1)
+    if not 0 < len(data) <= MAX_DOWNLOAD:
+        raise ValueError(f"invalid response size: {url}")
+    return data
+
+
+def github_api(route: str) -> dict | list:
+    """Fetch GitHub metadata. Send credentials only to the GitHub API."""
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "sonoff-catalog-generator"}
+    if token := os.environ.get("GH_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
+    return json.loads(download(f"https://api.github.com/{route}", headers))
+
+
+def quirk_artifact(key: str, entry: dict) -> str:
+    """Derive the immutable Pages path from a validated Quirk ID and version."""
+    return f"quirks/{key}/{entry['version']}/quirk.py"
+
+
+def resolve_quirk(key: str, source: dict, models: set[tuple[str, str]], *, include_url: bool = False) -> tuple[dict, bytes]:
+    """Verify that a Quirk belongs to the declared PR or branch, then read its pin."""
+    repo, commit, file = (source[name] for name in ("repository", "commit", "file"))
+    pr, branch = source.get("pr"), source.get("branch")
+    if (
+        source.keys() - {"version", "repository", "commit", "file", "pr", "branch"}
+        or not REPOSITORY.fullmatch(repo)
+        or not re.fullmatch(r"[0-9a-f]{40}", commit)
+        or not re.fullmatch(r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)+\.py", file)
+        or ("pr" in source) == ("branch" in source)
+        or not models
+    ):
+        raise ValueError(f"invalid Quirk source or device reference: {key}")
+    if "pr" in source:
+        if type(pr) is not int or pr < 1:
+            raise ValueError(f"invalid Quirk PR: {key}")
+        head = github_api(f"repos/{repo}/pulls/{pr}")["head"]
+        # GitHub's PR commit endpoint returns at most 250 commits.
+        if head["sha"] != commit and not any(
+            item["sha"] == commit
+            for page in range(1, 4)
+            for item in github_api(f"repos/{repo}/pulls/{pr}/commits?per_page=100&page={page}")
+        ):
+            raise ValueError(f"Quirk commit does not belong to PR {pr}: {key}")
+        repo = (head.get("repo") or {}).get("full_name", "")
+        if not REPOSITORY.fullmatch(repo):
+            raise ValueError(f"Quirk PR head repository is unavailable: {key}")
+    else:
+        if not isinstance(branch, str) or not branch:
+            raise ValueError(f"invalid Quirk branch: {key}")
+        head_sha = github_api(f"repos/{repo}/branches/{quote(branch, safe='')}")["commit"]["sha"]
+        if head_sha != commit and github_api(f"repos/{repo}/compare/{commit}...{head_sha}")["status"] != "ahead":
+            raise ValueError(f"Quirk commit does not belong to branch {branch}: {key}")
+
+    url = f"https://raw.githubusercontent.com/{repo}/{commit}/{file}"
+    raw = download(url)
+    # Only literal builder registrations count as supported identities.
+    found = set()
+    for node in ast.walk(ast.parse(raw, filename=file)):
+        if not isinstance(node, ast.Call) or len(node.args) < 2:
+            continue
+        call = node.func
+        if (isinstance(call, ast.Name) and call.id == "QuirkBuilder") or (
+            isinstance(call, ast.Attribute) and call.attr in {"QuirkBuilder", "applies_to", "also_applies_to"}
+        ):
+            first, second = node.args[:2]
+            if all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) for arg in (first, second)):
+                found.add((first.value, second.value))
+    if not models <= found:
+        raise ValueError(f"Quirk {key} missing target identities: {sorted(models - found)}")
+    entry = {"version": source["version"]}
+    if include_url:
+        entry["download_url"] = url
+    return entry, raw
+
+
+def resolve_card(key: str, source: dict, previous: dict, root: Path) -> dict:
+    """Resolve a card release, retaining a compatible previous result on failure."""
+    card = {"id": key, **source}
+    asset = card.get("asset", f"{key}.js")
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,95}\.js", asset):
+        raise ValueError(f"invalid dashboard file identity: {key}")
+    # Preserve the normalized asset name in the v2 publication during migration.
+    card["asset"] = asset
+    if "repository" not in card:
+        module = root / "dashboard" / "sonoff" / asset
+        if "version" in source:
+            raise ValueError(f"{module}: declare the version in the JavaScript comment")
+        if not module.is_file() or not 0 < module.stat().st_size <= MAX_DOWNLOAD:
+            raise ValueError(f"missing or invalid local card: {module}")
+        try:
+            return {**card, "version": local_card_version(module.read_bytes())}
+        except ValueError as error:
+            raise ValueError(f"{module}: {error}") from error
+
+    repo = card["repository"]
+    if not REPOSITORY.fullmatch(repo) or "release" in source or "version" in source:
+        raise ValueError(f"invalid third-party card source: {key}")
+    release = None
+    try:
+        latest = github_api(f"repos/{repo}/releases/latest")
+        tag = latest["tag_name"]
+        if latest["draft"] or latest["prerelease"] or not RELEASE_TAG.fullmatch(tag) or tag in card.get("blocked_tags", []):
+            raise ValueError("no allowed stable release")
+        url = f"https://github.com/{repo}/releases/download/{tag}/{asset}"
+        matching = [item for item in latest["assets"] if item["name"] == asset and item["browser_download_url"] == url]
+        if len(matching) != 1 or not 0 < matching[0]["size"] <= MAX_DOWNLOAD:
+            raise ValueError(f"missing or invalid asset {asset}")
+        release = {"id": latest["id"], "tag": tag, "url": url}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        # Only reuse an asset when its curated source matches the current declaration.
+        same_source = all(card.get(field) == previous.get(field) for field in ("repository", "asset", "element"))
+        if same_source and (old := previous.get("release")) and old["tag"] not in card.get("blocked_tags", []):
+            release = old
+        elif (old_url := previous.get("download_url")):
+            # A prior v3 entry can supply a fallback only for the same curated asset.
+            prefix = f"https://github.com/{repo}/releases/download/"
+            tag, _, filename = old_url.removeprefix(prefix).partition("/")
+            if (old_url.startswith(prefix) and filename == asset and RELEASE_TAG.fullmatch(tag)
+                    and tag not in card.get("blocked_tags", [])):
+                release = {"tag": tag, "url": old_url}
+        print(f"WARNING: {key}: latest release not refreshed ({exc})", file=sys.stderr)
+    card["release"] = release
+    if release and SEMVER.fullmatch(version := release["tag"].removeprefix("v")):
+        card["version"] = version
+    return card

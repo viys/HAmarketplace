@@ -1,0 +1,8 @@
+{
+  "domain": "dashboard_card_fixture",
+  "name": "Dashboard Card Acceptance Fixture",
+  "version": "1.0.0",
+  "dependencies": ["lovelace", "sonoff_device_hub", "websocket_api"],
+  "codeowners": [],
+  "requirements": []
+}

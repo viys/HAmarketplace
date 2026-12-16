@@ -1,0 +1,13 @@
+sonoff:
+  swv-schedule:
+    title: SWV Watering Schedule
+    author: SONOFF
+    integrations: [zha]
+
+upstream:
+  trv-schedule-card:
+    title: TRV-ZBL Weekly Schedule
+    author: Ingo Fischer
+    license: MIT
+    repository: ifi-smarthome/trv-schedule-card
+    integrations: [mqtt]

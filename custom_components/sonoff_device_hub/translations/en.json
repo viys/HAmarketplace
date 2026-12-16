@@ -1,0 +1,42 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Sonoff Device Hub is already configured."
+    },
+    "step": {
+      "user": {
+        "title": "Sonoff Device Hub",
+        "description": "Set up Device Hub using the official catalog. You can select another source in the Hub panel."
+      }
+    }
+  },
+  "options": {
+    "error": {
+      "invalid_source_path": "Enter a public HTTPS catalog URL.",
+      "artifact_unavailable": "The catalog could not be stored or loaded.",
+      "not_ready": "Device Hub is not ready.",
+      "missing_cache": "Paste the catalog JSON to continue.",
+      "invalid_schema": "The catalog failed validation.",
+      "invalid_json": "The catalog is not valid JSON.",
+      "duplicate_key": "The catalog contains duplicate keys.",
+      "too_large": "The catalog file exceeds 1 MiB.",
+      "too_deep": "The catalog JSON is nested too deeply.",
+      "catalog_unavailable": "The official catalog is unavailable.",
+      "http_status": "The official catalog server returned an error.",
+      "timeout": "The official catalog request timed out.",
+      "offline": "The official catalog could not be reached."
+    },
+    "step": {
+      "init": {
+        "title": "Catalog source",
+        "description": "Choose a catalog source. Use a URL for a remote catalog, or paste JSON for a saved local catalog.",
+        "data": {
+          "catalog_source": "Source",
+          "catalog_url": "Catalog URL",
+          "catalog_json": "Catalog JSON",
+          "catalog_install": "Allow installation from this source"
+        }
+      }
+    }
+  }
+}
