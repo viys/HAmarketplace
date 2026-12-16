@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -182,6 +183,95 @@ def published_quirks_missing(catalog: dict) -> bool:
     return False
 
 
+def current_digests(catalog: dict, blobs: dict) -> dict:
+    """Hash the bytes published for each versioned extension resource."""
+    digests = {"blueprints": {}, "quirks": {}, "dashboard": {}}
+    for key, entry in catalog.get("blueprints", {}).items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"invalid blueprint entry: {key}")
+        raw = (BLUEPRINTS_ROOT / blueprint_relative(key)).read_bytes().replace(b"\r\n", b"\n")
+        digests["blueprints"][key] = {"version": entry.get("version") or "", "sha256": sha256(raw).hexdigest()}
+    for key, entry in catalog.get("quirks", {}).items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"invalid quirk entry: {key}")
+        raw = blobs.get(quirk_artifact(key, entry))
+        if not isinstance(raw, (bytes, bytearray)):
+            raise ValueError(f"missing quirk bytes: {key}")
+        digests["quirks"][key] = {"version": entry.get("version") or "", "sha256": sha256(raw).hexdigest()}
+    for key, entry in catalog.get("dashboard", {}).items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"invalid dashboard entry: {key}")
+        url = entry.get("download_url") or ""
+        marker = "/dashboard/sonoff/"
+        if marker in url:
+            path = REPO_ROOT / "dashboard" / "sonoff" / url.rsplit("/", 1)[-1]
+            if not path.is_file():
+                raise ValueError(f"missing dashboard file: {path.name}")
+            raw = path.read_bytes().replace(b"\r\n", b"\n")
+            digest = sha256(raw).hexdigest()
+        else:
+            # Third-party identity is the release asset URL, not a local file.
+            digest = sha256(url.encode()).hexdigest()
+        digests["dashboard"][key] = {"version": entry.get("version") or "", "sha256": digest}
+    return digests
+
+
+def reject_version_reuse(previous: dict, current: dict) -> None:
+    """Forbid a second production publish of the same version with different bytes."""
+    if not previous:
+        return
+    for section in ("blueprints", "quirks", "dashboard"):
+        old_section = previous.get(section) or {}
+        new_section = current.get(section) or {}
+        if not isinstance(old_section, dict) or not isinstance(new_section, dict):
+            raise ValueError("resource digests must map ids to versioned hashes")
+        for key, item in new_section.items():
+            old = old_section.get(key)
+            if not isinstance(item, dict) or not isinstance(old, dict):
+                continue
+            if (
+                old.get("version")
+                and old.get("version") == item.get("version")
+                and old.get("sha256") != item.get("sha256")
+            ):
+                raise ValueError(
+                    f"{section} {key} version {item.get('version')} already published with different content"
+                )
+
+
+def load_resource_digests(catalog_url: str) -> dict:
+    """Read the production digest file. A 404 means this site has no lock yet."""
+    url = catalog_url.removesuffix("/catalog.json") + "/resource-digests.json"
+    try:
+        raw = download(url)
+    except HTTPError as error:
+        error.close()
+        if error.code == 404:
+            return {}
+        raise ValueError(f"could not read published resource digests: {error}") from error
+    document = json.loads(raw)
+    if not isinstance(document, dict):
+        raise ValueError("published resource digests must be an object")
+    return document
+
+
+def reject_live_quirk_replacement(pages_base: str, blobs: dict) -> None:
+    """Keep a versioned Quirk path immutable once Pages is already serving it."""
+    for relative, raw in blobs.items():
+        url = f"{pages_base}/{relative}"
+        try:
+            live = download(url)
+        except HTTPError as error:
+            error.close()
+            if error.code == 404:
+                continue
+            raise ValueError(f"could not verify published quirk {url}") from error
+        except OSError as error:
+            raise ValueError(f"could not verify published quirk {url}") from error
+        if live != raw:
+            raise ValueError(f"refusing to replace published quirk bytes: {relative}")
+
+
 def stage_quirks(directory: Path, url: str, previous: dict, current: dict, blobs: dict) -> None:
     """Stage the current Quirk scripts and keep earlier version files on Pages."""
     if previous:
@@ -324,6 +414,10 @@ def main() -> int:
     baseline_source.add_argument("--published-url", help="Official catalog URL and Pages build baseline")
     parser.add_argument("--initialize", action="store_true", help="Initialize only if the official URL returns 404")
     parser.add_argument("--rollback", action="store_true", help="Republish the previous Catalog snapshot")
+    parser.add_argument("--acceptance", action="store_true",
+                        help="Write changed.txt beside the catalog for a later publish")
+    parser.add_argument("--enforce-version-lock", action="store_true",
+                        help="Reject a production publish that reuses a version with different bytes")
     args = parser.parse_args()
     if args.repository and not REPOSITORY.fullmatch(args.repository):
         parser.error("--repository must use owner/repo")
@@ -341,6 +435,8 @@ def main() -> int:
         parser.error("--initialize requires --published-url")
     if args.rollback and (not url or args.initialize):
         parser.error("--rollback requires --published-url and an existing publication")
+    if args.enforce_version_lock and not url:
+        parser.error("--enforce-version-lock requires --published-url")
     if not args.repository and not args.rollback:
         parser.error("--repository is required")
 
@@ -359,6 +455,14 @@ def main() -> int:
                 pages=url.removesuffix("/catalog.json") if url else None,
                 publish=url is not None,
             )
+        previous_digest = {}
+        digests = None
+        # Production bytes are locked here. Preview builds do not pass this flag.
+        if not args.rollback and args.enforce_version_lock:
+            previous_digest = load_resource_digests(url)
+            digests = current_digests(catalog, blobs)
+            reject_version_reuse(previous_digest, digests)
+            reject_live_quirk_replacement(url.removesuffix("/catalog.json"), blobs)
         changed = catalog != previous or legacy_revision
         # Identical JSON still needs a republish when Pages lost the quirk scripts.
         if url and not changed and published_quirks_missing(catalog):
@@ -367,7 +471,13 @@ def main() -> int:
             if previous:
                 validate_catalog(catalog)
             stage_quirks(args.output.parent, url.removesuffix("/catalog.json"), previous, catalog, blobs)
+            if digests is not None:
+                write_catalog(args.output.parent / "resource-digests.json", digests)
+                if previous_digest:
+                    write_catalog(args.output.parent / "resource-digests.previous.json", previous_digest)
         write_catalog(args.output, catalog)
+        if args.acceptance:
+            (args.output.parent / "changed.txt").write_text(f"{str(changed).lower()}\n", encoding="ascii")
         if url and (github_output := os.environ.get("GITHUB_OUTPUT")):
             with open(github_output, "a", encoding="utf-8") as stream:
                 stream.write(f"changed={str(changed).lower()}\n")

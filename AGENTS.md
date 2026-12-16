@@ -119,4 +119,4 @@ npm --prefix frontend test
 
 Hub Python tests need an environment that can import Home Assistant and ZHA. Browser tests need Playwright Chromium. `pwsh -File tests/ha/run-quirk-restart.ps1` covers Quirk install across a restart and needs Docker plus the image pinned by the script. `pwsh -File tests/ha/run-dashboard-cards.ps1` still reads removed fixture paths, so do not treat either mode as a passing entry point until those fixtures are migrated.
 
-This checkout has no CI workflow files. Run the local checks above and report what passed and what remains unverified.
+`.github/workflows/` publishes two independent tags. `vX.Y.Z` publishes the Hub package already built for that commit. `extensions-vX.Y.Z` publishes the extensions production site from that commit's accepted snapshot. A push to `master` updates the preview site only. Both tags must already point at the current `master` tip and do not move a branch. Run the local checks above when those workflows have not run.

@@ -1,0 +1,352 @@
+name: Pages
+
+# Preview and production share this workflow so their deploys cannot overwrite each other.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  push:
+    tags: ["extensions-v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  preview-build:
+    name: Build preview
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'master' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      changed: ${{ steps.prepare.outputs.changed }}
+      sha: ${{ steps.prepare.outputs.sha }}
+      production: ${{ steps.prepare.outputs.production }}
+      preview: ${{ steps.prepare.outputs.preview }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: config/testing/requirements.txt
+      - run: python -m pip install -r config/testing/requirements.txt
+      - id: prepare
+        name: Build the preview tree and keep production bytes
+        env:
+          ACCEPTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY%%/*}"
+          name="${GITHUB_REPOSITORY#*/}"
+          base="https://${owner}.github.io/${name}"
+          production="$base/catalog.json"
+          preview="$base/preview/catalog.json"
+          mkdir -p snapshot
+          python tools/catalog/generate_catalog.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --ref "$ACCEPTED_SHA" \
+            --output snapshot/catalog.json \
+            --published-url "$preview" \
+            --initialize \
+            --acceptance
+          python tools/catalog/merge_pages.py \
+            --update preview \
+            --source snapshot \
+            --destination public \
+            --production-url "$production" \
+            --preview-url "$preview"
+          {
+            echo "sha=$ACCEPTED_SHA"
+            echo "production=$production"
+            echo "preview=$preview"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          name: pages-snapshot
+          path: snapshot/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          path: public
+
+  preview-deploy:
+    name: Deploy preview
+    needs: preview-build
+    if: needs.preview-build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preview-build.outputs.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: config/testing/requirements.txt
+      - run: python -m pip install -r config/testing/requirements.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pages-snapshot
+          path: snapshot
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+      - id: verify
+        name: Verify the preview site
+        if: steps.deploy.outcome == 'success'
+        run: |
+          set -euo pipefail
+          if python tools/catalog/merge_pages.py --verify \
+              --url "${{ needs.preview-build.outputs.preview }}" \
+              --source snapshot --attempts 6; then
+            echo "verified=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "verified=failure" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+  restore-preview:
+    name: Restore preview
+    needs: [preview-build, preview-deploy]
+    if: needs.preview-deploy.result == 'failure' && needs.preview-deploy.outputs.verified == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preview-build.outputs.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: config/testing/requirements.txt
+      - run: python -m pip install -r config/testing/requirements.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pages-snapshot
+          path: snapshot
+      - name: Restore the previous preview snapshot
+        run: |
+          python tools/catalog/merge_pages.py --rollback preview \
+            --source snapshot \
+            --destination rollback-public \
+            --production-url "${{ needs.preview-build.outputs.production }}" \
+            --preview-url "${{ needs.preview-build.outputs.preview }}"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: rollback-public
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+      - name: Keep the preview publish failed
+        run: |
+          echo "Preview verification failed. A restore of the previous preview snapshot was attempted."
+          exit 1
+
+  production-build:
+    name: Stage extensions
+    if: >-
+      github.event_name == 'push' &&
+      github.ref_type == 'tag' &&
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      changed: ${{ steps.prepare.outputs.changed }}
+      sha: ${{ steps.plan.outputs.candidate }}
+      production: ${{ steps.prepare.outputs.production }}
+      preview: ${{ steps.prepare.outputs.preview }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: config/testing/requirements.txt
+      - run: python -m pip install -r config/testing/requirements.txt
+      - id: plan
+        name: Require the tag to be the current master tip
+        run: |
+          python tools/release_tag.py --tag "$GITHUB_REF_NAME" \
+            --candidate "$(git rev-parse HEAD)" \
+            --require-product extensions \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Download the accepted snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tools/fetch_acceptance.py \
+            --sha "${{ steps.plan.outputs.candidate }}" \
+            --name "extensions-snapshot-${{ steps.plan.outputs.candidate }}" \
+            --dest snapshot \
+            --workflow .github/workflows/accept-extensions.yml \
+            --product extensions
+      - name: Recheck the tag before deploying
+        run: |
+          python tools/release_tag.py --tag "$GITHUB_REF_NAME" \
+            --candidate "${{ steps.plan.outputs.candidate }}" \
+            --expected-master "${{ steps.plan.outputs.master }}" \
+            --require-product extensions
+      - id: prepare
+        name: Keep the live preview and stage production
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY%%/*}"
+          name="${GITHUB_REPOSITORY#*/}"
+          base="https://${owner}.github.io/${name}"
+          production="$base/catalog.json"
+          preview="$base/preview/catalog.json"
+          python tools/catalog/merge_pages.py \
+            --update production \
+            --source snapshot \
+            --destination public \
+            --production-url "$production" \
+            --preview-url "$preview"
+          {
+            echo "production=$production"
+            echo "preview=$preview"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          name: pages-snapshot
+          path: snapshot/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          path: public
+
+  production-deploy:
+    name: Deploy extensions
+    needs: production-build
+    if: needs.production-build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.production-build.outputs.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: config/testing/requirements.txt
+      - run: python -m pip install -r config/testing/requirements.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pages-snapshot
+          path: snapshot
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+      - id: verify
+        name: Verify the production site
+        if: steps.deploy.outcome == 'success'
+        run: |
+          set -euo pipefail
+          if python tools/catalog/merge_pages.py --verify \
+              --url "${{ needs.production-build.outputs.production }}" \
+              --source snapshot --attempts 6; then
+            echo "verified=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "verified=failure" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+  restore-production:
+    name: Restore extensions
+    needs: [production-build, production-deploy]
+    if: needs.production-deploy.result == 'failure' && needs.production-deploy.outputs.verified == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.production-build.outputs.sha }}
+          fetch-depth: 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: config/testing/requirements.txt
+      - run: python -m pip install -r config/testing/requirements.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pages-snapshot
+          path: snapshot
+      - name: Restore the previous production snapshot
+        run: |
+          python tools/catalog/merge_pages.py --rollback production \
+            --source snapshot \
+            --destination rollback-public \
+            --production-url "${{ needs.production-build.outputs.production }}" \
+            --preview-url "${{ needs.production-build.outputs.preview }}"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: rollback-public
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+      - name: Keep the extensions release failed
+        run: |
+          echo "Production verification failed. A restore of the previous production snapshot was attempted."
+          exit 1

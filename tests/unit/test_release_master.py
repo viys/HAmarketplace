@@ -1,20 +1,23 @@
-"""Exercise fast-forward releases against disposable local Git remotes."""
+"""Exercise tag checks against disposable local Git remotes."""
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.package.release_master import git, main, release_plan
 
 
 class ReleaseMasterTests(unittest.TestCase):
-    """Reject unsafe tag promotions without contacting the real repository."""
+    """Accept a tag only when it already names the current master commit."""
 
     def setUp(self):
-        """Create a bare origin and one seed repository with aligned branches."""
-        # Every test owns its remote, branch history, author identity, and working tree.
+        """Create a bare origin and one repository whose master tip can be tagged."""
+        # Windows can drop empty Git config values when earlier tests restore os.environ.
+        self.enterContext(patch.dict(os.environ, {"GIT_CONFIG_COUNT": "0"}))
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -27,111 +30,120 @@ class ReleaseMasterTests(unittest.TestCase):
         git(self.repo, "checkout", "-b", "master")
         self.base = self.commit("baseline")
         git(self.repo, "push", "origin", "master")
-        git(self.repo, "checkout", "-b", "dev")
-        git(self.repo, "push", "origin", "dev")
 
     def commit(self, text):
         """Create one ordinary commit and return its exact object ID."""
-        # A changing file makes the tree differ without depending on commit timestamps.
         (self.repo / "content.txt").write_text(text, encoding="utf-8")
         git(self.repo, "add", "--", "content.txt")
         git(self.repo, "commit", "-m", text)
         return git(self.repo, "rev-parse", "HEAD").stdout.strip()
 
-    def candidate(self, annotated=False):
-        """Publish a candidate on dev and a stable version tag to the test origin."""
-        # Cover both tag forms used by git tag and the GitHub release interface.
-        sha = self.commit("release candidate")
-        git(self.repo, "push", "origin", "dev")
-        if annotated:
-            git(self.repo, "tag", "-a", "v1.0.0", "-m", "Version 1.0.0")
-        else:
-            git(self.repo, "tag", "v1.0.0")
-        git(self.repo, "push", "origin", "refs/tags/v1.0.0")
-        return sha
+    def remote_master(self):
+        """Read the bare origin's master tip."""
+        return git(self.root, "--git-dir", str(self.remote), "rev-parse", "master").stdout.strip()
 
-    def test_dry_run_then_push_preserves_candidate_sha(self):
-        """Planning does not publish, and a successful push creates no new commit."""
-        # Verify the remote directly rather than only asserting subprocess arguments.
-        sha = self.candidate()
-        plan = release_plan(self.repo, "v1.0.0", sha)
-        self.assertEqual(plan["master"], self.base)
-        self.assertEqual(git(self.root, "--git-dir", str(self.remote), "rev-parse", "master").stdout.strip(), self.base)
+    def tag_master(self, name="v1.0.0", annotated=False):
+        """Point a stable tag at the current master tip and publish that tag."""
+        git(self.repo, "checkout", "master")
+        if annotated:
+            git(self.repo, "tag", "-a", name, "-m", name)
+        else:
+            git(self.repo, "tag", name)
+        git(self.repo, "push", "origin", f"refs/tags/{name}")
+        return self.remote_master()
+
+    def test_plan_reports_the_product_and_leaves_master_unmoved(self):
+        """A Hub tag on master is accepted and does not create a new commit."""
+        sha = self.tag_master()
         output = self.root / "outputs"
         with redirect_stdout(io.StringIO()):
             result = main(["--repository", str(self.repo), "--tag", "v1.0.0", "--candidate", sha,
-                           "--expected-master", self.base, "--push", "--github-output", str(output)])
+                           "--expected-master", sha, "--require-product", "hub",
+                           "--github-output", str(output)])
         self.assertEqual(result, 0)
-        self.assertEqual(git(self.root, "--git-dir", str(self.remote), "rev-parse", "master").stdout.strip(), sha)
-        self.assertIn(f"candidate={sha}\n", output.read_text(encoding="utf-8"))
+        self.assertEqual(self.remote_master(), sha)
+        text = output.read_text(encoding="utf-8")
+        self.assertIn(f"candidate={sha}\n", text)
+        self.assertIn("product=hub\n", text)
+        self.assertIn("version=1.0.0\n", text)
+
+    def test_one_commit_can_carry_both_product_tags(self):
+        """Hub and Extensions tags on the same master commit stay independent."""
+        sha = self.tag_master("v1.2.3")
+        self.tag_master("extensions-v2.0.0")
+        hub = release_plan(self.repo, "v1.2.3", sha)
+        extensions = release_plan(self.repo, "extensions-v2.0.0", sha)
+        self.assertEqual((hub["product"], hub["version"]), ("hub", "1.2.3"))
+        self.assertEqual((extensions["product"], extensions["version"]), ("extensions", "2.0.0"))
+        self.assertEqual(self.remote_master(), sha)
 
     def test_annotated_tag_resolves_to_the_commit(self):
         """Annotated tag objects must not be mistaken for their commit IDs."""
-        # ls-remote's peeled tag is the release candidate that checks actually execute.
-        sha = self.candidate(annotated=True)
+        sha = self.tag_master(annotated=True)
         self.assertEqual(release_plan(self.repo, "v1.0.0", sha)["candidate"], sha)
 
-    def test_tag_must_still_match_the_tested_sha(self):
-        """Reject a different commit even if it is valid dev history."""
-        # No tag update or force push is used in the test or the implementation.
-        self.candidate()
-        with self.assertRaisesRegex(ValueError, "remote tag"):
-            release_plan(self.repo, "v1.0.0", self.base)
+    def test_push_does_not_move_master(self):
+        """The old fast-forward switch is rejected and writes no CI outputs."""
+        sha = self.tag_master()
+        output = self.root / "outputs"
+        with redirect_stderr(io.StringIO()):
+            result = main(["--repository", str(self.repo), "--tag", "v1.0.0", "--candidate", sha,
+                           "--expected-master", sha, "--push", "--github-output", str(output)])
+        self.assertEqual(result, 1)
+        self.assertFalse(output.exists())
+        self.assertEqual(self.remote_master(), sha)
 
-    def test_tag_outside_dev_is_rejected(self):
-        """A stable-looking tag on another branch cannot publish master."""
-        # The candidate is known locally but deliberately absent from origin/dev.
-        sha = self.commit("unreviewed commit")
+    def test_tag_must_be_the_current_master_tip(self):
+        """A tag on another branch cannot publish."""
+        git(self.repo, "checkout", "-b", "side")
+        sha = self.commit("side")
         git(self.repo, "tag", "v1.0.0")
         git(self.repo, "push", "origin", "refs/tags/v1.0.0")
-        with self.assertRaisesRegex(ValueError, "dev's history"):
+        with self.assertRaisesRegex(ValueError, "current master tip"):
             release_plan(self.repo, "v1.0.0", sha)
 
-    def test_diverged_master_is_rejected(self):
-        """Preserve stable changes that are not contained in the release candidate."""
-        # Advancing master on a different tree makes an ordinary push non-fast-forward.
-        sha = self.candidate()
-        git(self.repo, "checkout", "master")
-        self.commit("independent stable change")
-        git(self.repo, "push", "origin", "master")
-        with self.assertRaisesRegex(ValueError, "cannot fast-forward"):
+    def test_deleted_tag_is_rejected(self):
+        """Removing the remote tag keeps the existing release from being refreshed."""
+        sha = self.tag_master()
+        git(self.repo, "push", "origin", ":refs/tags/v1.0.0")
+        with self.assertRaisesRegex(ValueError, "remote tag"):
+            release_plan(self.repo, "v1.0.0", sha)
+
+    def test_moved_tag_is_rejected(self):
+        """A tag moved onto another commit no longer matches the validated master tip."""
+        sha = self.tag_master()
+        git(self.repo, "checkout", "-b", "side")
+        self.commit("elsewhere")
+        git(self.repo, "tag", "--force", "v1.0.0")
+        git(self.repo, "push", "--force", "origin", "refs/tags/v1.0.0")
+        with self.assertRaisesRegex(ValueError, "remote tag"):
             release_plan(self.repo, "v1.0.0", sha)
 
     def test_changed_baseline_stops_a_previously_checked_release(self):
-        """Require another validation pass when master moves during CI."""
-        # Even an otherwise valid fast-forward must use the same tested release baseline.
-        sha = self.candidate()
-        git(self.repo, "push", "origin", f"{sha}:refs/heads/master")
+        """Require another validation pass when master moves during the release."""
+        sha = self.tag_master()
+        self.commit("later")
+        git(self.repo, "push", "origin", "master")
         with self.assertRaisesRegex(ValueError, "master changed"):
-            release_plan(self.repo, "v1.0.0", sha, self.base)
-
-    def test_merge_commit_cannot_enter_master(self):
-        """Fast-forward eligibility alone is insufficient for a linear-history release."""
-        # Create a non-conflicting merge whose second parent is not on master.
-        git(self.repo, "checkout", "-b", "topic")
-        self.commit("topic change")
-        git(self.repo, "checkout", "dev")
-        git(self.repo, "merge", "--no-ff", "topic", "-m", "merge topic")
-        sha = git(self.repo, "rev-parse", "HEAD").stdout.strip()
-        git(self.repo, "push", "origin", "dev")
-        git(self.repo, "tag", "v1.0.0")
-        git(self.repo, "push", "origin", "refs/tags/v1.0.0")
-        with self.assertRaisesRegex(ValueError, "merge commits"):
-            release_plan(self.repo, "v1.0.0", sha)
+            release_plan(self.repo, "v1.0.0", sha, sha)
 
     def test_invalid_tag_and_candidate_are_rejected_before_git(self):
-        """Only stable semantic versions and full GitHub commit SHAs are accepted."""
-        # Prerelease tags must never silently promote the stable download branch.
-        for tag in ("v1.0.0-rc.1", "v01.0.0", "v1.0", "latest"):
+        """Only stable semantic versions and full commit SHAs are accepted."""
+        for tag in ("v1.0.0-rc.1", "v01.0.0", "v1.0", "latest", "extensions-v1.2", "extensions-v01.0.0"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release_plan(self.repo, tag, self.base)
         with self.assertRaisesRegex(ValueError, "full commit SHA"):
             release_plan(self.repo, "v1.0.0", "HEAD")
 
-    def test_cli_failure_does_not_write_github_outputs(self):
-        """Failed plans cannot make dependent publication jobs look ready."""
-        # CI outputs only exist after every ancestry and tag check succeeds.
+    def test_wrong_product_and_invalid_tag_do_not_write_outputs(self):
+        """Failed plans cannot make a later publish job look ready."""
+        sha = self.tag_master("extensions-v1.0.0")
         output = self.root / "outputs"
+        with redirect_stderr(io.StringIO()):
+            result = main(["--repository", str(self.repo), "--tag", "extensions-v1.0.0",
+                           "--candidate", sha, "--require-product", "hub", "--github-output", str(output)])
+        self.assertEqual(result, 1)
+        self.assertFalse(output.exists())
         with redirect_stderr(io.StringIO()):
             result = main(["--repository", str(self.repo), "--tag", "v1.0.0-rc.1",
                            "--candidate", self.base, "--github-output", str(output)])

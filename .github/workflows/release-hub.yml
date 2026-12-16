@@ -1,0 +1,61 @@
+name: Release Hub
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-hub
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish Hub package
+    if: github.event.created == true && github.event.deleted == false && github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - id: plan
+        name: Require the tag to be the current master tip
+        run: |
+          python tools/release_tag.py --tag "$GITHUB_REF_NAME" \
+            --candidate "$(git rev-parse HEAD)" \
+            --require-product hub \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Download the accepted package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tools/fetch_acceptance.py \
+            --sha "${{ steps.plan.outputs.candidate }}" \
+            --name "hub-package-${{ steps.plan.outputs.candidate }}" \
+            --dest acceptance \
+            --workflow .github/workflows/accept-hub.yml \
+            --product hub
+      - name: Publish the accepted package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          manifest="$(python -c 'import json; print(json.load(open("custom_components/sonoff_device_hub/manifest.json", encoding="utf-8"))["version"])')"
+          record="$(python -c 'import json; print(json.load(open("acceptance/acceptance.json", encoding="utf-8"))["version"])')"
+          test "$manifest" = "$version"
+          test "$record" = "$version"
+          python tools/package/publish_release.py \
+            --tag "$GITHUB_REF_NAME" \
+            --dir acceptance \
+            --candidate "${{ steps.plan.outputs.candidate }}" \
+            --expected-master "${{ steps.plan.outputs.master }}"
