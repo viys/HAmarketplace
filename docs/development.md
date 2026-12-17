@@ -59,3 +59,15 @@ The production site and the preview site use different addresses. The version st
 When the published catalog already has the same version, production compares the sha256 recorded for that version. Identical content does not need another publish. Different content fails and leaves the file in place. A higher version replaces the file at the same path. Preview does not compare production files.
 
 Blueprint coverage, Dashboard coverage, and catalog tests run from the repository root. The commands are in [Contributing](../CONTRIBUTING.md).
+
+## CI and publication checks
+
+CI runs TypeScript, Oxlint, a panel build, Playwright Chromium, and the full Hub Python suite in a pinned Home Assistant image with networking disabled. The release safeguards, Blueprint tests and coverage, Dashboard coverage and Catalog tests also run.
+
+For a manual rebuild, select `master` in **Accept Hub package** or **Accept extensions snapshot** and enter the full 40-character SHA of its current tip. The latest CI run for that SHA on master must have succeeded on a push or manual dispatch. Missing, pending, failed or unreadable results block the rebuild. Run **CI** on master first if needed.
+
+Pages runs preview and production deployments in one queue. Hub releases use a separate queue. Each queue holds up to 100 pending runs. Before building a preview and immediately before deploying it, compare the CI commit with the current master tip. Skip a stale commit and its verification. An unreadable tip fails the job.
+
+Before deployment, Pages records both live catalogs, their hosted files and metadata in a private workflow artifact with SHA256 checksums. An incomplete snapshot blocks deployment. The first deployment of a prefix has no previous version to restore. Preview links still follow master.
+
+Live checks retry up to 30 times. Only two consecutive mismatches or missing files at the end of retries authorize recovery. Checkout, dependency, artifact, timeout or server failures leave the deployment in place and fail the job. Inspect the verification logs before retrying. Recovery validates the saved inventory and checksums, restores the saved site without new-only files, and verifies the affected prefix online. The original run stays failed even after a successful restore.

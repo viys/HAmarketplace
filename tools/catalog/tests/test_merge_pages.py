@@ -1,6 +1,8 @@
 """Keep one Pages prefix stable while the other prefix is published."""
 
 import json
+import os
+from hashlib import sha256
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -9,7 +11,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from merge_pages import merge, rollback, verify_published
+from merge_pages import main, merge, rollback, verify_published
 
 
 RELATIVE = "quirks/swv2c-quirk/1.0.0/quirk.py"
@@ -126,18 +128,25 @@ class MergePagesTests(TestCase):
             source, public = root / "snapshot", root / "public"
             previous = b'{"schema_version":1,"quirks":{}}'
             write_snapshot(source, b"new", previous=previous)
-            pages = {PREVIEW: b'{"schema_version":1,"quirks":{}}'}
+            pages = {PREVIEW: b'{"schema_version":1,"devices":[]}', PRODUCTION: previous,
+                     PRODUCTION.removesuffix("catalog.json") + "LICENSE": b"old license"}
 
             def download(url, headers=None):
+                """Supply the pre-deployment site and its optional files."""
                 if url not in pages:
                     raise http_error(url, 404)
                 return pages[url]
 
             with patch("merge_pages.download", download):
+                merge(update="production", source=source, production_url=PRODUCTION,
+                      preview_url=PREVIEW, destination=root / "deploy")
+            with patch("merge_pages.download", side_effect=AssertionError("offline restore")):
                 rollback(update="production", source=source, production_url=PRODUCTION,
                          preview_url=PREVIEW, destination=public)
             self.assertEqual((public / "catalog.json").read_bytes(), previous)
             self.assertFalse((public / "catalog.previous.json").exists())
+            self.assertFalse((public / RELATIVE).exists())
+            self.assertEqual((public / "LICENSE").read_bytes(), b"old license")
             self.assertEqual((public / "preview" / "catalog.json").read_bytes(), pages[PREVIEW])
 
     def test_verify_requires_the_live_catalog_to_match(self):
@@ -221,23 +230,87 @@ class MergePagesTests(TestCase):
             self.assertFalse((public / "preview" / RELATIVE).exists())
             self.assertEqual((public / RELATIVE).read_bytes(), b"from-production")
 
-    def test_rollback_restores_the_previous_file_bytes(self):
-        """Rollback serves the bytes saved before the fixed path was overwritten."""
+    def test_rollback_restores_deleted_renamed_and_overwritten_resources(self):
+        """The saved inventory includes retired paths and excludes new ones."""
         with TemporaryDirectory() as directory:
             root = Path(directory)
             source, public = root / "snapshot", root / "public"
-            previous = b'{"schema_version":1,"quirks":{}}'
-            write_snapshot(source, b"new", previous=previous)
-            saved = source / "previous-hosted" / RELATIVE
-            saved.parent.mkdir(parents=True)
-            saved.write_bytes(b"old")
+            write_snapshot(source, b"new")
+            base = PRODUCTION.removesuffix("catalog.json")
+            old = {"schema_version": 1, "quirks": {
+                key: {"download_url": base + path} for key, path in (
+                    ("changed", RELATIVE), ("removed", "quirks/removed/quirk.py"),
+                    ("renamed", "quirks/before/quirk.py"))}}
+            current = json.loads((source / "catalog.json").read_bytes())
+            current["quirks"]["renamed"] = {"download_url": base + "quirks/after/quirk.py"}
+            (source / "catalog.json").write_text(json.dumps(current))
+            (source / "quirks/after").mkdir()
+            (source / "quirks/after/quirk.py").write_bytes(b"after")
+            production = {"catalog.json": json.dumps(old).encode(), RELATIVE: b"original",
+                          "quirks/removed/quirk.py": b"removed", "quirks/before/quirk.py": b"before"}
+            production["resource-digests.json"] = json.dumps({"quirks": {
+                key: {"sha256": sha256(production[item["download_url"].removeprefix(base)]).hexdigest()}
+                for key, item in old["quirks"].items()}}).encode()
+            args = dict(update="production", source=source, production_url=PRODUCTION, preview_url=PREVIEW)
+            with patch("merge_pages.preserve_prefix", side_effect=[production, None]):
+                merge(**args, destination=root / "deploy")
+            rollback(**args, destination=public)
+            self.assertEqual({f.relative_to(public).as_posix(): f.read_bytes()
+                              for f in public.rglob("*") if f.is_file()}, production)
+            self.assertFalse((root / "deploy/previous-site").exists())
+            self.assertFalse((root / "deploy/rollback.json").exists())
+            saved = source / "previous-site" / RELATIVE
+            saved.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                rollback(**args, destination=root / "bad")
+            saved.unlink()
+            with self.assertRaisesRegex(ValueError, "invalid rollback file"):
+                rollback(**args, destination=root / "bad")
+            self.assertFalse((root / "bad").exists())
 
-            def download(url, headers=None):
-                raise http_error(url, 404)
+    def test_incomplete_candidate_or_live_tree_blocks_deployment(self):
+        """Check hosted paths before writing either deployment artifact."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "snapshot"
+            write_snapshot(source, b"new")
+            args = dict(update="production", source=source, production_url=PRODUCTION,
+                        preview_url=PREVIEW, destination=root / "public")
+            old = {"catalog.json": (source / "catalog.json").read_bytes()}
+            with patch("merge_pages.preserve_prefix", side_effect=[old, None]):
+                with self.assertRaisesRegex(ValueError, "incomplete site"):
+                    merge(**args)
+            (source / RELATIVE).unlink()
+            with self.assertRaisesRegex(ValueError, "incomplete site"):
+                merge(**args)
+            self.assertFalse((root / "public").exists())
 
-            with patch("merge_pages.download", download):
-                rollback(update="production", source=source, production_url=PRODUCTION,
-                         preview_url=PREVIEW, destination=public)
-            self.assertEqual((public / "catalog.json").read_bytes(), previous)
-            self.assertEqual((public / RELATIVE).read_bytes(), b"old")
-            self.assertFalse((public / "previous-hosted").exists())
+    def test_only_confirmed_mismatch_authorizes_rollback(self):
+        """Retry propagation and distinguish unavailable infrastructure from bad bytes."""
+        with TemporaryDirectory() as directory:
+            source = Path(directory)
+            write_snapshot(source, b"served")
+            out = source / "output"
+            args = ["--verify", "--source", directory, "--url", PRODUCTION, "--attempts", "2"]
+            catalog = (source / "catalog.json").read_bytes()
+            for replies, status, restore in [
+                ([b"old", b"bad"], 1, True),
+                ([http_error(PRODUCTION, 404), http_error(PRODUCTION, 404)], 1, True),
+                ([catalog, b"bad", catalog, b"bad"], 1, True),
+                ([b"old", catalog, b"served"], 0, False),
+                ([b"old", TimeoutError()], 1, False),
+                ([TimeoutError(), http_error(PRODUCTION, 404)], 1, False),
+                ([OSError(), http_error(PRODUCTION, 503)], 1, False),
+            ]:
+                with self.subTest(replies=replies), patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), \
+                        patch("merge_pages.download", side_effect=replies), patch("merge_pages.time.sleep"):
+                    out.write_text("")
+                    (source / "rollback.json").write_text("{}")
+                    self.assertEqual(main(args), status)
+                    self.assertEqual(out.read_text(), "restore=true\n" if restore else "")
+            # A first publish has no previous site and must not attempt a rollback.
+            (source / "rollback.json").unlink()
+            out.write_text("")
+            with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), patch("merge_pages.download", return_value=b"bad"):
+                self.assertEqual(main([*args[:-1], "1"]), 1)
+            self.assertEqual(out.read_text(), "")

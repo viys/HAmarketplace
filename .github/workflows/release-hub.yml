@@ -10,6 +10,7 @@ permissions:
 concurrency:
   group: release-hub
   cancel-in-progress: false
+  queue: max
 
 jobs:
   release:

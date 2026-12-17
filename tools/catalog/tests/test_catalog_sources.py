@@ -375,18 +375,18 @@ class TestCatalogSources(TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate card"):
                 load_cards(path)
 
-    def test_stage_keeps_previous_bytes_for_rollback(self):
-        """Overwrite the fixed path and keep the bytes it replaced for a later restore."""
+    def test_stage_leaves_live_backup_to_deployment(self):
+        """Acceptance must not guess which live files will exist when the tag deploys."""
         relative = "quirks/sonoff.test/quirk.py"
         second_raw = self.script + b"# new\n"
         old = {"quirks": {"sonoff.test": {"version": "1.0.0"}}}
         current = {"quirks": {"sonoff.test": {"version": "1.1.0"}}}
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            with patch("generate_catalog.download", return_value=self.script):
+            with patch("generate_catalog.download") as download:
                 stage_quirks(root, "https://example.com", old, current, {relative: second_raw})
                 self.assertEqual((root / relative).read_bytes(), second_raw)
-                self.assertEqual((root / "previous-hosted" / relative).read_bytes(), self.script)
+                download.assert_not_called()
                 self.assertTrue((root / "catalog.previous.json").is_file())
                 replaced = self.script + b"# replaced\n"
                 stage_quirks(root, "https://example.com", old, old, {relative: replaced})
@@ -408,6 +408,36 @@ class TestCatalogSources(TestCase):
             self.assertEqual(document["devices"][0]["quirks"], ["sonoff.snzb02dr2"])
             self.assertNotIn("revision", document)
             self.assertTrue(legacy)
+
+    def test_preview_acceptance_restores_previous_catalog(self):
+        """Round-trip a changed preview without copying extension files or altering production."""
+        from merge_pages import merge, rollback
+
+        previous = {"schema_version": 1, "devices": [{"id": "old"}]}
+        current = {"schema_version": 1, "devices": [{"id": "new"}]}
+        base = "https://example.org/project"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, public = root / "snapshot", root / "restored"
+            source.mkdir()
+            args = ["generate_catalog", "--repository", "owner/repo", "--ref", "a" * 40,
+                    "--link-ref", "master", "--published-url", base + "/preview/catalog.json",
+                    "--output", str(source / "catalog.json"), "--initialize", "--acceptance"]
+            with patch.object(sys, "argv", args), patch("generate_catalog.read_baseline", return_value=(previous, False)), \
+                    patch("generate_catalog.build_from_sources", return_value=(current, {})):
+                self.assertEqual(main(), 0)
+            self.assertEqual(json.loads((source / "catalog.json").read_bytes()), current)
+            with patch("merge_pages.preserve_prefix", side_effect=[
+                {"catalog.json": b'{"schema_version":1}'}, {"catalog.json": json.dumps(previous).encode()},
+            ]):
+                merge(update="preview", source=source, destination=root / "deploy",
+                      production_url=base + "/catalog.json", preview_url=base + "/preview/catalog.json")
+                self.assertFalse((root / "deploy/preview/catalog.previous.json").exists())
+                rollback(update="preview", source=source, destination=public,
+                         production_url=base + "/catalog.json", preview_url=base + "/preview/catalog.json")
+            self.assertEqual((public / "catalog.json").read_bytes(), b'{"schema_version":1}')
+            self.assertEqual(json.loads((public / "preview/catalog.json").read_bytes()), previous)
+            self.assertEqual(list((public / "preview").iterdir()), [public / "preview/catalog.json"])
 
     def test_publish_revision_and_rollback(self):
         """Keep identical output and publish a different previous snapshot."""

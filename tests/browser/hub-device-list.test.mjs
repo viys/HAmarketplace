@@ -28,6 +28,7 @@ test("catalog menu switches between URL and pasted JSON, and explains a local re
       document.querySelector("sonoff-device-hub").hass = {
         connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: async (msg) => {
+          if (msg.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
           state.requests.push(msg);
           switch (msg.type) {
             case "sonoff_device_hub/get_status": return { api_version: 1, app_version: "0.4.0", readiness: "ready",
@@ -109,6 +110,7 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
         connection,
         language: "zh-CN",
         callWS: (message) => {
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
           if (message.type === "sonoff_device_hub/get_status") {
             return new Promise((resolve, reject) => requests.push({ message, resolve, reject }));
           }
@@ -204,6 +206,7 @@ test("startup not_ready keeps loading until the entry can answer", async () => {
       panel.hass = {
         connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: (message) => {
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
           if (message.type === "sonoff_device_hub/get_status") {
             const code = pending.shift();
             if (code) return Promise.reject({ code, message: "starting" });
@@ -264,6 +267,7 @@ test("device-first home opens a managed device detail without top-level extensio
       host.hass = {
         connection,
         callWS: async (message) => {
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
           switch (message.type) {
             case "sonoff_device_hub/get_status":
               return { api_version: 1, app_version: "0.1.2", readiness: "ready",
@@ -434,6 +438,7 @@ test("Dashboard card lifecycle stays on the device and handles external, failed 
       panel.hass = {
         connection,
         callWS: async (message) => {
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
           switch (message.type) {
             case "sonoff_device_hub/get_status": return {
               api_version: 1, app_version: "0.2.0", readiness: "ready",

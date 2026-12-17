@@ -262,23 +262,9 @@ def load_resource_digests(catalog_url: str) -> dict:
 
 
 def stage_quirks(directory: Path, url: str, previous: dict, current: dict, blobs: dict) -> None:
-    """Stage the fixed Pages files and keep the bytes they replace for rollback."""
+    """Stage the accepted files. Pages takes the rollback snapshot under its deployment lock."""
     if previous:
         write_catalog(directory / "catalog.previous.json", previous)
-        for relative in blobs:
-            live_url = f"{url}/{relative}"
-            try:
-                old = download(live_url)
-            except HTTPError as error:
-                error.close()
-                if error.code == 404:
-                    continue
-                raise ValueError(f"could not read {live_url}") from error
-            except OSError as error:
-                raise ValueError(f"could not read {live_url}") from error
-            target = directory / "previous-hosted" / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(old)
     for relative, raw in blobs.items():
         target = directory / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -499,14 +485,15 @@ def main() -> int:
         # Identical JSON still needs a republish when a fixed Pages file is gone.
         if url and not changed and published_files_missing(catalog, pages_base):
             changed = True
+        # Record whether preview existed so a later 404 cannot silently discard its backup.
+        if url and changed and previous and args.acceptance and not args.host_on_pages and not args.rollback:
+            write_catalog(args.output.parent / "catalog.previous.json", previous)
         if url and changed and (args.host_on_pages or args.rollback):
             if previous:
                 validate_catalog(catalog)
             stage_quirks(args.output.parent, pages_base, previous, catalog, blobs)
             if digests is not None:
                 write_catalog(args.output.parent / "resource-digests.json", digests)
-                if previous_digest:
-                    write_catalog(args.output.parent / "resource-digests.previous.json", previous_digest)
         write_catalog(args.output, catalog)
         if args.acceptance:
             (args.output.parent / "changed.txt").write_text(f"{str(changed).lower()}\n", encoding="ascii")

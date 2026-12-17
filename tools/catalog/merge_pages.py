@@ -8,6 +8,7 @@ stops the publish so a partial site cannot replace a live one.
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -19,8 +20,8 @@ from urllib.error import HTTPError
 from catalog_sources import download, pages_relative
 
 
-SKIP_FILES = {"changed.txt", "acceptance.json", "resource-digests.previous.json"}
-SKIP_DIRS = {"preview", "previous-hosted"}
+SKIP_FILES = {"changed.txt", "acceptance.json", "rollback.json"}
+SKIP_DIRS = {"preview", "previous-site"}
 _HOSTED_FIELDS = (("blueprints", "import_url"), ("quirks", "download_url"), ("dashboard", "download_url"))
 OPTIONAL_FILES = ("catalog.previous.json", "resource-digests.json", "LICENSE")
 
@@ -48,6 +49,10 @@ def _optional(url: str) -> bytes | None:
         raise ValueError(f"could not read {url}") from error
 
 
+class PublishedMismatch(ValueError):
+    """The live endpoint returned different bytes or a confirmed missing file."""
+
+
 def _required(url: str) -> bytes:
     """Read a file the published catalog promises to serve."""
     try:
@@ -55,6 +60,8 @@ def _required(url: str) -> bytes:
     except (HTTPError, OSError, ValueError) as error:
         if isinstance(error, HTTPError):
             error.close()
+            if error.code == 404:
+                raise PublishedMismatch(f"missing published file: {url}") from error
         raise ValueError(f"could not read {url}") from error
 
 
@@ -123,20 +130,14 @@ def preserve_prefix(catalog_url: str) -> dict[str, bytes] | None:
         raise ValueError(f"catalog is not an object: {catalog_url}")
     base = catalog_url.removesuffix("/catalog.json")
     files = {"catalog.json": raw}
-    documents = [document]
     for name in OPTIONAL_FILES:
         body = _optional(f"{base}/{name}")
         if body is None:
             continue
         files[name] = body
-        if name == "catalog.previous.json":
-            previous = json.loads(body)
-            if isinstance(previous, dict):
-                documents.append(previous)
-    for item in documents:
-        for relative in _hosted_paths(item, base):
-            if relative not in files:
-                files[relative] = _required(f"{base}/{relative}")
+    # Historical metadata may reference retired files. Only the live catalog owns paths.
+    for relative in _hosted_paths(document, base):
+        files[relative] = _required(f"{base}/{relative}")
     return files
 
 
@@ -157,52 +158,81 @@ def merge(*, update: str, source: Path, production_url: str, preview_url: str, d
     if not snapshot_changed(source):
         return False
     source_files = read_source(source)
+    current_url = preview_url if update == "preview" else production_url
+    _check_tree(source_files, current_url)
+
+    # Inside the shared Pages queue, capture both live prefixes before replacing either.
+    root = preserve_prefix(production_url) or {}
+    preview = preserve_prefix(preview_url) or {}
+    previous = preview if update == "preview" else root
+    for files, url in ((root, production_url), (preview, preview_url)):
+        if files:
+            _check_tree(files, url)
+    if previous:
+        backup = source / "previous-site"
+        _write_site(backup, root, preview)
+        hashes = {path.relative_to(backup).as_posix(): sha256(path.read_bytes()).hexdigest()
+                  for path in backup.rglob("*") if path.is_file()}
+        (source / "rollback.json").write_text(json.dumps({"update": update, "files": hashes}),
+                                             encoding="utf-8")
+    elif (source / "catalog.previous.json").exists():
+        raise ValueError("previously published catalog is unavailable")
     if update == "preview":
-        root = preserve_prefix(production_url) or {}
+        source_files.pop("catalog.previous.json", None)
         preview = source_files
     else:
         root = source_files
-        preview = preserve_prefix(preview_url) or {}
     _write_site(destination, root, preview)
     return True
 
 
-def rollback_files(source: Path) -> dict[str, bytes]:
-    """Turn the previous catalog snapshot into the tree that should be served."""
-    previous = source / "catalog.previous.json"
-    if not previous.is_file():
-        raise ValueError("no previous snapshot to restore")
-    files = read_source(source)
-    previous_root = source / "previous-hosted"
-    if previous_root.is_dir():
-        for path in previous_root.rglob("*"):
-            if not path.is_file():
+def _check_tree(files: dict[str, bytes], catalog_url: str) -> None:
+    """Reject missing hosted resources and conflicts with the published digest lock."""
+    catalog = json.loads(files["catalog.json"])
+    base = catalog_url.removesuffix("/catalog.json")
+    for relative in _hosted_paths(catalog, base):
+        if not files.get(relative):
+            raise ValueError(f"incomplete site: missing {relative}")
+    if "resource-digests.json" not in files:
+        return
+    digests = json.loads(files["resource-digests.json"])
+    for section, field in _HOSTED_FIELDS:
+        for key, item in catalog.get(section, {}).items():
+            path = pages_relative(base, item.get(field))
+            if path is None:
                 continue
-            relative = path.relative_to(previous_root).as_posix()
-            if ".." in relative.split("/"):
-                raise ValueError(f"unsafe pages path: {relative}")
-            files[relative] = path.read_bytes()
-    files["catalog.json"] = previous.read_bytes()
-    old_digest = source / "resource-digests.previous.json"
-    if old_digest.is_file():
-        files["resource-digests.json"] = old_digest.read_bytes()
-    else:
-        files.pop("resource-digests.json", None)
-    files.pop("catalog.previous.json", None)
-    return files
+            expected = digests.get(section, {}).get(key, {})
+            if expected.get("sha256") != sha256(files[path]).hexdigest():
+                raise ValueError(f"resource digest mismatch: {path}")
 
 
 def rollback(*, update: str, source: Path, production_url: str, preview_url: str, destination: Path) -> None:
-    """Restore one prefix from its previous snapshot and keep the other prefix."""
-    if update not in {"production", "preview"}:
-        raise ValueError("rollback must be production or preview")
-    restored = rollback_files(source)
-    if update == "preview":
-        root = preserve_prefix(production_url) or {}
-        preview = restored
-    else:
-        root = restored
-        preview = preserve_prefix(preview_url) or {}
+    """Restore the exact pre-deploy site without reading from the failed deployment."""
+    manifest = source / "rollback.json"
+    if not manifest.is_file():
+        raise ValueError("no previous snapshot to restore")
+    record = json.loads(manifest.read_bytes())
+    if update not in {"production", "preview"} or record["update"] != update:
+        raise ValueError("rollback environment mismatch")
+    root, preview = {}, {}
+    backup = source / "previous-site"
+    # Rebuild strictly from the saved inventory so newly added paths cannot leak through.
+    for relative, digest in record["files"].items():
+        path = backup / relative
+        if not path.resolve().is_relative_to(backup.resolve()) or not path.is_file():
+            raise ValueError(f"invalid rollback file: {relative}")
+        raw = path.read_bytes()
+        if sha256(raw).hexdigest() != digest:
+            raise ValueError(f"rollback checksum mismatch: {relative}")
+        if relative.startswith("preview/"):
+            preview[relative.removeprefix("preview/")] = raw
+        else:
+            root[relative] = raw
+    if not (preview if update == "preview" else root):
+        raise ValueError("empty rollback snapshot")
+    for files, url in ((root, production_url), (preview, preview_url)):
+        if files:
+            _check_tree(files, url)
     _write_site(destination, root, preview)
 
 
@@ -210,31 +240,36 @@ def verify_published(catalog_url: str, source: Path) -> None:
     """Require the live prefix to match the snapshot that was just deployed."""
     expected = (source / "catalog.json").read_bytes()
     if _required(catalog_url) != expected:
-        raise ValueError("published catalog does not match the accepted snapshot")
+        raise PublishedMismatch("published catalog does not match the accepted snapshot")
     base = catalog_url.removesuffix("/catalog.json")
     document = json.loads(expected)
     for relative in _hosted_paths(document, base):
         if _required(f"{base}/{relative}") != (source / relative).read_bytes():
-            raise ValueError(f"published file does not match the accepted snapshot: {relative}")
+            raise PublishedMismatch(f"published file does not match the accepted snapshot: {relative}")
     digest = source / "resource-digests.json"
     if digest.is_file() and _required(f"{base}/resource-digests.json") != digest.read_bytes():
-        raise ValueError("published resource digests do not match the accepted snapshot")
+        raise PublishedMismatch("published resource digests do not match the accepted snapshot")
 
 
-def verify_until(catalog_url: str, source: Path, attempts: int, sleep=time.sleep) -> None:
+def verify_until(catalog_url: str, source: Path, attempts: int, sleep=None) -> None:
     """Retry the live check so a Pages propagation delay is not reported as success or failure too early."""
     if attempts < 1:
         raise ValueError("attempts must be positive")
     last = None
+    mismatches = 0
     for attempt in range(attempts):
         try:
             verify_published(catalog_url, source)
             return
         except (OSError, ValueError) as error:
             last = error
+            mismatches = mismatches + 1 if isinstance(error, PublishedMismatch) else 0
             if attempt + 1 < attempts:
-                sleep(10)
-    raise ValueError(f"published site did not match the accepted snapshot: {last}")
+                (sleep or time.sleep)(10)
+    # Network, local I/O and runner errors must never authorize a deployment.
+    if mismatches >= min(2, attempts):
+        raise last
+    raise ValueError(f"could not verify published site: {last}") from last
 
 
 def _record(changed: bool) -> None:
@@ -263,7 +298,13 @@ def main(argv=None) -> int:
         if args.verify:
             if not args.url:
                 parser.error("--verify requires --url")
-            verify_until(args.url, args.source, args.attempts)
+            try:
+                verify_until(args.url, args.source, args.attempts)
+            except PublishedMismatch:
+                if (args.source / "rollback.json").is_file() and (output := os.environ.get("GITHUB_OUTPUT")):
+                    with open(output, "a", encoding="utf-8") as stream:
+                        stream.write("restore=true\n")
+                raise
             print("verified")
             return 0
         if not args.destination or not args.production_url or not args.preview_url:
