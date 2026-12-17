@@ -9,15 +9,6 @@ from urllib.parse import unquote, urlsplit
 from jsonschema import Draft202012Validator
 
 
-def local_card_version(raw: bytes) -> str:
-    """Read exactly one version comment from a first-party JavaScript module."""
-    comments = re.findall(rb"(?m)^[ \t]*//[ \t]*sonoff_version:[ \t]*([^\r\n]*)", raw)
-    if (len(comments) != 1 or not raw.startswith(b"// sonoff_version:")
-            or not re.fullmatch(rb"[0-9]+\.[0-9]+\.[0-9]+", comments[0].strip())):
-        raise ValueError("expected one // sonoff_version: X.Y.Z comment")
-    return comments[0].strip().decode("ascii")
-
-
 def unique_json_object(pairs: list[tuple[str, object]]) -> dict:
     """Decode JSON objects while rejecting repeated keys in published baselines."""
     result = dict(pairs)

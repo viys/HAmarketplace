@@ -29,12 +29,12 @@
 
 | 来源 | 注册方式 |
 | --- | --- |
-| 第一方卡片 | 将 JS 放在 [`extensions/dashboard/sonoff/`](../../extensions/dashboard/sonoff)，第一行写 `// sonoff_version: X.Y.Z`。在 [`extensions/dashboard/catalog.yaml`](../../extensions/dashboard/catalog.yaml) 的 `sonoff` 下添加元数据与 `integrations`。 |
+| SONOFF 官方卡片 | 将 JS 放在 [`extensions/dashboard/sonoff/`](../../extensions/dashboard/sonoff)。在 [`extensions/dashboard/catalog.yaml`](../../extensions/dashboard/catalog.yaml) 的 `sonoff` 下添加元数据、SemVer `version` 与 `integrations`。 |
 | 第三方卡片 | 在 `extensions/dashboard/catalog.yaml` 的 `upstream` 下添加 `repository`、标题、作者、许可与 `integrations`。上游须发布带 JS 资源的稳定 GitHub Release。默认资源名为 `<id>.js`，不同则设置 `asset`。 |
 
 将卡片 ID 加入设备的 `dashboard` 列表，并用卡片的 `integrations` 声明支持的集成。第三方卡片要核对许可、Release 资源和实体要求。无法访问 GitHub 时，离线生成保留卡片条目，下载地址留空。第三方卡片仍使用各自的 GitHub Release 地址。
 
-正式发布把第一方模块放到固定的 `dashboard/sonoff/<file>.js` 地址。模块变化时提高 `sonoff_version`。相同版本的内容不同则发布失败。第一方协议辅助函数请在 [`extensions/dashboard/tests/`](../../extensions/dashboard/tests) 补充 Node 测试。
+正式发布把 SONOFF 官方模块放到固定的 `dashboard/sonoff/<file>.js` 地址。模块变化时提高目录里的 `version`。相同版本的内容不同则发布失败。SONOFF 官方协议辅助函数请在 [`extensions/dashboard/tests/`](../../extensions/dashboard/tests) 补充 Node 测试。
 
 ## 提交前校验
 

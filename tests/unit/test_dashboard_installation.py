@@ -220,10 +220,10 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
 class DashboardSourceTests(unittest.IsolatedAsyncioTestCase):
     """Test tip download routes without contacting repositories."""
 
-    async def test_v3_module_uses_announced_url_and_local_header(self):
-        """Read the flat asset path and reject a branch whose module version changed."""
+    async def test_v3_module_uses_the_announced_url(self):
+        """Fetch the flat asset path. The catalog version is not read from the file."""
         url = "https://raw.githubusercontent.com/fork/extensions/dev/dashboard/sonoff/test-card.js"
-        raw = b"// sonoff_version: 1.0.0\nexport {};"
+        raw = b"export {};"
 
         async def chunks(_limit):
             """Stream the example module in one chunk."""
@@ -239,11 +239,7 @@ class DashboardSourceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await resolve_candidate(card))["raw"], raw)
             session.get.assert_called_once_with(url, allow_redirects=False)
             pages = "https://owner.github.io/HAmarketplace/dashboard/sonoff/test-card.js"
-            self.assertEqual((await resolve_candidate({**card, "download_url": pages}))["raw"], raw)
-            with self.assertRaisesRegex(CardError, "card_selection_changed"):
-                await resolve_candidate({**card, "download_url": pages, "version": "2.0.0"})
-            with self.assertRaisesRegex(CardError, "card_selection_changed"):
-                await resolve_candidate({**card, "version": "2.0.0"})
+            self.assertEqual((await resolve_candidate({**card, "download_url": pages, "version": "2.0.0"}))["raw"], raw)
 
     async def test_download_routes_and_digest(self):
         """Read from latest Release and the Extensions tip asset path."""

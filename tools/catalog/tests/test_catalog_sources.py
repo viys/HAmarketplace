@@ -337,8 +337,8 @@ class TestCatalogSources(TestCase):
         self.assertEqual(retained["release"]["url"], url)
         self.assertEqual(retained["version"], "1.2.0")
 
-    def test_local_card_version_comes_from_js(self):
-        """The local manifest carries no version or license, and the JS owns its version."""
+    def test_local_card_version_comes_from_the_catalog(self):
+        """A first-party card takes its SemVer from the dashboard catalog, not the JavaScript file."""
         local = {
             key: source
             for key, source in load_cards(REPO_ROOT / "dashboard/catalog.yaml").items()
@@ -346,22 +346,26 @@ class TestCatalogSources(TestCase):
         }
         self.assertTrue(local)
         for key, source in local.items():
-            self.assertNotIn("version", source)
             self.assertNotIn("license", source)
-            version = resolve_card(key, source, {}, REPO_ROOT)["version"]
+            self.assertRegex(source["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
+            self.assertEqual(resolve_card(key, source, {}, REPO_ROOT)["version"], source["version"])
             script = REPO_ROOT / "dashboard/sonoff" / source.get("asset", f"{key}.js")
-            self.assertEqual(script.read_bytes().splitlines()[0], f"// sonoff_version: {version}".encode())
+            self.assertFalse(script.read_bytes().startswith(b"// sonoff_version:"))
         key, source = next(iter(local.items()))
         with TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "dashboard/sonoff" / "custom.js"
             path.parent.mkdir(parents=True)
-            for raw in (b"export {};", b"// sonoff_version: 1.0.0\n// sonoff_version: 2.0.0\n"):
-                path.write_bytes(raw)
-                with self.assertRaisesRegex(ValueError, "expected one"):
-                    resolve_card(key, {**source, "asset": "custom.js"}, {}, root)
-            path.write_bytes(b"// sonoff_version: 2.0.0\nexport {};\n")
-            self.assertEqual(resolve_card(key, {**source, "asset": "custom.js"}, {}, root)["version"], "2.0.0")
+            path.write_bytes(b"// sonoff_version: 9.9.9\nexport {};\n")
+            declared = {key: value for key, value in source.items() if key != "version"}
+            declared["asset"] = "custom.js"
+            with self.assertRaisesRegex(ValueError, "SemVer"):
+                resolve_card(key, declared, {}, root)
+            declared["version"] = "v1"
+            with self.assertRaisesRegex(ValueError, "SemVer"):
+                resolve_card(key, declared, {}, root)
+            declared["version"] = "2.0.0"
+            self.assertEqual(resolve_card(key, declared, {}, root)["version"], "2.0.0")
 
     def test_grouped_manifest_rejects_duplicate_card_ids(self):
         """Dashboard IDs are unique across both authoring groups."""

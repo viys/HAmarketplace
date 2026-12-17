@@ -3,6 +3,7 @@ sonoff:
     title: SWV Watering Schedule
     author: SONOFF
     integrations: [zha]
+    version: 1.0.1
 
 upstream:
   trv-schedule-card:

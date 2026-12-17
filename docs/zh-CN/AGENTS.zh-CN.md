@@ -42,11 +42,11 @@ tools/package/package_local.py
 ## Dashboard 卡片
 
 - 第三方来源写在 `extensions/dashboard/catalog.yaml` 的 `upstream` 下。生成器记录当前为 Hub 选定的稳定 Release 资源。
-- 第一方模块写在 `sonoff` 下。JavaScript 文件第一行是 `// sonoff_version: X.Y.Z`。这些条目不需要许可或版本字段。
+- SONOFF 官方模块写在 `sonoff` 下，并在条目上写 SemVer `version`。JavaScript 文件不携带版本号。这些条目不需要许可字段。
 - 设备列出卡片 ID。可选字段是 `element` 和 `asset`。少用的屏蔽列表是 `blocked_tags` 和 `blocked_sha256`。
 - 上游卡片必须来自带 JavaScript 资源的稳定 GitHub Release。不支持用分支加提交分发。默认资源名是 `<id>.js`，文件名不同则设置 `asset`。第三方卡片仍使用各自的 GitHub Release 地址。
-- 正式发布从固定的 Pages 路径提供第一方模块。预览使用 `master` 上的 raw 地址，并且不复制文件。地址和相同版本检查见目录生成。
-- 第一方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。
+- 正式发布从固定的 Pages 路径提供 SONOFF 官方模块。预览使用 `master` 上的 raw 地址，并且不复制文件。地址和相同版本检查见目录生成。
+- SONOFF 官方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。
 
 ## 蓝图
 
@@ -76,7 +76,7 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 python -B -m unittest discover -s tools/catalog/tests
 ```
 
-本地生成读取当前工作树。访问不到 GitHub 时，第三方卡片仍留在目录中，下载 URL 和版本留空。这条命令不发布 Pages 文件。它的蓝图和第一方 Dashboard 链接使用仓库引用，Quirk 链接使用上游固定提交。
+本地生成读取当前工作树。访问不到 GitHub 时，第三方卡片仍留在目录中，下载 URL 和版本留空。这条命令不发布 Pages 文件。它的蓝图和 SONOFF 官方 Dashboard 链接使用仓库引用，Quirk 链接使用上游固定提交。
 
 正式发布和预览使用不同地址。版本号留在目录条目中，不写进路径。`extensions-vX.Y.Z` 把已验收快照复制到 `catalog.json` 旁边的固定路径：
 
@@ -84,7 +84,7 @@ python -B -m unittest discover -s tools/catalog/tests
 - `dashboard/sonoff/<file>.js`
 - `quirks/<id>/quirk.py`
 
-推送 `master` 只更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接。预览的第一方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
+推送 `master` 只更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接。预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
 
 正式目录里已经有相同版本时，发布前先对比 Pages 上的文件。内容相同则不需要再次发布。内容不同则失败，并保留原文件。版本升高后，用新内容替换同一路径。预览不对比正式文件。
 

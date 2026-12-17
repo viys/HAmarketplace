@@ -13,7 +13,7 @@ from urllib.request import Request, urlopen
 
 # Load the single contract without importing HA or the integration entrypoint.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components/sonoff_device_hub/catalog"))
-from catalog_contract import local_card_version, unique_json_object, validate_catalog
+from catalog_contract import unique_json_object, validate_catalog
 
 MAX_DOWNLOAD = 1024 * 1024
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
@@ -126,14 +126,12 @@ def resolve_card(key: str, source: dict, previous: dict, root: Path) -> dict:
     card["asset"] = asset
     if "repository" not in card:
         module = root / "dashboard" / "sonoff" / asset
-        if "version" in source:
-            raise ValueError(f"{module}: declare the version in the JavaScript comment")
+        version = source.get("version")
+        if not isinstance(version, str) or not SEMVER.fullmatch(version):
+            raise ValueError(f"{module}: declare a SemVer version in the dashboard catalog")
         if not module.is_file() or not 0 < module.stat().st_size <= MAX_DOWNLOAD:
             raise ValueError(f"missing or invalid local card: {module}")
-        try:
-            return {**card, "version": local_card_version(module.read_bytes())}
-        except ValueError as error:
-            raise ValueError(f"{module}: {error}") from error
+        return {**card, "version": version}
 
     repo = card["repository"]
     if not REPOSITORY.fullmatch(repo) or "release" in source or "version" in source:

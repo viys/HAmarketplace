@@ -1,4 +1,3 @@
-// sonoff_version: 1.0.0
 // Standalone Home Assistant dashboard module. All protocol integers are big-endian.
 const epoch = Date.UTC(2000, 0, 1) / 1000;
 const addr = /^(?:[0-9a-f]{2}:){7}[0-9a-f]{2}$/i;

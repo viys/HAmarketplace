@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar
 
-from ..catalog.catalog_contract import local_card_version, validate_public_url
+from ..catalog.catalog_contract import validate_public_url
 from ..runtime.const import DOMAIN
 from ..catalog.public_urls import public_connector
 
@@ -138,9 +138,6 @@ async def _fetch_catalog_card(session: ClientSession, card: dict) -> tuple[str, 
                 async with session.get(target, allow_redirects=False) as asset:
                     return parsed.path.rsplit("/", 2)[-2], await _read_body(asset)
             raw = await _read_body(response)
-        # First-party modules are served from the repository or from the fixed Pages copy.
-        if "/dashboard/sonoff/" in parsed.path and local_card_version(raw) != tag:
-            raise CardError("card_selection_changed")
         return tag, raw
     except CardError:
         raise

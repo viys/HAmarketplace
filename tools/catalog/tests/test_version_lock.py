@@ -84,7 +84,7 @@ class VersionLockTests(TestCase):
         blobs = {
             "blueprints/automation/sonoff/door.yaml": b"blueprint\n",
             QUIRK: BLOB,
-            "dashboard/sonoff/card.js": b"// sonoff_version: 1.0.0\n",
+            "dashboard/sonoff/card.js": b"export {};\n",
         }
 
         def download(url, headers=None):

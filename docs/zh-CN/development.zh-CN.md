@@ -52,9 +52,9 @@ python -m pip install -r config/testing/requirements.txt
 python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
 ```
 
-这条命令读取当前工作树，不发布 Pages 文件。访问不到 GitHub 时，第三方卡片仍保留条目，下载地址和版本留空。蓝图和第一方 Dashboard 使用命令里的仓库引用，Quirk 使用上游固定提交。在 Hub 中打开 **More actions → Catalog source → Paste JSON**，粘贴 `build/catalog.json`，再选择 **Validate and save**，可以预览设备匹配。要从该来源安装，目录中的扩展地址必须能从 Home Assistant 访问。
+这条命令读取当前工作树，不发布 Pages 文件。访问不到 GitHub 时，第三方卡片仍保留条目，下载地址和版本留空。蓝图和 SONOFF 官方 Dashboard 使用命令里的仓库引用，Quirk 使用上游固定提交。在 Hub 中打开 **More actions → Catalog source → Paste JSON**，粘贴 `build/catalog.json`，再选择 **Validate and save**，可以预览设备匹配。要从该来源安装，目录中的扩展地址必须能从 Home Assistant 访问。
 
-正式站点和预览站点的地址不同，版本号留在目录条目中，不写进路径。`extensions-vX.Y.Z` 把已验收文件复制到 `catalog.json` 旁边：`blueprints/automation/sonoff/<id>.yaml`、`dashboard/sonoff/<file>.js`、`quirks/<id>/quirk.py`。Home Assistant 更新蓝图时会再次获取导入时保存的地址，所以正式地址保持不变。Hub 根据该目录条目定位已安装副本：GitHub 地址是 `blueprints/automation/<所有者>/<id>.yaml`，其他地址，包括 GitHub Pages，是 `blueprints/automation/<主机名>/<id>.yaml`。推送 `master` 只更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接，预览的第一方 Dashboard 使用 `master` 上的 raw 文件，预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。第三方 Dashboard 卡片仍使用各自的 GitHub Release 地址。
+正式站点和预览站点的地址不同，版本号留在目录条目中，不写进路径。`extensions-vX.Y.Z` 把已验收文件复制到 `catalog.json` 旁边：`blueprints/automation/sonoff/<id>.yaml`、`dashboard/sonoff/<file>.js`、`quirks/<id>/quirk.py`。Home Assistant 更新蓝图时会再次获取导入时保存的地址，所以正式地址保持不变。Hub 根据该目录条目定位已安装副本：GitHub 地址是 `blueprints/automation/<所有者>/<id>.yaml`，其他地址，包括 GitHub Pages，是 `blueprints/automation/<主机名>/<id>.yaml`。推送 `master` 只更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接，预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件，预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。第三方 Dashboard 卡片仍使用各自的 GitHub Release 地址。
 
 正式目录里已经有相同版本时，发布前先对比 Pages 上的文件。内容相同则不需要再次发布。内容不同则失败，并保留原文件。版本升高后，用新内容替换同一路径。预览不对比正式文件。
 

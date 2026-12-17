@@ -29,14 +29,14 @@ Production publishes each Blueprint to one fixed Pages address and does not put 
 
 | Source | How to register it |
 | --- | --- |
-| First-party card | Put the JavaScript file in [`extensions/dashboard/sonoff/`](extensions/dashboard/sonoff) and place `// sonoff_version: X.Y.Z` on the first line. Add the card metadata and supported `integrations` under `sonoff` in [`extensions/dashboard/catalog.yaml`](extensions/dashboard/catalog.yaml). |
+| Official SONOFF card | Put the JavaScript file in [`extensions/dashboard/sonoff/`](extensions/dashboard/sonoff). Add the card metadata, a SemVer `version`, and supported `integrations` under `sonoff` in [`extensions/dashboard/catalog.yaml`](extensions/dashboard/catalog.yaml). |
 | Third-party card | Add the `repository`, title, author, license, and `integrations` under `upstream` in `extensions/dashboard/catalog.yaml`. The upstream project must publish a stable GitHub Release with a JavaScript asset. The default asset name is `<id>.js`. Set `asset` if the filename differs. |
 
 Add the card ID to the device's `dashboard` list and use the card's `integrations` to specify supported integrations. For third-party cards, verify the license, Release asset, and entity requirements. Offline generation keeps the card entry and leaves the download URL empty when GitHub cannot be reached. Third-party cards keep their GitHub Release URLs.
 
-Production publishes a first-party module to a fixed `dashboard/sonoff/<file>.js` address. Raise `sonoff_version` when the module changes. Publishing the same version with different content fails.
+Production publishes an official SONOFF module to a fixed `dashboard/sonoff/<file>.js` address. Raise `version` in the dashboard catalog when the module changes. Publishing the same version with different content fails.
 
-For first-party protocol helpers, add or update Node tests under [`extensions/dashboard/tests/`](extensions/dashboard/tests).
+For official SONOFF protocol helpers, add or update Node tests under [`extensions/dashboard/tests/`](extensions/dashboard/tests).
 
 ## Validate before submitting
 

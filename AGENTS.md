@@ -42,11 +42,11 @@ A device's `blueprints`, `quirks`, and `dashboard` lists use stable ids. Cards d
 ## Dashboard cards
 
 - Define third-party sources under `upstream` in `extensions/dashboard/catalog.yaml`. The generator records the current stable Release asset selected for Hub.
-- Define first-party modules under `sonoff`. The JavaScript file carries `// sonoff_version: X.Y.Z` on its first line. These entries need no license or version field.
+- Define official SONOFF modules under `sonoff` and set a SemVer `version` on the entry. The JavaScript file does not carry a version. These entries need no license field.
 - Devices list card ids. Optional fields are `element` and `asset`. Rare blocklists are `blocked_tags` and `blocked_sha256`.
 - An upstream card must come from a stable GitHub Release that contains the JavaScript asset. Branch and commit distribution is not supported. The default asset name is `<id>.js`; set `asset` when the filename differs. Third-party cards keep their GitHub Release URLs.
-- Production serves a first-party module from a fixed Pages path. Preview uses the raw `master` URL and does not copy the file. The addresses and the same-version check are defined under Catalog.
-- Cover first-party protocol helpers with Node tests under `extensions/dashboard/tests/`.
+- Production serves an official SONOFF module from a fixed Pages path. Preview uses the raw `master` URL and does not copy the file. The addresses and the same-version check are defined under Catalog.
+- Cover official SONOFF protocol helpers with Node tests under `extensions/dashboard/tests/`.
 
 ## Blueprints
 
@@ -76,7 +76,7 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 python -B -m unittest discover -s tools/catalog/tests
 ```
 
-Local generation reads the working tree. When GitHub cannot be reached, third-party card entries stay in the catalog and their download URL and version stay empty. This command does not publish Pages files. Its Blueprint and first-party Dashboard links use the repository ref, and its Quirk links use the upstream pin.
+Local generation reads the working tree. When GitHub cannot be reached, third-party card entries stay in the catalog and their download URL and version stay empty. This command does not publish Pages files. Its Blueprint and official SONOFF Dashboard links use the repository ref, and its Quirk links use the upstream pin.
 
 Production and preview publish different addresses. The version stays in the catalog entry and is not part of the path. The `extensions-vX.Y.Z` tag copies the accepted snapshot to fixed paths beside `catalog.json`:
 
@@ -84,7 +84,7 @@ Production and preview publish different addresses. The version stays in the cat
 - `dashboard/sonoff/<file>.js`
 - `quirks/<id>/quirk.py`
 
-A push to `master` updates `preview/catalog.json` only and does not copy those files. Preview Blueprint links use `blob/master` in this repository. Preview first-party Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
+A push to `master` updates `preview/catalog.json` only and does not copy those files. Preview Blueprint links use `blob/master` in this repository. Preview official SONOFF Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
 
 When the published catalog already has the same version, production compares the live Pages file before replacing it. Identical content does not need another publish. Different content fails and leaves the file in place. A higher version replaces the file at the same path. Preview does not compare production files.
 
