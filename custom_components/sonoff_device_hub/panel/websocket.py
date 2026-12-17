@@ -124,6 +124,11 @@ async def _handle(
     elif suffix == "refresh_catalog":
         reply = await runtime.registry.async_refresh(manual=True)
         # Quirk artifacts download on Install/Update only; journal stays for display.
+    elif suffix == "compare_extension_updates":
+        # The panel asks for this each time it is shown. Re-read installed files
+        # against the catalog already in memory. Do not fetch the catalog again.
+        await runtime.async_refresh_extension_updates()
+        reply = {"compared": True}
     elif suffix in {"list_dashboard_cards", "install_dashboard_card", "remove_dashboard_card"}:
         device_id = msg.get("device_id")
         catalog_device_id = msg.get("catalog_device_id")
@@ -363,6 +368,7 @@ def register_commands(hass: HomeAssistant) -> None:
         "verify_quirk": {"operation_id": _OPERATION, **device},
         "rollback_quirk": {"operation_id": _OPERATION, **device},
         "refresh_catalog": {},
+        "compare_extension_updates": {},
         "list_dashboard_cards": card_scope,
         "install_dashboard_card": {
             "card_id": _CARD,

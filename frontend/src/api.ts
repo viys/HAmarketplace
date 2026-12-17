@@ -215,6 +215,11 @@ export function isQuirkPlan(value: unknown): value is QuirkPlan {
       typeof value.backup.destination === "string" && /^[^/\\\r\n]+\.back$/.test(value.backup.destination)));
 }
 
+/** Validate a local extension comparison that did not fetch the catalog. */
+export function isCompared(value: unknown): value is { compared: true } {
+  return record(value) && value.compared === true;
+}
+
 /** Validate the browsing state and safe timestamps. */
 export function isCatalog(value: unknown): value is Catalog {
   return record(value) &&

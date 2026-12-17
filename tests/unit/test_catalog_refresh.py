@@ -8,6 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
 
+from custom_components.sonoff_device_hub import _refresh_until_reachable
 from custom_components.sonoff_device_hub.config_flow import DeviceHubOptionsFlow
 from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, build_view
 from custom_components.sonoff_device_hub.runtime.events import EventLog
@@ -266,3 +267,44 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         view = build_view(devices, registry.catalog.data, "0.4.0", updates)
         self.assertTrue(view.devices[0]["update_available"])
         self.assertIn("door_window_link_tp_wgzba", {row["id"] for row in view.blueprints("tp")})
+
+
+class StartupRefreshRetryTests(unittest.IsolatedAsyncioTestCase):
+    """Startup repeats only a refresh that never reached the catalog host."""
+
+    async def test_retries_offline_and_timeout_then_keeps_a_reached_catalog(self):
+        """Two unreachable attempts wait, and the successful attempt ends the loop."""
+        responses = [
+            {"outcome": "error", "safe_error": "offline"},
+            {"outcome": "error", "safe_error": "timeout"},
+            {"outcome": "unchanged", "safe_error": None},
+        ]
+        calls = []
+        sleeps = []
+
+        async def refresh():
+            calls.append("refresh")
+            return responses[len(calls) - 1]
+
+        async def sleep(delay):
+            sleeps.append(delay)
+
+        status = await _refresh_until_reachable(refresh, sleep)
+        self.assertEqual(status["outcome"], "unchanged")
+        self.assertEqual(sleeps, [5, 10])
+        self.assertEqual(len(calls), 3)
+
+    async def test_schema_error_is_not_retried(self):
+        """A catalog that was reached but rejected stays failed without another request."""
+        calls = []
+
+        async def refresh():
+            calls.append("refresh")
+            return {"outcome": "error", "safe_error": "invalid_schema"}
+
+        async def sleep(delay):
+            raise AssertionError(delay)
+
+        status = await _refresh_until_reachable(refresh, sleep)
+        self.assertEqual(status["safe_error"], "invalid_schema")
+        self.assertEqual(calls, ["refresh"])

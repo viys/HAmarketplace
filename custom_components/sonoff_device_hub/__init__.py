@@ -1,5 +1,6 @@
 """Set up the read-only Device Hub panel and its entry-owned state."""
 
+import asyncio
 import logging
 
 from homeassistant.components import frontend
@@ -18,6 +19,28 @@ from .panel.websocket import register_commands
 
 type HubEntry = ConfigEntry[Runtime]
 _LOGGER = logging.getLogger(__name__)
+# Container DNS is often down for the first request. These waits stay off the setup path.
+_STARTUP_REFRESH_DELAYS = (5, 10, 20, 40)
+
+
+def _refresh_unreachable(status: dict) -> bool:
+    """True when this attempt did not reach the catalog host."""
+    return status.get("outcome") == "error" and status.get("safe_error") in {"offline", "timeout"}
+
+
+async def _refresh_until_reachable(refresh, sleep=asyncio.sleep) -> dict:
+    """Retry a startup refresh only while the catalog host cannot be contacted.
+
+    A schema or cache error is final. The last valid catalog stays in place
+    until a later attempt replaces it.
+    """
+    status = await refresh()
+    for delay in _STARTUP_REFRESH_DELAYS:
+        if not _refresh_unreachable(status):
+            return status
+        await sleep(delay)
+        status = await refresh()
+    return status
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -69,7 +92,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
     async def _startup_refresh() -> None:
         """Refresh catalog and load the quirk journal; artifacts download on Install."""
         had_quirks = runtime.quirks is not None
-        await runtime.registry.async_refresh()
+        await _refresh_until_reachable(runtime.registry.async_refresh)
         await runtime.async_init_quirks()
         # The refresh already compared versions. Repeat only if the journal just became readable.
         if runtime.quirks is not None and not had_quirks:

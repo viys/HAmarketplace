@@ -3,7 +3,7 @@ import { LitElement, css, html, type PropertyValues } from "lit";
 import {
   call, errorCode, isBlueprint, isBlueprintLifecycle, isBlueprintPlan, isBlueprintResult,
   isCatalog, isCatalogDeviceDetail, isDashboardCards, isDevice, isHubStatus, isInstalledBlueprints,
-  isQuirkPlan, isQuirkStatus, isSupportedDevice, list, openHaBlueprintImport,
+  isCompared, isQuirkPlan, isQuirkStatus, isSupportedDevice, list, openHaBlueprintImport,
   type Blueprint, type BlueprintLifecycleStatus, type Catalog, type CatalogDeviceDetail, type Connection,
   type DashboardCard, type Device, type HomeAssistant, type HubStatus,
   type InstalledBlueprint, type QuirkPlan, type QuirkStatus, type SupportedDevice,
@@ -17,6 +17,11 @@ type Show = "loading" | "ready" | "reconnecting" | "error";
 /** Cold start: the websocket is up before this config entry exists. */
 const ENTRY_WAIT_MS = 500;
 const ENTRY_WAIT_LIMIT = 360;
+const HUB_ROUTE = "sonoff-device-hub";
+
+function hubRouteShown(): boolean {
+  return window.location.pathname.split("/").includes(HUB_ROUTE);
+}
 
 function entryStillStarting(error: unknown): boolean {
   const code = errorCode(error);
@@ -431,14 +436,28 @@ class DeviceHubPanel extends LitElement {
     this.cardBusy = false;
   }
 
+  /** True while the browser URL is already this panel, so a repeat event does not reload. */
+  private hubRouteShown = false;
+
+  /** Reload when the Hub route is shown again without recreating this element. */
+  private readonly onLocation = () => {
+    const shown = hubRouteShown();
+    const returned = shown && !this.hubRouteShown;
+    this.hubRouteShown = shown;
+    if (returned && this.isConnected && this.hass) void this.load();
+  };
+
   /** Resume listening when HA reattaches the panel. */
   connectedCallback() {
     super.connectedCallback();
+    this.hubRouteShown = hubRouteShown();
+    window.addEventListener("location-changed", this.onLocation);
     this.syncConnection();
   }
 
   /** Remove HA listeners and invalidate outstanding work. */
   disconnectedCallback() {
+    window.removeEventListener("location-changed", this.onLocation);
     super.disconnectedCallback();
     this.syncConnection();
   }
@@ -509,6 +528,10 @@ class DeviceHubPanel extends LitElement {
         if (sequence !== this.sequence) return;
         catalog = await call(hass, "get_catalog_status", isCatalog);
       }
+      // Home Assistant can write a Blueprint while this panel is gone. Re-read
+      // installed files against the catalog already in memory before drawing.
+      await call(hass, "compare_extension_updates", isCompared);
+      if (sequence !== this.sequence) return;
       const [devices, supportedDevices, blueprints, installed] = await Promise.all([
         list(hass, "list_devices", isDevice),
         list(hass, "list_supported_devices", isSupportedDevice),
@@ -704,10 +727,12 @@ class DeviceHubPanel extends LitElement {
     this.quirkError = undefined;
     this.detailLoading = false;
     this.announcement = undefined;
-    // A detail action may have changed the badges in either list.
+    // Detail reads installed files directly. The list badges do not, so compare first.
     const hass = this.hass;
     if (!hass || !this.connection?.connected) return;
     try {
+      await call(hass, "compare_extension_updates", isCompared);
+      if (selection !== this.selection) return;
       const [devices, supported] = await Promise.all([
         list(hass, "list_devices", isDevice),
         list(hass, "list_supported_devices", isSupportedDevice),

@@ -64,8 +64,6 @@ Local generation copies `version` and the upstream pin URL into the catalog and 
 
 Hub reads the installed version from the module filename in the ZHA quirks directory: `sonoff_hub_<id>_<major>_<minor>_<patch>.py`. Hyphens in the id are underscores, and a dot is two underscores. When several modules for one Quirk are present, the installed version is the highest filename SemVer. ZHA inserts each registration at the front of that manufacturer and model list, and a restore or rejoin keeps the first entry whose filter also passes. These scripts set no filter and no firmware bounds, so the highest version is the one the device uses.
 
-Hub compares installed Blueprint, Quirk, and Dashboard versions when it loads or refreshes the catalog, and again after it installs, updates, or removes one. Opening the panel reuses that comparison.
-
 ## Catalog
 
 Run these commands from the repository root. Replace `OWNER/REPO` with the repository the catalog should reference.
@@ -89,6 +87,8 @@ A push to `master` updates `preview/catalog.json` only and does not copy those f
 When the published catalog already has the same version, production compares the live Pages file before replacing it. Identical content does not need another publish. Different content fails and leaves the file in place. A higher version replaces the file at the same path. Preview does not compare production files.
 
 ## Panel
+
+Hub compares installed Blueprint, Quirk, and Dashboard versions when it loads or refreshes the catalog, after it installs, updates, or removes one, each time its route is shown, and again when the device list is shown. Showing the route includes returning to it without a browser reload. That comparison reads the installed files against the catalog already in memory and does not fetch the catalog. A device page reads those files itself.
 
 The panel uses Node.js 24. After TypeScript changes, rebuild before browser tests or packaging.
 
