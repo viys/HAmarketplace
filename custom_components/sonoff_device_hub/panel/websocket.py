@@ -160,6 +160,7 @@ async def _handle(
                 await runtime.cards.async_change(
                     msg["card_id"], resolve_card, digest=msg.get("sha256"), selection=msg.get("selection"), remove=remove,
                 )
+                await runtime.async_refresh_extension_updates()
                 reply = {"success": True}
         except (CardError, HomeAssistantError, OSError) as error:
             code = str(error) if isinstance(error, CardError) else "card_operation_failed"
@@ -186,6 +187,8 @@ async def _handle(
             return
         if suffix in {"approve_quirk", "verify_quirk", "rollback_quirk"}:
             runtime.events.record("quirk_transition")
+        if suffix in {"approve_quirk", "rollback_quirk"}:
+            await runtime.async_refresh_extension_updates()
     elif suffix.endswith("_blueprint") or suffix in {"get_blueprint_lifecycle", "list_blueprint_installations"}:
         try:
             reply = await _blueprint(runtime, connection, suffix, msg)
@@ -196,6 +199,8 @@ async def _handle(
             runtime.events.record("blueprint_failure", error=code)
             connection.send_error(message_id, code, "Blueprint operation could not be completed")
             return
+        if suffix in {"approve_blueprint", "recover_blueprint"} and reply.get("state") in {"succeeded", "rolled_back"}:
+            await runtime.async_refresh_extension_updates()
     else:
         view, revision = await runtime.async_view(include_updates=suffix == "list_devices")
         if suffix == "get_extension":

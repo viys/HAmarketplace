@@ -109,6 +109,24 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await registry.async_refresh())["safe_error"], "timeout")
         self.assertEqual(registry.catalog.raw, updated)
 
+    async def test_refresh_compares_extensions_before_the_panel_sees_it(self):
+        """A finished refresh includes the version comparison; a rejected body does not."""
+        registry = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
+        await registry.async_load()
+        seen = []
+
+        async def after_catalog():
+            seen.append(registry.outcome)
+
+        registry.after_catalog = after_catalog
+        self.fetch.return_value = Response(200, '"v3"', self.catalog())
+        self.assertEqual((await registry.async_refresh())["outcome"], "updated")
+        self.fetch.return_value = Response(304)
+        self.assertEqual((await registry.async_refresh())["outcome"], "unchanged")
+        self.fetch.return_value = Response(200, body=b"{}")
+        self.assertEqual((await registry.async_refresh())["safe_error"], "invalid_schema")
+        self.assertEqual(seen, ["refreshing", "refreshing"])
+
     async def test_local_accepts_rebuild_and_keeps_separate_last_good(self):
         """Replace local bytes at the same revision without a network fetch."""
         path = self.root / "sonoff_device_hub" / "catalogs" / "preview.json"

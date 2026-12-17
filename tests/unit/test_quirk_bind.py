@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-import unittest
+from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from custom_components.sonoff_device_hub.quirks.quirk_file import installed_quirk_versions
 from custom_components.sonoff_device_hub.quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, QuirkLifecycle
 from custom_components.sonoff_device_hub.quirks.quirk_preflight import QuirkPreflightError
 from custom_components.sonoff_device_hub.quirks.quirk_source import QuirkSourceError, fetch_published_quirk
@@ -13,7 +16,6 @@ from custom_components.sonoff_device_hub.runtime.runtime import Runtime
 
 
 _QUIRK = b'from zhaquirks.const import QuirkBuilder\nQuirkBuilder("SONOFF", "TP-WGZBA")\n'
-_DIGEST = "a" * 64
 
 
 class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
@@ -76,16 +78,79 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["device_id"], GLOBAL_DEVICE_ID)
         self.assertFalse(status["update_available"])
 
-    async def test_display_status_includes_journal_install(self) -> None:
+    async def test_display_status_reads_the_installed_filename(self) -> None:
+        """Show the highest filename SemVer when an older module is still on disk."""
         runtime = self._runtime()
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        directory = Path(work.name)
+        payload = b"installed-quirk\n"
+        (directory / "sonoff_hub_tp_wgzba_quirk_1_0_0.py").write_bytes(payload)
+        older = b"older\n"
+        (directory / "sonoff_hub_tp_wgzba_quirk_0_9_0.py").write_bytes(older)
         runtime.quirks.installed_record = MagicMock(return_value={
-            "version": "1.0.0", "digest": _DIGEST,
-            "device_id": GLOBAL_DEVICE_ID, "directory": "/tmp", "bytes": "", "fingerprint": "f" * 64,
+            "version": "0.9.0", "digest": sha256(older).hexdigest(),
+            "device_id": GLOBAL_DEVICE_ID, "directory": str(directory), "bytes": "", "fingerprint": "f" * 64,
         })
-        status = await runtime.async_quirk_display_status("tp-wgzba-quirk", device_id="dev-1")
+
+        async def _executor(target, *args):
+            return target(*args)
+
+        runtime.hass.async_add_executor_job = _executor
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("script read")):
+            status = await runtime.async_quirk_display_status("tp-wgzba-quirk", device_id="dev-1")
         assert status is not None
         self.assertEqual(status["installed_version"], "1.0.0")
+        self.assertFalse(status["update_available"])
         self.assertEqual(status["device_id"], "dev-1")
+
+    def test_one_listing_names_every_installed_quirk(self) -> None:
+        """Read versions from one directory listing and leave single modules unread."""
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        directory = Path(work.name)
+        (directory / "sonoff_hub_tp_wgzba_quirk_1_0_0.py").write_bytes(b"panel\n")
+        (directory / "sonoff_hub_trv_zbl_quirk_0_9_0.py").write_bytes(b"valve\n")
+        (directory / "sonoff_hub_test_sonoff__c3_inert_1_2_3.py").write_bytes(b"namespaced\n")
+        records = [
+            ("tp-wgzba-quirk", str(directory)),
+            ("trv-zbl-quirk", str(directory)),
+            ("test-sonoff.c3-inert", str(directory)),
+        ]
+        original = Path.iterdir
+        listings = 0
+        target = directory.resolve()
+
+        def counting(path: Path):
+            nonlocal listings
+            try:
+                same = path.resolve() == target
+            except OSError:
+                same = False
+            if same:
+                listings += 1
+            return original(path)
+
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("script read")), patch.object(Path, "iterdir", counting):
+            found = installed_quirk_versions(records)
+        self.assertEqual(listings, 1)
+        self.assertEqual(found, {
+            "tp-wgzba-quirk": "1.0.0",
+            "trv-zbl-quirk": "0.9.0",
+            "test-sonoff.c3-inert": "1.2.3",
+        })
+
+    def test_several_modules_use_the_highest_filename(self) -> None:
+        """Keep the highest SemVer when older modules remain, without reading them."""
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        directory = Path(work.name)
+        (directory / "sonoff_hub_tp_wgzba_quirk_1_9_0.py").write_bytes(b"nine\n")
+        (directory / "sonoff_hub_tp_wgzba_quirk_1_10_0.py").write_bytes(b"ten\n")
+        (directory / "sonoff_hub_tp_wgzba_quirk_0_9_0.py").write_bytes(b"old\n")
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("script read")):
+            found = installed_quirk_versions([("tp-wgzba-quirk", str(directory))])
+        self.assertEqual(found, {"tp-wgzba-quirk": "1.10.0"})
 
     async def test_ensure_binding_fetches_one_quirk(self) -> None:
         runtime = self._runtime()

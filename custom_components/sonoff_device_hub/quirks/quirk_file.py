@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .quirk_config import ensure_quirks_directory
 from .quirk_preflight import MAX_QUIRK_BYTES, QuirkPreflightError, quirk_directory_path
-from ..catalog.registry_schema import is_semver, quirk_version_segment
+from ..catalog.registry_schema import is_semver, numeric_version, quirk_version_segment
 
 
 _IDENTITY = re.compile(
@@ -26,6 +26,105 @@ def is_hub_owned_quirk_filename(name: str) -> bool:
     return bool(_HUB_OWNED_NAME.fullmatch(name))
 
 
+def _quirk_module_prefix(extension_id: str) -> str | None:
+    """Return the filename prefix for one extension, or None when the id is not usable."""
+    if len(extension_id) > 129 or not _IDENTITY.fullmatch(extension_id):
+        return None
+    name = extension_id.replace(".", "__").replace("-", "_")
+    return f"sonoff_hub_{name}_"
+
+
+def version_from_quirk_filename(extension_id: str, filename: str) -> str | None:
+    """Parse the SemVer embedded in one Hub-owned module basename."""
+    prefix = _quirk_module_prefix(extension_id)
+    if prefix is None:
+        return None
+    match = re.fullmatch(rf"{re.escape(prefix)}(\d+)_(\d+)_(\d+)\.py", filename)
+    if match is None:
+        return None
+    version = ".".join(match.groups())
+    return version if is_semver(version) else None
+
+
+def installed_quirk_version(directory: Path, extension_id: str) -> str | None:
+    """Read one installed SemVer from the Hub-owned module filename."""
+    found = installed_quirk_versions([(extension_id, str(directory))])
+    return found.get(extension_id)
+
+
+def installed_quirk_versions(records: list[tuple[str, str]]) -> dict[str, str]:
+    """Resolve filename SemVer values with one directory listing per quirks folder.
+
+    The scripts are not read. One module uses that filename. Several modules for
+    the same Quirk use the highest filename SemVer: ZHA inserts each registration
+    at the front of the manufacturer and model list, and ``resolve()`` keeps the
+    first entry whose filter also passes. These scripts set no filter and no
+    firmware bounds, so every copy matches and the highest version is the one in effect.
+    """
+    grouped: dict[str, list[str]] = {}
+    for extension_id, directory in records:
+        if isinstance(extension_id, str) and isinstance(directory, str):
+            grouped.setdefault(directory, []).append(extension_id)
+    versions: dict[str, str] = {}
+    for directory, extension_ids in grouped.items():
+        found = _list_quirk_files(directory)
+        for extension_id in extension_ids:
+            prefix = _quirk_module_prefix(extension_id)
+            if prefix is None:
+                continue
+            name = prefix.removeprefix("sonoff_hub_").removesuffix("_")
+            version = _choose_filename_version(found.get(name, []))
+            if version is not None:
+                versions[extension_id] = version
+    return versions
+
+
+def _list_quirk_files(directory: str) -> dict[str, list[tuple[str, Path]]]:
+    """Map each normalized extension name to the regular modules in one listing."""
+    try:
+        folder = quirk_directory_path(directory)
+    except QuirkPreflightError:
+        return {}
+    found: dict[str, list[tuple[str, Path]]] = {}
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return {}
+    for path in entries:
+        match = _HUB_OWNED_NAME.fullmatch(path.name)
+        if match is None:
+            continue
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        name, version = _split_quirk_filename(path.name)
+        if name is None or version is None:
+            continue
+        found.setdefault(name, []).append((version, path))
+    return found
+
+
+def _split_quirk_filename(filename: str) -> tuple[str | None, str | None]:
+    """Separate the normalized extension name from the trailing SemVer."""
+    match = re.fullmatch(r"sonoff_hub_(?P<name>[a-z0-9_]+)_(\d+)_(\d+)_(\d+)\.py", filename)
+    if match is None:
+        return None, None
+    version = ".".join(match.groups()[1:])
+    if not is_semver(version):
+        return None, None
+    return match.group("name"), version
+
+
+def _choose_filename_version(found: list[tuple[str, Path]]) -> str | None:
+    """Return the highest filename SemVer, without reading the module."""
+    if not found:
+        return None
+    return max(found, key=lambda item: numeric_version(item[0]))[0]
+
+
 class QuirkFile:
     """Address one exact SemVer release by a safe filename and its verified checksum."""
 
@@ -37,8 +136,10 @@ class QuirkFile:
         ):
             raise QuirkPreflightError("invalid_request")
         self.directory = quirk_directory_path(str(directory))
-        name = extension_id.replace(".", "__").replace("-", "_")
-        self.filename = f"sonoff_hub_{name}_{quirk_version_segment(version)}.py"
+        prefix = _quirk_module_prefix(extension_id)
+        if prefix is None:
+            raise QuirkPreflightError("invalid_request")
+        self.filename = f"{prefix}{quirk_version_segment(version)}.py"
         self.digest = digest
         self.version = version
 

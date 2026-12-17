@@ -220,6 +220,30 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(QuirkPreflightError, "^invalid_plan$"):
             await self.manager.async_approve("owner", plan["plan_id"], binding=accepted)
 
+    async def test_installed_version_comes_from_the_filename(self):
+        """Retire the module named on disk when the journal version is stale."""
+        installed = candidate(1)
+        await self.apply("install", installed)
+        current = self.path(installed)
+        renamed = current.with_name(current.name.replace("_1_0_1.py", "_1_0_0.py"))
+        current.rename(renamed)
+        self.host.persisted["installed"][EXTENSION]["version"] = "0.9.0"
+        self.manager = await self.reload()
+        same = replace(installed, commit="1.0.0")
+        status = self.manager.describe("owner", ReviewedQuirkBinding(self.manager, "device", same))
+        self.assertEqual(status["installed_version"], "1.0.0")
+        self.assertFalse(status["update_available"])
+        with self.assertRaisesRegex(QuirkPreflightError, "^no_update$"):
+            await self.manager.async_prepare("owner", "device", "update", EXTENSION, same)
+        self.assertEqual(renamed.read_bytes(), installed.artifact)
+        self.assertEqual(self.host.persisted["installed"][EXTENSION]["version"], "0.9.0")
+        newer = candidate(2)
+        await self.apply("update", newer)
+        self.assertFalse(renamed.exists())
+        self.assertFalse(current.with_name(current.name.replace("_1_0_1.py", "_0_9_0.py")).exists())
+        self.assertEqual(self.path(newer).read_bytes(), newer.artifact)
+        self.assertEqual(self.host.persisted["installed"][EXTENSION]["version"], "1.0.2")
+
     async def test_update_rejects_same_semver_without_bump(self):
         """Keep the installed bytes when the catalog version did not advance."""
         first = candidate(1)

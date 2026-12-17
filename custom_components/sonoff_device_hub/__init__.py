@@ -55,6 +55,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
         # Read-only discovery remains available if the mutation journal is unusable.
         runtime.events.record("blueprint_failure", error="journal_unavailable")
     await runtime.async_init_quirks()
+    await runtime.async_refresh_extension_updates()
     try:
         await async_setup_panel(hass, version)
     except ConfigEntryError as error:
@@ -67,8 +68,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
 
     async def _startup_refresh() -> None:
         """Refresh catalog and load the quirk journal; artifacts download on Install."""
+        had_quirks = runtime.quirks is not None
         await runtime.registry.async_refresh()
         await runtime.async_init_quirks()
+        # The refresh already compared versions. Repeat only if the journal just became readable.
+        if runtime.quirks is not None and not had_quirks:
+            await runtime.async_refresh_extension_updates()
 
     hass.async_create_background_task(_startup_refresh(), "Sonoff Device Hub startup refresh")
     return True

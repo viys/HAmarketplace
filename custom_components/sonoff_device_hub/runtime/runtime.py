@@ -24,18 +24,28 @@ from .discovery import (
 from .events import EventLog
 from ..catalog.extensions_source import ExtensionsSource
 from ..quirks.quirk_ha import observe_quirk
+from ..quirks.quirk_file import installed_quirk_version, installed_quirk_versions
 from ..quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, QuirkLifecycle, ReviewedQuirk, ReviewedQuirkBinding
 from ..quirks.quirk_preflight import QuirkPreflightError, catalog_quirk_target
 from ..quirks.quirk_source import (
     QuirkSourceError, fetch_published_quirk, quirk_dirs_in_catalog, quirk_extension_id,
 )
-from ..catalog.registry_schema import catalog_quirk_version, is_semver, semver_update_available
+from ..catalog.registry_schema import catalog_quirk_version, semver_update_available
 from ..catalog.registry import Registry
 
 API_VERSION = 1
 CAPABILITIES = ["status", "catalog", "discovery", "diagnostics"]
 DIAGNOSTIC_BYTES = 256 * 1024
 _LOGGER = logging.getLogger(__name__)
+
+
+async def _async_installed_filename_version(hass: HomeAssistant, extension_id: str, record: dict | None) -> str | None:
+    """Read one installed Quirk SemVer from its module filename."""
+    if not isinstance(record, dict) or not isinstance(record.get("directory"), str):
+        return None
+    return await hass.async_add_executor_job(
+        installed_quirk_version, Path(record["directory"]), extension_id,
+    )
 
 
 class Runtime:
@@ -65,6 +75,8 @@ class Runtime:
         self.quirks: QuirkLifecycle | None = None
         self.reviewed_quirks: dict[str, ReviewedQuirkBinding] = {}
         self.cursor_key = token_bytes(32)
+        self._extension_updates: set[tuple[str, str]] = set()
+        self.registry.after_catalog = self.async_refresh_extension_updates
         self._last_counts = None
         self._last_count_event = float("-inf")
 
@@ -187,7 +199,7 @@ class Runtime:
     async def async_quirk_display_status(
         self, extension_id: str, *, owner: str = "", device_id: str | None = None, device_model: str | None = None,
     ) -> dict | None:
-        """Status for UI from catalog + journal only — no artifact download."""
+        """Status for the panel. The installed version is read from the local module filename."""
         await self.async_init_quirks()
         in_catalog = self.quirk_dir_for(extension_id) is not None
         installed = self.quirks.installed_record(extension_id) if self.quirks is not None else None
@@ -196,9 +208,7 @@ class Runtime:
         model = device_model or self.quirk_model_for(extension_id) or extension_id
         catalog_data = self.registry.catalog.data if self.registry.catalog else None
         available = catalog_quirk_version(catalog_data, extension_id)
-        installed_version = None
-        if installed and isinstance(installed.get("version"), str) and is_semver(installed["version"]):
-            installed_version = installed["version"]
+        installed_version = await _async_installed_filename_version(self.hass, extension_id, installed)
         operation = self.quirks.operation_status(owner, extension_id) if self.quirks is not None else {
             "state": "idle", "operation_id": None, "pending_action": None,
         }
@@ -227,9 +237,17 @@ class Runtime:
             pass
         if self.quirks is not None:
             try:
-                for extension_id, item in catalog.get("quirks", {}).items():
+                quirks = catalog.get("quirks", {})
+                records: list[tuple[str, str]] = []
+                for extension_id in quirks:
                     record = self.quirks.installed_record(extension_id)
-                    if record and semver_update_available(record.get("version") or record.get("commit"), item["version"]):
+                    if isinstance(record, dict) and isinstance(record.get("directory"), str):
+                        records.append((extension_id, record["directory"]))
+                versions = (
+                    await self.hass.async_add_executor_job(installed_quirk_versions, records) if records else {}
+                )
+                for extension_id, item in quirks.items():
+                    if semver_update_available(versions.get(extension_id), item["version"]):
                         updates.add(("zha_quirk", extension_id))
             except QuirkPreflightError:
                 pass
@@ -246,13 +264,21 @@ class Runtime:
                 )
         return updates
 
+    async def async_refresh_extension_updates(self) -> None:
+        """Compare installed extensions with the catalog Hub is using."""
+        try:
+            data = self.registry.catalog.data if self.registry.catalog else None
+            self._extension_updates = await self._async_extension_updates(data)
+        except Exception:
+            _LOGGER.exception("Extension update comparison failed")
+
     async def async_view(self, *, include_updates: bool = False) -> tuple[DiscoveryView, str | None]:
         """Read HA locally and compute matching from one captured catalog."""
         current = self.registry.catalog
         data = current.data if current else None
         inventory = read_inventory(self.hass)
         repo_name = self.source.repository_name
-        updates = await self._async_extension_updates(data) if include_updates else None
+        updates = self._extension_updates if include_updates else None
         view = await self.hass.async_add_executor_job(
             lambda: build_view(
                 inventory, data, self.version, updates, repository_name=repo_name,
@@ -271,8 +297,9 @@ class Runtime:
         current = self.registry.catalog
         data = current.data if current else None
         inventory = read_inventory(self.hass)
-        updates = await self._async_extension_updates(data)
-        return await self.hass.async_add_executor_job(build_supported_devices, inventory, data, updates)
+        return await self.hass.async_add_executor_job(
+            build_supported_devices, inventory, data, self._extension_updates,
+        )
 
     async def async_catalog_device(self, catalog_device_id: str) -> dict | None:
         """Return model-scoped extension bundles for Supported detail."""

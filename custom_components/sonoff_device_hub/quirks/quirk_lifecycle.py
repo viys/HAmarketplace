@@ -17,7 +17,7 @@ from homeassistant.helpers.storage import Store
 
 from ..runtime.const import DOMAIN
 from .quirk_config import ensure_zha_custom_quirks_path
-from .quirk_file import QuirkFile, is_hub_owned_quirk_filename
+from .quirk_file import QuirkFile, installed_quirk_version, is_hub_owned_quirk_filename
 from .quirk_ha import QuirkBackup, QuirkObservation, move_quirk_backup, plan_custom_quirk_backup, require_no_conflict
 from .quirk_preflight import (
     MAX_QUIRK_BYTES, QuirkPreflightError, QuirkTarget,
@@ -79,6 +79,16 @@ class _Plan:
 def _installed_semver(record: dict) -> str | None:
     version = record.get("version")
     return version if isinstance(version, str) and is_semver(version) else None
+
+
+def _filename_version(record: dict | None, extension_id: str) -> str | None:
+    """Read the installed SemVer from the Hub-owned module filename."""
+    if not isinstance(record, dict):
+        return None
+    directory = record.get("directory")
+    if not isinstance(directory, str):
+        return None
+    return installed_quirk_version(Path(directory), extension_id)
 
 
 def _fingerprint(target: QuirkTarget) -> str:
@@ -228,6 +238,18 @@ class QuirkLifecycle:
         """Return the journal install row for one extension id, if any."""
         return self._current()["installed"].get(extension_id)
 
+    async def _align_installed_filename(self, extension_id: str) -> None:
+        """Record the filename SemVer before changing files so rollback republishes that module."""
+        state = self._current()
+        record = state["installed"].get(extension_id)
+        if not isinstance(record, dict):
+            return
+        version = await self.hass.async_add_executor_job(_filename_version, record, extension_id)
+        if version is None or version == record.get("version"):
+            return
+        state["installed"][extension_id] = {**record, "version": version}
+        await self._save(state)
+
     def operation_status(self, owner: str, extension_id: str) -> dict:
         """Expose only the operation details owned by this user and extension."""
         pending = self._current()["pending"]
@@ -243,7 +265,7 @@ class QuirkLifecycle:
         candidate = binding.candidate
         # Ownership is per extension id (model-global); device_id is display context only.
         installed = current["installed"].get(candidate.extension_id)
-        installed_version = _installed_semver(installed) if installed else None
+        installed_version = _filename_version(installed, candidate.extension_id) if installed else None
         available_version = candidate.commit if is_semver(candidate.commit) else None
         return {
             "extension_id": candidate.extension_id,
@@ -303,7 +325,12 @@ class QuirkLifecycle:
             self._plans[key] = replace(plan, backup=backup)
             reviewed = after if after is not None else before
             assert reviewed is not None
-            label = _installed_semver(reviewed) or reviewed.get("version") or reviewed.get("commit")
+            if after is not None:
+                label = _installed_semver(after) or after.get("version") or after.get("commit")
+            else:
+                label = await self.hass.async_add_executor_job(
+                    _filename_version, before, plan.extension_id,
+                ) or _installed_semver(before)
             return {"plan_id": key, "action": action, "version": label,
                     "restart_required": True,
                     "backup": {"source": backup.source, "destination": backup.destination} if backup else None}
@@ -325,7 +352,7 @@ class QuirkLifecycle:
                 or before["fingerprint"] != _fingerprint(plan.observation.target)
             ):
                 raise QuirkPreflightError("target_changed")
-            old_version = _installed_semver(before)
+            old_version = _filename_version(before, plan.extension_id)
             if old_version is None:
                 raise QuirkPreflightError("ownership_conflict")
             old = QuirkFile(
@@ -343,7 +370,7 @@ class QuirkLifecycle:
         if artifact_version is None:
             raise QuirkPreflightError("unreviewed_code")
         if before is not None:
-            installed_version = _installed_semver(before)
+            installed_version = _filename_version(before, plan.extension_id)
             if installed_version is None:
                 raise QuirkPreflightError("ownership_conflict")
             if not quirk_update_available(installed_version, artifact_version):
@@ -405,6 +432,10 @@ class QuirkLifecycle:
                 raise QuirkPreflightError("operation_pending")
             if plan.device_id != GLOBAL_DEVICE_ID and self._observe(plan.device_id) != plan.observation:
                 raise QuirkPreflightError("target_changed")
+            await self._align_installed_filename(plan.extension_id)
+            state = self._current()
+            if state["pending"] is not None:
+                raise QuirkPreflightError("operation_pending")
             before, after, backup = await self.hass.async_add_executor_job(self._check_plan, plan, state["installed"])
             if backup != plan.backup:
                 raise QuirkPreflightError("target_changed")

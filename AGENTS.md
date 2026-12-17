@@ -62,6 +62,10 @@ Record `repository`, `file`, the full 40-character `commit`, either `pr` or `bra
 
 Local generation copies `version` and the upstream pin URL into the catalog and does not contact GitHub. Production serves the current script at `quirks/<id>/quirk.py`. The version stays in the catalog entry. Preview keeps the upstream pin. Record the upstream change when updating a source.
 
+Hub reads the installed version from the module filename in the ZHA quirks directory: `sonoff_hub_<id>_<major>_<minor>_<patch>.py`. Hyphens in the id are underscores, and a dot is two underscores. When several modules for one Quirk are present, the installed version is the highest filename SemVer. ZHA inserts each registration at the front of that manufacturer and model list, and a restore or rejoin keeps the first entry whose filter also passes. These scripts set no filter and no firmware bounds, so the highest version is the one the device uses.
+
+Hub compares installed Blueprint, Quirk, and Dashboard versions when it loads or refreshes the catalog, and again after it installs, updates, or removes one. Opening the panel reuses that comparison.
+
 ## Catalog
 
 Run these commands from the repository root. Replace `OWNER/REPO` with the repository the catalog should reference.

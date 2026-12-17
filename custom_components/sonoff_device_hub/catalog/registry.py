@@ -157,6 +157,7 @@ class Registry:
         self._last_manual = float("-inf")
         self._untrusted_cache = False
         self._closed = False
+        self.after_catalog: Callable[[], Awaitable[None]] | None = None
 
     async def async_load(self) -> None:
         """Load the saved catalog on a worker before serving requests."""
@@ -321,6 +322,8 @@ class Registry:
             self.allow_install = mode == "official" or (not changed and allow_install)
             if changed:
                 self.source_generation += 1
+            if self.after_catalog is not None:
+                await self.after_catalog()
             self.outcome, self.error = "updated", None
             self._last_manual = float("-inf")
 
@@ -443,6 +446,9 @@ class Registry:
         else:
             self.catalog = candidate
             self.error = None
+            # Compare installed versions before the panel sees this refresh as finished.
+            if self.after_catalog is not None:
+                await self.after_catalog()
             self.outcome = "updated" if response.status == 200 else "unchanged"
             self.events.record("cache_save", correlation=correlation)
             self.events.record(f"refresh_{response.status}", correlation=correlation,

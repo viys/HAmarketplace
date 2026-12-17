@@ -1,5 +1,6 @@
 """Supported catalog list and model detail projection."""
 
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -74,23 +75,45 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
             "blueprint:\n  name: Sensor\n  description: |\n    version: 0.9.0\n",
             encoding="utf-8",
         )
+        quirks = folder / "zha_quirks"
+        quirks.mkdir()
+        older = b"installed-quirk\n"
+        (quirks / "sonoff_hub_tp_wgzba_quirk_0_9_0.py").write_bytes(older)
+        older_digest = sha256(older).hexdigest()
         runtime.quirks = SimpleNamespace(installed_record=Mock(side_effect=lambda extension_id: (
-            {"version": "0.9.0"} if extension_id == "tp-wgzba-quirk" else None
+            {"version": "1.2.3", "directory": str(quirks), "digest": older_digest}
+            if extension_id == "tp-wgzba-quirk" else None
         )))
         runtime.cards.async_list = AsyncMock(return_value=[
             {"id": "tp-wgzba-schedule-card", "state": "installed", "update_available": True},
         ])
 
         with patch("custom_components.sonoff_device_hub.runtime.runtime.read_inventory", return_value=inventory):
+            await runtime.async_refresh_extension_updates()
             view, _ = await runtime.async_view(include_updates=True)
             supported = await runtime.async_supported_devices()
+            runtime.cards.async_list.reset_mock()
+            await runtime.async_view(include_updates=True)
+            await runtime.async_supported_devices()
+            runtime.cards.async_list.assert_not_awaited()
             # A local card can mark Supported even if the local Quirk is current.
+            current = b"current-quirk\n"
+            (quirks / "sonoff_hub_tp_wgzba_quirk_0_9_0.py").unlink()
+            (quirks / "sonoff_hub_tp_wgzba_quirk_1_0_0.py").write_bytes(current)
             runtime.quirks.installed_record.side_effect = None
-            runtime.quirks.installed_record.return_value = {"version": "1.0.0"}
+            runtime.quirks.installed_record.return_value = {
+                "version": "0.9.0", "directory": str(quirks), "digest": sha256(current).hexdigest(),
+            }
+            opened = await runtime.async_supported_devices()
+            self.assertTrue(next(row for row in opened if row["id"] == "tp-wgzba")["update_available"])
+            await runtime.async_refresh_extension_updates()
             supported_from_cards = await runtime.async_supported_devices()
             runtime.cards.async_list.return_value = [
                 {"id": "trv-schedule-card", "state": "installed", "update_available": True},
             ]
+            before_refresh, _ = await runtime.async_view(include_updates=True)
+            self.assertFalse(next(row for row in before_refresh.devices if row["id"] == "valve")["update_available"])
+            await runtime.async_refresh_extension_updates()
             upstream, _ = await runtime.async_view(include_updates=True)
             self.assertTrue(next(row for row in upstream.devices if row["id"] == "valve")["update_available"])
 
