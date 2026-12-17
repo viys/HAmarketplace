@@ -84,7 +84,7 @@ Production and preview publish different addresses. The version stays in the cat
 
 A push to `master` updates `preview/catalog.json` only and does not copy those files. Preview Blueprint links use `blob/master` in this repository. Preview official SONOFF Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
 
-When the published catalog already has the same version, production compares the live Pages file before replacing it. Identical content does not need another publish. Different content fails and leaves the file in place. A higher version replaces the file at the same path. Preview does not compare production files.
+When the published catalog already has the same version, production compares the sha256 recorded for that version. Identical content does not need another publish. Different content fails and leaves the file in place. A higher version replaces the file at the same path. Preview does not compare production files.
 
 ## Panel
 

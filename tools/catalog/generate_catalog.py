@@ -261,41 +261,6 @@ def load_resource_digests(catalog_url: str) -> dict:
     return document
 
 
-def reject_same_version_bytes(pages_base: str, previous: dict, current: dict, blobs: dict) -> None:
-    """Refuse a production publish that keeps a version but changes the file Pages already serves."""
-    if not previous:
-        return
-    fields = {"blueprints": "import_url", "quirks": "download_url", "dashboard": "download_url"}
-    for section, field in fields.items():
-        old_section = previous.get(section) or {}
-        new_section = current.get(section) or {}
-        if not isinstance(old_section, dict) or not isinstance(new_section, dict):
-            raise ValueError(f"catalog {section} must be an object")
-        for key, item in new_section.items():
-            old = old_section.get(key)
-            if not isinstance(item, dict) or not isinstance(old, dict):
-                continue
-            if not old.get("version") or old.get("version") != item.get("version"):
-                continue
-            relative = pages_relative(pages_base, item.get(field))
-            if relative is None or relative not in blobs:
-                continue
-            url = f"{pages_base.rstrip('/')}/{relative}"
-            try:
-                live = download(url)
-            except HTTPError as error:
-                error.close()
-                if error.code == 404:
-                    continue
-                raise ValueError(f"could not verify published file {url}") from error
-            except OSError as error:
-                raise ValueError(f"could not verify published file {url}") from error
-            if live.replace(b"\r\n", b"\n") != blobs[relative].replace(b"\r\n", b"\n"):
-                raise ValueError(
-                    f"{section} {key} version {item.get('version')} already published with different content"
-                )
-
-
 def stage_quirks(directory: Path, url: str, previous: dict, current: dict, blobs: dict) -> None:
     """Stage the fixed Pages files and keep the bytes they replace for rollback."""
     if previous:
@@ -530,7 +495,6 @@ def main() -> int:
             previous_digest = load_resource_digests(url)
             digests = current_digests(catalog, blobs)
             reject_version_reuse(previous_digest, digests)
-            reject_same_version_bytes(pages_base, previous, catalog, blobs)
         changed = catalog != previous or legacy_revision
         # Identical JSON still needs a republish when a fixed Pages file is gone.
         if url and not changed and published_files_missing(catalog, pages_base):

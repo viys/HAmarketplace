@@ -84,7 +84,7 @@ python -B -m unittest discover -s tools/catalog/tests
 
 推送 `master` 只更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接。预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
 
-正式目录里已经有相同版本时，发布前先对比 Pages 上的文件。内容相同则不需要再次发布。内容不同则失败，并保留原文件。版本升高后，用新内容替换同一路径。预览不对比正式文件。
+正式目录里已经有相同版本时，发布前先对比该版本已记录的 sha256。内容相同则不需要再次发布。内容不同则失败，并保留原文件。版本升高后，用新内容替换同一路径。预览不对比正式文件。
 
 ## 面板
 

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from generate_catalog import current_digests, main, reject_same_version_bytes, reject_version_reuse
+from generate_catalog import current_digests, main, reject_version_reuse
 
 
 QUIRK = "quirks/demo/quirk.py"
@@ -30,7 +30,7 @@ def catalog():
 
 
 class VersionLockTests(TestCase):
-    """The production digest and the live Quirk path both refuse changed bytes."""
+    """The recorded production digest refuses changed bytes at the same version."""
 
     def test_same_version_with_a_different_hash_is_rejected(self):
         """A version bump is allowed. Reusing the version with new bytes is not."""
@@ -43,9 +43,10 @@ class VersionLockTests(TestCase):
         with self.assertRaisesRegex(ValueError, "different content"):
             reject_version_reuse(current, changed)
 
-    def test_live_quirk_bytes_block_the_snapshot(self):
-        """The same version with different Pages bytes is rejected before any file is written."""
+    def test_recorded_digest_blocks_without_reading_the_pages_file(self):
+        """A different sha256 for the same version stops the snapshot before any file is written."""
         published = catalog()
+        recorded = {"quirks": {"demo": {"version": "1.0.0", "sha256": "0" * 64}}}
         with TemporaryDirectory() as directory:
             output = Path(directory) / "catalog.json"
             args = [
@@ -56,10 +57,8 @@ class VersionLockTests(TestCase):
 
             def download(url, headers=None):
                 if url.endswith("/resource-digests.json"):
-                    raise HTTPError(url, 404, "missing", hdrs=None, fp=None)
-                if url.endswith("/quirk.py"):
-                    return b"already-published"
-                raise HTTPError(url, 404, "missing", hdrs=None, fp=None)
+                    return json.dumps(recorded).encode()
+                raise AssertionError(url)
 
             with patch.object(sys, "argv", args), patch.dict(os.environ, {}, clear=False), patch(
                 "generate_catalog.read_baseline", return_value=(published, False),
@@ -69,47 +68,8 @@ class VersionLockTests(TestCase):
                 self.assertEqual(main(), 1)
             self.assertFalse(output.exists())
 
-    def test_same_version_live_bytes_cover_every_hosted_file(self):
-        """A matching version must match the live blueprint, quirk, and dashboard bytes."""
-        pages = "https://pages.example"
-        previous = {
-            "blueprints": {"door": {
-                "version": "1.0.0", "import_url": f"{pages}/blueprints/automation/sonoff/door.yaml",
-            }},
-            "quirks": {"demo": {"version": "1.0.0", "download_url": f"{pages}/{QUIRK}"}},
-            "dashboard": {"card": {
-                "version": "1.0.0", "download_url": f"{pages}/dashboard/sonoff/card.js",
-            }},
-        }
-        blobs = {
-            "blueprints/automation/sonoff/door.yaml": b"blueprint\n",
-            QUIRK: BLOB,
-            "dashboard/sonoff/card.js": b"export {};\n",
-        }
-
-        def download(url, headers=None):
-            relative = url.removeprefix(pages + "/")
-            if relative == "blueprints/automation/sonoff/door.yaml":
-                return b"changed\n"
-            return blobs[relative]
-
-        with patch("generate_catalog.download", download), self.assertRaisesRegex(ValueError, "blueprints door"):
-            reject_same_version_bytes(pages, previous, previous, blobs)
-        bumped = {
-            **previous,
-            "blueprints": {"door": {**previous["blueprints"]["door"], "version": "1.1.0"}},
-        }
-        with patch("generate_catalog.download", download):
-            reject_same_version_bytes(pages, previous, bumped, blobs)
-
-        def missing(url, headers=None):
-            raise HTTPError(url, 404, "missing", hdrs=None, fp=None)
-
-        with patch("generate_catalog.download", missing):
-            reject_same_version_bytes(pages, previous, previous, blobs)
-
     def test_first_production_snapshot_records_the_digest(self):
-        """A 404 digest and a 404 Quirk path start the lock instead of blocking it."""
+        """A missing digest starts the lock and records the sha256 of the new snapshot."""
         with TemporaryDirectory() as directory:
             output = Path(directory) / "catalog.json"
             args = [
