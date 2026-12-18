@@ -60,6 +60,30 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 
 蓝图覆盖率、Dashboard 覆盖率和 Catalog 测试从仓库根目录运行，命令见[贡献指南](CONTRIBUTING.zh-CN.md)。
 
+## GitLab 开发与合并请求
+
+从 GitLab 最新的 `master` 创建个人分支。分支推送和目标为 `master` 的 MR 运行 `commit-info`，记录本次提交的链接。该任务成功仅代表提交信息已记录。GitLab 不运行自动化测试、构建或覆盖率检查。同步后由 GitHub Actions 运行现有检查。
+
+使用允许个人分支和保护分支运行无标签任务的 Docker Runner。同步镜像已包含 Git 和 Python 3，无需安装依赖或挂载 Docker 套接字。
+
+提交 MR 前，在隔离的 HA 环境验证源分支当前 SHA。在 [MR 模板](../../.gitlab/merge_request_templates/Default.md) 中填写测试来源、结果和 SHA。没有测试地址时记录本地验证方式，不填写凭据。负责人核对源分支最新 SHA、验收记录和流水线记录的提交。追加提交或变基后重新测试并审批。
+
+维护者应保护 `master`，将直接推送设为**无人**，禁用强推，仅指定负责人可合并。要求流水线成功、仅快进合并和强制压缩提交。实例支持时要求负责人批准并在新推送后重置审批，否则由指定负责人在合并前人工核对并记录批准。YAML 无法独立强制这些设置或判断人工验收结果。用测试项目验证禁止直接推送、检查失败和过期审批阻止合并、通过审核的 MR 只新增一个单父提交。合并后核对新 master 流水线，失败时通知负责人。
+
+### 单向同步至 GitHub
+
+同步默认关闭。先使用隔离的 GitHub 测试仓库。保护 GitLab 的 `master`，将 `v*` 和 `extensions-v*` 的创建权限限制给发布负责人。Tag 使用其指向提交中的 CI 配置，负责人只应为经过审核且 CI 配置可信的提交打标签。确认目标仓库允许同步身份推送 master 和创建标签。
+
+| 受保护的 GitLab CI/CD 变量 | 环境范围 | 值 |
+| --- | --- | --- |
+| `GITHUB_SYNC_REPOSITORY` | `github-sync` | GitHub 的 `owner/repository`，不带网址或 .git 后缀 |
+| `GITHUB_SYNC_TOKEN` | `github-sync` | 设置为掩码变量，令牌仅授权目标仓库并允许推送相应分支和标签 |
+| `GITHUB_SYNC_ENABLED` | `*` | 最后设为 `true`，让流水线规则能够读取 |
+
+- 受保护的 master 推送记录提交后，仅将当前最新提交快进同步至 GitHub master。两端相同则跳过，目标分支不存在、领先或分叉则失败。GitLab Pages 上线后再增加根站验证。
+- 推送受保护的 `vX.Y.Z` 或 `extensions-vX.Y.Z` 时仅运行标签任务。即使标签指向旧提交，也只同步原始标签对象。发布校验和正式发布由 GitHub 负责。同名同对象跳过，同名不同对象报错。不要通过移动或删除标签重新触发发布。
+- 先核对同步任务记录的两端对象 ID，再单独查看 GitHub Actions 结果。同步成功不代表发布成功。失败时先检查历史和权限再重试。停用时关闭开关、取消待执行的同步任务并撤销令牌。没有反向同步。
+
 ## CI 与发布检查
 
 CI 执行 TypeScript 类型检查、Oxlint、面板构建和 Playwright Chromium 测试，并在固定版本的断网 Home Assistant 镜像中运行完整 Hub Python 测试。发布保护、蓝图测试与覆盖率、Dashboard 覆盖率和 Catalog 测试也会执行。

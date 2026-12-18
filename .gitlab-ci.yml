@@ -1,0 +1,55 @@
+workflow:
+  rules:
+    - &mr
+      if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master"'
+    - &branch
+      if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH'
+    - &version_tag
+      if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $GITHUB_SYNC_ENABLED == "true" && $CI_COMMIT_TAG =~ /^(extensions-)?v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - when: never
+
+stages: [record, sync]
+
+default:
+  # This Bookworm image already includes Git, Python 3 and CA certificates.
+  image: node:24-bookworm
+  retry:
+    max: 2
+    when: runner_system_failure
+
+# Preserve branch and MR pipelines without running product tests in GitLab.
+commit-info:
+  stage: record
+  interruptible: true
+  rules:
+    - *mr
+    - *branch
+  variables:
+    GIT_STRATEGY: none
+  script:
+    - echo "$CI_PROJECT_URL/-/commit/$CI_COMMIT_SHA"
+    - echo "Commit information only. No GitLab tests were run."
+
+.github-sync:
+  stage: sync
+  dependencies: []
+  environment:
+    name: github-sync
+    action: prepare
+  resource_group: github-sync
+  interruptible: false
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - python3 -B -m tools.gitlab.sync
+
+sync-master:
+  extends: .github-sync
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "master" && $CI_COMMIT_REF_PROTECTED == "true" && $GITHUB_SYNC_ENABLED == "true"'
+      when: on_success
+
+sync-version-tag:
+  extends: .github-sync
+  rules:
+    - *version_tag

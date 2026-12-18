@@ -60,6 +60,30 @@ When the published catalog already has the same version, production compares the
 
 Blueprint coverage, Dashboard coverage, and catalog tests run from the repository root. The commands are in [Contributing](../CONTRIBUTING.md).
 
+## GitLab development and merge requests
+
+Create a personal branch from GitLab `master`. Branch pushes and MRs targeting `master` run `commit-info` to record the commit URL. A green job confirms only that GitLab recorded the commit. GitLab runs no automated tests, builds or coverage checks. GitHub Actions runs its existing checks after synchronization.
+
+Use a Docker runner accepting untagged jobs on personal and protected branches. The sync image includes Git and Python 3. No package installation or Docker socket is required.
+
+Before opening an MR, test the exact source SHA in an isolated HA instance. Fill in the [MR template](../.gitlab/merge_request_templates/Default.md) with the test source, observations and SHA. Record a local test when no test URL exists. Do not include credentials. The reviewer must match the current source SHA to the evidence and recorded commit. Repeat testing and approval after changes or a rebase.
+
+Maintainers should protect `master`, set direct push to **No one**, disable force pushes, restrict merges to designated maintainers, require successful pipelines, fast-forward merges and mandatory squash. Require owner approval and reset approvals after pushes where available. Otherwise the designated maintainer must check and record approval before merging. YAML alone cannot enforce these settings or evaluate manual test evidence. In a test project, confirm direct push fails, failed checks and stale approvals stop merging, and an approved MR adds one single-parent commit. Recheck the new master pipeline and notify the owner on failure.
+
+### One-way sync to GitHub
+
+Sync is disabled by default. First use an isolated GitHub repository. Protect GitLab `master` and restrict creation of `v*` and `extensions-v*` to release owners. Only tag reviewed commits with trusted CI definitions. A tag uses the configuration in its own commit. Check that the destination permits the sync identity to push master and create tags.
+
+| Protected GitLab CI/CD variable | Environment scope | Value |
+| --- | --- | --- |
+| `GITHUB_SYNC_REPOSITORY` | `github-sync` | GitHub `owner/repository` without a URL or .git suffix |
+| `GITHUB_SYNC_TOKEN` | `github-sync` | Masked token restricted to the target repository with permission to push the intended refs |
+| `GITHUB_SYNC_ENABLED` | `*` | Set to `true` last so pipeline rules can read it |
+
+- A protected master push records the commit before syncing. Only the current tip can fast-forward GitHub master. An identical tip is a no-op. A missing, ahead or divergent destination fails. Pages verification will be added when GitLab Pages goes live.
+- Each protected `vX.Y.Z` or `extensions-vX.Y.Z` push runs just the tag job. It sends the original tag object even for an older commit. GitHub handles release validation and publishing. An existing identical tag is skipped. A conflict fails. Never move or delete a tag to retrigger a release.
+- Check the sync job's source and destination IDs, then check the corresponding GitHub Actions run separately. Sync success does not certify a release. On failure check the ref history and permissions before retrying. To stop sync, disable the flag, cancel pending sync jobs and revoke the token. No reverse sync occurs.
+
 ## CI and publication checks
 
 CI runs TypeScript, Oxlint, a panel build, Playwright Chromium, and the full Hub Python suite in a pinned Home Assistant image with networking disabled. The release safeguards, Blueprint tests and coverage, Dashboard coverage and Catalog tests also run.
