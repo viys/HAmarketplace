@@ -67,14 +67,14 @@ class ReleaseMasterTests(unittest.TestCase):
         self.assertIn("product=hub\n", text)
         self.assertIn("version=1.0.0\n", text)
 
-    def test_one_commit_can_carry_both_product_tags(self):
-        """Hub and Extensions tags on the same master commit stay independent."""
+    def test_legacy_tag_cannot_publish(self):
+        """A legacy tag does not interfere with the Hub release."""
         sha = self.tag_master("v1.2.3")
         self.tag_master("extensions-v2.0.0")
         hub = release_plan(self.repo, "v1.2.3", sha)
-        extensions = release_plan(self.repo, "extensions-v2.0.0", sha)
+        with self.assertRaises(ValueError):
+            release_plan(self.repo, "extensions-v2.0.0", sha)
         self.assertEqual((hub["product"], hub["version"]), ("hub", "1.2.3"))
-        self.assertEqual((extensions["product"], extensions["version"]), ("extensions", "2.0.0"))
         self.assertEqual(self.remote_master(), sha)
 
     def test_annotated_tag_resolves_to_the_commit(self):

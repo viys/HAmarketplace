@@ -1,4 +1,4 @@
-"""Validate a Hub or Extensions tag on the current master tip.
+"""Validate a Hub tag on the current master tip.
 
 Tags do not fast-forward or otherwise move a branch.
 """

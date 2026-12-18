@@ -1,0 +1,119 @@
+"""Check selection against production without network access."""
+
+from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
+from io import StringIO
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catalog_sources import resolve_card
+from generate_catalog import build_from_sources, current_digests, validate_catalog
+from publication import KINDS, production_devices, publication_plan
+
+
+class PublicationTests(TestCase):
+    """Exercise mixed actions, including third-party fallback."""
+
+    def test_mixed_actions_and_retry(self):
+        """Every resource type uses numeric version ordering and logs its decision."""
+        old = {kind: {key: {"version": "1.0.9"} for key in ("same", "up", "down", "gone")} for kind in KINDS}
+        versions = {"same": "1.0.9", "up": "1.0.10", "down": "1.0.8", "first": "1.0.0"}
+        new = {kind: {key: {"version": value} for key, value in versions.items()} for kind in KINDS}
+        log = StringIO()
+        with redirect_stdout(log), redirect_stderr(log):
+            plan = publication_plan(old, new)
+        for kind in KINDS:
+            self.assertEqual(plan[kind], dict(same="keep", up="upgrade", down="hold-downgrade",
+                                              first="add", gone="remove"))
+            for key, action in plan[kind].items():
+                before = old[kind].get(key, {}).get("version", "-")
+                self.assertIn(f"{kind}/{key} {before} -> {versions.get(key, '-')} {action}", log.getvalue())
+            # A repeat still warns on downgrade but cannot overwrite production.
+            old[kind].pop("gone")
+            old[kind].update(up=new[kind]["up"], first=new[kind]["first"])
+        for actions in publication_plan(old, new).values():
+            self.assertEqual(set(actions.values()), {"keep", "hold-downgrade"})
+
+    def test_external_release(self):
+        """Only a valid higher release can replace the published URL."""
+        old = {"version": "1.0.0", "download_url": "https://github.com/other/repo/releases/download/v1.0.0/card.js"}
+        for tag, expected in [("v1.1.0", "upgrade"), ("v1.0.0", "keep"),
+                              ("latest", "hold-unresolved"), (None, "hold-unresolved")]:
+            url = f"https://github.com/org/repo/releases/download/{tag}/card.js"
+            latest = dict(tag_name=tag, draft=False, prerelease=False, id=1,
+                          assets=[dict(name="card.js", browser_download_url=url, size=1)])
+            with patch("catalog_sources.github_api", return_value=latest, side_effect=None if tag else TimeoutError()):
+                card = resolve_card("card", {"repository": "org/repo"}, old, Path("."))
+            sources = dict(blueprints={}, quirks={}, dashboard={"card": card})
+            plan = publication_plan({"dashboard": {"card": old}}, sources)
+            self.assertEqual(plan["dashboard"]["card"], expected)
+            if expected == "hold-unresolved":
+                with self.assertRaises(ValueError):
+                    publication_plan({}, sources)
+
+    def test_rename_and_device_conflicts(self):
+        """Retire empty devices and reject incompatible changes to shared rules."""
+        old = dict(id="shared", model="X", blueprints=["old"], quirks=["held"])
+        new = dict(id="shared", model="X", blueprints=["new"], quirks=[])
+        plan = dict(blueprints={"old": "remove", "new": "add"}, quirks={"held": "keep"}, dashboard={})
+        self.assertEqual(production_devices([old], [new], plan), [dict(old, blueprints=["new"])])
+        self.assertEqual(production_devices([dict(old, quirks=[])], [], plan), [])
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            production_devices([old], [dict(new, model="Y")], plan)
+
+    def test_legacy_and_blocked_cards_during_blueprint_upgrade(self):
+        """A card outage must not prevent a separate upgrade or restore a blocked URL."""
+        base = "https://owner.github.io/repo"
+        devices = [dict(id="demo", manufacturer="SONOFF", model="Demo", quirks=[], blueprints=["demo"],
+                        dashboard=["card"], match_rules=[dict(id="zha-demo", integration="zha",
+                        predicates=dict(manufacturer="SONOFF", model="Demo"))])]
+        old_bp = dict(version="1.0.0", import_url=base + "/blueprints/automation/sonoff/demo.yaml")
+        prefix = "https://github.com/org/repo/releases/download/"
+        root = Path(self.enterContext(TemporaryDirectory()))
+        blueprint = root / "blueprints/automation/sonoff/demo.yaml"
+        blueprint.parent.mkdir(parents=True)
+        blueprint.write_text('blueprint: {description: "version: 1.1.0"}')
+        self.enterContext(patch("generate_catalog.REPO_ROOT", root))
+        self.enterContext(patch("generate_catalog.BLUEPRINTS_ROOT", root / "blueprints"))
+        self.enterContext(patch("generate_catalog.load_devices", return_value=devices))
+        self.enterContext(patch("generate_catalog.load_yaml", return_value={}))
+        self.enterContext(patch("generate_catalog.verify_remote_file"))
+
+        for tag, blocked, latest, expected in (
+            (None, [], None, None),
+            (None, [], "v2.0.0", "2.0.0"),
+            ("stable", [], "v2.0.0", "stable"),
+            ("v1.0.0", [], None, "1.0.0"),
+            ("v1.0.0", ["v1.0.0"], None, None),
+            ("v1.0.0", ["v1.0.0"], "v1.0.0", None),
+            ("v1.0.0", ["v1.0.0"], "v2.0.0", "2.0.0"),
+        ):
+            # Use the real upstream resolver and Hub contract with isolated source inputs.
+            source = dict(repository="org/repo", title="Card", integrations=["zha"], blocked_tags=blocked)
+            card = dict(title="Card", integrations=["zha"], version=tag and tag.removeprefix("v"),
+                        download_url=tag and prefix + tag + "/card.js")
+            old = dict(schema_version=1, devices=devices, quirks={}, blueprints={"demo": old_bp},
+                       dashboard={"card": card})
+            validate_catalog(old)
+            release = dict(tag_name=latest, draft=False, prerelease=False, id=2,
+                           assets=[dict(name="card.js", browser_download_url=prefix + str(latest) + "/card.js", size=1)])
+            with self.subTest(tag=tag, blocked=blocked, latest=latest), patch(
+                "generate_catalog.load_cards", return_value={"card": source},
+            ), patch(
+                "catalog_sources.github_api", return_value=release, side_effect=None if latest else TimeoutError(),
+            ):
+                result, blobs = build_from_sources(old, repository="owner/repo", pages=base,
+                                                   publish=True, host_on_pages=True, live={})
+                self.assertEqual(result["blueprints"]["demo"]["version"], "1.1.0")
+                published = result["dashboard"]["card"]
+                self.assertEqual(published["version"], expected)
+                self.assertEqual(published["download_url"], None if expected is None else
+                                 prefix + ("v2.0.0" if expected == "2.0.0" else tag) + "/card.js")
+                self.assertEqual(result["devices"], devices)
+                if expected is None:
+                    digest = current_digests(result, blobs, base)["dashboard"]["card"]
+                    self.assertEqual(digest, {"version": "", "sha256": sha256(b"").hexdigest()})

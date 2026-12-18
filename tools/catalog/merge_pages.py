@@ -151,7 +151,8 @@ def _write_site(destination: Path, root: dict[str, bytes], preview: dict[str, by
         _write(destination / "preview", relative, raw)
 
 
-def merge(*, update: str, source: Path, production_url: str, preview_url: str, destination: Path) -> bool:
+def merge(*, update: str, source: Path, production_url: str, preview_url: str, destination: Path,
+          require_counterpart: bool = False) -> bool:
     """Build a site that changes only the requested prefix."""
     if update not in {"production", "preview"}:
         raise ValueError("update must be production or preview")
@@ -164,10 +165,18 @@ def merge(*, update: str, source: Path, production_url: str, preview_url: str, d
     # Inside the shared Pages queue, capture both live prefixes before replacing either.
     root = preserve_prefix(production_url) or {}
     preview = preserve_prefix(preview_url) or {}
+    # An automatic deploy replaces the whole site, even when updating just one prefix.
+    if require_counterpart and not (root if update == "preview" else preview):
+        raise ValueError("cannot preserve the other Pages prefix")
     previous = preview if update == "preview" else root
     for files, url in ((root, production_url), (preview, preview_url)):
         if files:
             _check_tree(files, url)
+    if update == "production" and "resource-digests.json" in source_files:
+        # Refuse a stale decision if the baseline changed during preparation.
+        baseline = source_files.get("catalog.previous.json")
+        if bool(root) != bool(baseline) or (root and json.loads(root["catalog.json"]) != json.loads(baseline)):
+            raise ValueError("production changed during preparation")
     if previous:
         backup = source / "previous-site"
         _write_site(backup, root, preview)
@@ -291,6 +300,8 @@ def main(argv=None) -> int:
     parser.add_argument("--destination", type=Path)
     parser.add_argument("--production-url")
     parser.add_argument("--preview-url")
+    parser.add_argument("--require-counterpart", action="store_true",
+                        help="Abort automatic deployments if the other prefix is missing")
     parser.add_argument("--url", help="Catalog URL checked by --verify")
     parser.add_argument("--attempts", type=int, default=6)
     args = parser.parse_args(argv)
@@ -315,6 +326,7 @@ def main(argv=None) -> int:
             _record(True)
             return 0
         changed = merge(update=args.update, source=args.source, production_url=args.production_url,
+                        require_counterpart=args.require_counterpart,
                         preview_url=args.preview_url, destination=args.destination)
         _record(changed)
         return 0

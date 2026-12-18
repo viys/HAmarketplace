@@ -24,7 +24,7 @@ def synchronize(repo, target, sha, tag=""):
     ref = "refs/heads/master"
     oid = sha
     if tag:
-        if not re.fullmatch(r"(?:extensions-)?v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
             raise ValueError("Unsupported tag")
         ref = "refs/tags/" + tag
         # A detached checkout may not contain the original annotated tag.

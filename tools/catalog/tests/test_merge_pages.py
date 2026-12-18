@@ -11,7 +11,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from merge_pages import main, merge, rollback, verify_published
+import generate_catalog as generator
+from merge_pages import PublishedMismatch, main, merge, rollback, verify_published
 
 
 RELATIVE = "quirks/swv2c-quirk/1.0.0/quirk.py"
@@ -91,6 +92,9 @@ class MergePagesTests(TestCase):
             with patch("merge_pages.download", download):
                 merge(update="preview", source=source, production_url=PRODUCTION,
                       preview_url=PREVIEW, destination=public)
+                with self.assertRaisesRegex(ValueError, "other Pages prefix"):
+                    merge(update="preview", source=source, production_url=PRODUCTION,
+                          preview_url=PREVIEW, destination=public, require_counterpart=True)
             self.assertFalse((public / "catalog.json").exists())
             self.assertTrue((public / "preview" / "catalog.json").is_file())
 
@@ -314,3 +318,98 @@ class MergePagesTests(TestCase):
             with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), patch("merge_pages.download", return_value=b"bad"):
                 self.assertEqual(main([*args[:-1], "1"]), 1)
             self.assertEqual(out.read_text(), "")
+
+
+class ProductionSiteTests(TestCase):
+    """Rehearse a full publication against isolated on-disk Pages prefixes."""
+
+    def test_selective_publish_and_recovery(self):
+        """Publish, verify, retry and restore using real schema and file checks."""
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "LICENSE").write_bytes(b"license")
+            sources, site = root / "extensions", root / "live"
+            base = "https://owner.github.io/repo/"
+            urls = dict(production_url=base + "catalog.json", preview_url=base + "preview/catalog.json")
+            for directory in ("devices", "blueprints/automation/sonoff", "quirks", "dashboard/sonoff"):
+                (sources / directory).mkdir(parents=True)
+            blueprint = "blueprints/automation/sonoff/demo.yaml"
+            script = "quirks/demo/quirk.py"
+            module = "dashboard/sonoff/demo.js"
+            devices = sources / "devices/catalog.yaml"
+            pins = sources / "quirks/catalog.yaml"
+            cards = sources / "dashboard/catalog.yaml"
+            devices.write_text("demo: {model: DEMO, blueprints: [demo], quirks: [demo], dashboard: [demo]}")
+            pins.write_text("demo: {version: 1.0.0}")
+            cards.write_text("upstream: {}\nsonoff: {demo: {version: 1.0.0, title: Demo, integrations: [zha]}}")
+            (sources / blueprint).write_text('blueprint: {description: "version: 1.0.0"}')
+            (sources / module).write_bytes(b"old js")
+            preview = b'{"schema_version":1,"devices":[]}'
+            preview_source = root / "preview-snapshot"
+            preview_source.mkdir()
+            (preview_source / "catalog.json").write_bytes(preview)
+            (preview_source / "changed.txt").write_text("true")
+
+            def download(url, headers=None):
+                """Serve the currently deployed temporary directory."""
+                path = site / url.removeprefix(base)
+                if not path.is_file():
+                    raise http_error(url, 404)
+                return path.read_bytes()
+
+            def build(name, *flags):
+                """Stage one clean snapshot with production CLI arguments."""
+                args = ["generate_catalog", "--repository", "owner/repo", "--host-on-pages",
+                        "--published-url", urls["production_url"], "--enforce-version-lock",
+                        "--acceptance", "--output", str(root / name / "catalog.json"), *flags]
+                with patch.object(sys, "argv", args):
+                    return generator.main()
+
+            with patch("merge_pages.download", download), patch.object(generator, "REPO_ROOT", sources), patch.object(
+                generator, "BLUEPRINTS_ROOT", sources / "blueprints",
+            ), patch.object(generator, "verify_remote_file"), patch.object(
+                generator, "resolve_quirk", return_value=({"version": "1.0.0"}, b"old pin"),
+            ) as resolve:
+                # An empty site requires explicit bootstrap, first preview and then production.
+                with self.assertRaisesRegex(ValueError, "other Pages prefix"):
+                    merge(update="preview", source=preview_source, destination=site, require_counterpart=True, **urls)
+                merge(update="preview", source=preview_source, destination=site, **urls)
+                self.assertEqual(build("uninitialized"), 1)
+                self.assertEqual(build("first", "--initialize"), 0)
+                merge(update="production", source=root / "first", destination=root / "one",
+                      require_counterpart=True, **urls)
+                self.assertEqual((root / "one/preview/catalog.json").read_bytes(), preview)
+                site = root / "one"
+                original = {p.relative_to(site): p.read_bytes() for p in site.rglob("*") if p.is_file()}
+                # Upgrade the blueprint, retain a changed pin and retire the card.
+                (sources / blueprint).write_text('blueprint: {description: "version: 1.0.1"}')
+                pins.write_text("demo: {version: 1.0.0, branch: changed}")
+                devices.write_text("demo: {model: DEMO, blueprints: [demo], quirks: [demo]}")
+                cards.write_text("upstream: {}\nsonoff: {}")
+                self.assertEqual(build("mixed"), 0)
+                resolve.assert_called_once()
+                snap = root / "mixed"
+                self.assertTrue(merge(update="production", source=snap, destination=root / "two", **urls))
+                site = root / "two"
+                verify_published(urls["production_url"], snap)
+                self.assertFalse((site / module).exists())
+                self.assertEqual((site / script).read_bytes(), b"old pin")
+                self.assertIn(b"1.0.1", (site / blueprint).read_bytes())
+                self.assertEqual((site / "preview/catalog.json").read_bytes(), preview)
+                self.assertEqual(json.loads((site / "resource-digests.json").read_bytes())["dashboard"], {})
+                self.assertEqual(build("retry"), 0)
+                self.assertFalse(merge(update="production", source=root / "retry", destination=root / "noop", **urls))
+                (site / blueprint).write_bytes(b"corrupt")
+                with self.assertRaises(PublishedMismatch):
+                    verify_published(urls["production_url"], snap)
+                self.assertEqual(build("corrupt"), 1)
+                rollback(update="production", source=snap, destination=root / "restore", **urls)
+                site = root / "restore"
+                self.assertEqual(original, {p.relative_to(site): p.read_bytes() for p in site.rglob("*") if p.is_file()})
+                self.assertEqual(build("retry-after-rollback"), 0)
+                self.assertEqual((root / "retry-after-rollback/changed.txt").read_text().strip(), "true")
+                pins.write_text("[invalid")
+                self.assertEqual(build("invalid"), 1)
+                pins.write_text("demo: {version: 1.0.0}")
+                (sources / blueprint).unlink()
+                self.assertEqual(build("missing"), 1)

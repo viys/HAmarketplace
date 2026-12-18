@@ -21,6 +21,9 @@ from catalog_sources import (
     unique_json_object, validate_catalog, REPOSITORY, download, pages_relative, quirk_artifact,
     resolve_card, resolve_quirk,
 )
+from merge_pages import preserve_prefix
+from publication import KINDS, production_devices, publication_plan
+
 SCHEMA_VERSION = 1
 REPO_ROOT = Path(__file__).resolve().parents[2] / "extensions"
 BLUEPRINTS_ROOT = REPO_ROOT / "blueprints"
@@ -189,36 +192,24 @@ def published_files_missing(catalog: dict, pages_base: str) -> bool:
     return False
 
 
-def current_digests(catalog: dict, blobs: dict) -> dict:
-    """Hash the bytes published for each versioned extension resource."""
-    digests = {"blueprints": {}, "quirks": {}, "dashboard": {}}
-    for key, entry in catalog.get("blueprints", {}).items():
-        if not isinstance(entry, dict):
-            raise ValueError(f"invalid blueprint entry: {key}")
-        raw = (BLUEPRINTS_ROOT / blueprint_relative(key)).read_bytes().replace(b"\r\n", b"\n")
-        digests["blueprints"][key] = {"version": entry.get("version") or "", "sha256": sha256(raw).hexdigest()}
-    for key, entry in catalog.get("quirks", {}).items():
-        if not isinstance(entry, dict):
-            raise ValueError(f"invalid quirk entry: {key}")
-        raw = blobs.get(quirk_artifact(key, entry))
-        if not isinstance(raw, (bytes, bytearray)):
-            raise ValueError(f"missing quirk bytes: {key}")
-        digests["quirks"][key] = {"version": entry.get("version") or "", "sha256": sha256(raw).hexdigest()}
-    for key, entry in catalog.get("dashboard", {}).items():
-        if not isinstance(entry, dict):
-            raise ValueError(f"invalid dashboard entry: {key}")
-        url = entry.get("download_url") or ""
-        marker = "/dashboard/sonoff/"
-        if marker in url:
-            path = REPO_ROOT / "dashboard" / "sonoff" / url.rsplit("/", 1)[-1]
-            if not path.is_file():
-                raise ValueError(f"missing dashboard file: {path.name}")
-            raw = path.read_bytes().replace(b"\r\n", b"\n")
-            digest = sha256(raw).hexdigest()
-        else:
-            # Third-party identity is the release asset URL, not a local file.
-            digest = sha256(url.encode()).hexdigest()
-        digests["dashboard"][key] = {"version": entry.get("version") or "", "sha256": digest}
+def current_digests(catalog: dict, blobs: dict, base: str) -> dict:
+    """Hash the selected Pages bytes, including retained versions."""
+    digests = {kind: {} for kind in KINDS}
+    for kind in KINDS:
+        for key, entry in catalog[kind].items():
+            url = entry["import_url" if kind == "blueprints" else "download_url"]
+            path = pages_relative(base, url)
+            # Third-party cards are identified by their external asset URL.
+            if kind == "dashboard" and url is None and entry["version"] is None:
+                # The original generator hashed the empty URL for unavailable cards.
+                raw = b""
+            elif path is None and kind == "dashboard" and url and url.startswith("https://github.com/"):
+                raw = url.encode()
+            elif path and blobs.get(path):
+                raw = blobs[path]
+            else:
+                raise ValueError(f"missing production resource: {kind}/{key}")
+            digests[kind][key] = {"version": entry["version"] or "", "sha256": sha256(raw).hexdigest()}
     return digests
 
 
@@ -243,22 +234,6 @@ def reject_version_reuse(previous: dict, current: dict) -> None:
                 raise ValueError(
                     f"{section} {key} version {item.get('version')} already published with different content"
                 )
-
-
-def load_resource_digests(catalog_url: str) -> dict:
-    """Read the production digest file. A 404 means this site has no lock yet."""
-    url = catalog_url.removesuffix("/catalog.json") + "/resource-digests.json"
-    try:
-        raw = download(url)
-    except HTTPError as error:
-        error.close()
-        if error.code == 404:
-            return {}
-        raise ValueError(f"could not read published resource digests: {error}") from error
-    document = json.loads(raw)
-    if not isinstance(document, dict):
-        raise ValueError("published resource digests must be an object")
-    return document
 
 
 def stage_quirks(directory: Path, url: str, previous: dict, current: dict, blobs: dict) -> None:
@@ -295,14 +270,47 @@ def preview_quirk(source: dict) -> dict:
 def build_from_sources(
     previous: dict, *, repository: str | None = None, ref: str = "master",
     link_ref: str | None = None, pages: str | None = None, publish: bool = False,
-    host_on_pages: bool = False,
+    host_on_pages: bool = False, live: dict | None = None,
 ) -> tuple[dict, dict]:
-    """Assemble a local catalog, or resolve and check sources for a Pages build."""
+    """Assemble a catalog, optionally selecting production changes against a verified tree."""
     devices = load_devices(REPO_ROOT / "devices" / "catalog.yaml")
-    quirks, blobs = {}, {}
     listed = load_cards(REPO_ROOT / "dashboard" / "catalog.yaml")
-    if publish:
-        for key, source in load_yaml(REPO_ROOT / "quirks" / "catalog.yaml").items():
+    pins = load_yaml(REPO_ROOT / "quirks" / "catalog.yaml")
+    base = build_catalog(pins, listed, devices)
+    if live is not None:
+        # A missing source tree must never be interpreted as mass retirement.
+        if not BLUEPRINTS_ROOT.is_dir():
+            raise ValueError("missing blueprint source tree")
+        for kind in KINDS:
+            refs = {item for device in devices for item in device.get(kind, [])}
+            if refs != base[kind].keys():
+                raise ValueError(f"unmatched {kind} source references")
+    cards = {
+        key: resolve_card(key, source, previous.get("dashboard", {}).get(key, {}), REPO_ROOT)
+        if publish or "repository" not in source else source
+        for key, source in listed.items()
+    }
+    quirks, blobs, dashboard = {}, {}, {}
+    if live is not None:
+        plan = publication_plan(previous, {**base, "dashboard": cards})
+        base["devices"] = production_devices(previous.get("devices", []), devices, plan)
+        # Remove retained items from the work lists before fetching any new pins.
+        for kind, pending, target in (("blueprints", base["blueprints"], base["blueprints"]),
+                                      ("quirks", pins, quirks), ("dashboard", cards, dashboard)):
+            for key, action in plan[kind].items():
+                if action in ("add", "upgrade", "remove"):
+                    continue
+                pending.pop(key)
+                entry = previous[kind][key]
+                if action == "disable":
+                    # Keep device references but remove access to the blocked release.
+                    entry = {**entry, "version": None, "download_url": None}
+                target[key] = entry
+                path = pages_relative(pages, entry.get("import_url") or entry.get("download_url"))
+                if path:
+                    blobs[path] = live[path]
+    for key, source in pins.items():
+        if publish:
             models = {
                 (rule["predicates"]["manufacturer"], rule["predicates"]["model"])
                 for device in devices if key in device.get("quirks", [])
@@ -311,25 +319,8 @@ def build_from_sources(
             entry, raw = resolve_quirk(key, source, models, include_url=repository is not None)
             quirks[key] = entry
             blobs[quirk_artifact(key, entry)] = raw
-        old_cards = previous.get("dashboard", {})
-        cards = {
-            key: resolve_card(key, source, old_cards.get(key, {}), REPO_ROOT)
-            for key, source in listed.items()
-        }
-    else:
-        quirks = {
-            key: preview_quirk(source)
-            for key, source in load_yaml(REPO_ROOT / "quirks" / "catalog.yaml").items()
-        }
-        cards = {
-            key: source if "repository" in source else resolve_card(key, source, {}, REPO_ROOT)
-            for key, source in listed.items()
-        }
-    # Reuse Blueprint parsing and source-reference checks from the existing compiler.
-    base = build_catalog({
-        key: {field: value for field, value in entry.items() if field != "download_url"}
-        for key, entry in quirks.items()
-    }, cards, devices)
+        else:
+            quirks[key] = preview_quirk(source)
     if repository is None:
         raise ValueError("--repository is required")
 
@@ -345,6 +336,8 @@ def build_from_sources(
     link_raw = f"https://raw.githubusercontent.com/{repository}/{link}/{source_root}"
     link_blob = f"https://github.com/{repository}/blob/{link}/{source_root}"
     for key, entry in base["blueprints"].items():
+        if "import_url" in entry:
+            continue
         relative = f"blueprints/{entry.pop('path')}"
         local = REPO_ROOT / relative
         if publish:
@@ -355,13 +348,12 @@ def build_from_sources(
         else:
             entry["import_url"] = f"{link_blob}/{relative}"
     for key, entry in quirks.items():
-        if host_on_pages:
+        if host_on_pages and key in pins:
             relative = quirk_artifact(key, entry)
             if relative not in blobs:
                 raise ValueError(f"missing quirk bytes: {key}")
             entry["download_url"] = f"{pages}/{relative}"
 
-    dashboard = {}
     for key, card in cards.items():
         if "repository" in card:
             release = card.get("release")
@@ -388,7 +380,7 @@ def build_from_sources(
             if quirk_id not in quirks:
                 raise ValueError(f"unknown quirk id: {quirk_id}")
         for card_id in device.get("dashboard") or []:
-            if card_id not in cards:
+            if card_id not in dashboard:
                 raise ValueError(f"unknown card id: {card_id}")
     document = {**base, "schema_version": SCHEMA_VERSION, "dashboard": dashboard, "quirks": quirks}
     validate_catalog(document)
@@ -430,7 +422,7 @@ def main() -> int:
     parser.add_argument("--acceptance", action="store_true",
                         help="Write changed.txt beside the catalog for a later publish")
     parser.add_argument("--enforce-version-lock", action="store_true",
-                        help="Reject a production publish that reuses a version with different bytes")
+                        help="Select production updates by version and verify both input and output digests")
     args = parser.parse_args()
     if args.repository and not REPOSITORY.fullmatch(args.repository):
         parser.error("--repository must use owner/repo")
@@ -449,15 +441,31 @@ def main() -> int:
         parser.error("--initialize requires --published-url")
     if args.rollback and (not url or args.initialize):
         parser.error("--rollback requires --published-url and an existing publication")
-    if args.enforce_version_lock and not url:
-        parser.error("--enforce-version-lock requires --published-url")
+    if args.enforce_version_lock and (not args.host_on_pages or args.rollback):
+        parser.error("--enforce-version-lock requires a hosted production build")
     if args.host_on_pages and not url:
         parser.error("--host-on-pages requires --published-url")
     if not args.repository and not args.rollback:
         parser.error("--repository is required")
 
     try:
-        previous, legacy_revision = read_baseline(args.previous, url, args.initialize)
+        live = None
+        previous_digest = {}
+        pages_base = url.removesuffix("/catalog.json") if url else ""
+        if args.enforce_version_lock:
+            live = preserve_prefix(url)
+            if live is None and not args.initialize:
+                raise ValueError("production baseline missing, explicit initialization required")
+            live = live or {}
+            previous = json.loads(live.get("catalog.json", b"{}"), object_pairs_hook=unique_json_object)
+            legacy_revision = False
+            if live:
+                validate_catalog(previous)
+                previous_digest = json.loads(live["resource-digests.json"], object_pairs_hook=unique_json_object)
+                if previous_digest != current_digests(previous, live, pages_base):
+                    raise ValueError("production baseline digest mismatch")
+        else:
+            previous, legacy_revision = read_baseline(args.previous, url, args.initialize)
         if previous and previous.get("schema_version") != SCHEMA_VERSION:
             raise ValueError("the current Catalog baseline must be schema 1")
         if args.rollback:
@@ -471,19 +479,15 @@ def main() -> int:
                 link_ref=args.link_ref,
                 pages=url.removesuffix("/catalog.json") if url else None,
                 publish=url is not None,
-                host_on_pages=args.host_on_pages,
+                host_on_pages=args.host_on_pages, live=live,
             )
-        previous_digest = {}
         digests = None
-        pages_base = url.removesuffix("/catalog.json") if url else ""
-        # Production bytes are locked here. Preview builds do not pass this flag.
-        if not args.rollback and args.enforce_version_lock:
-            previous_digest = load_resource_digests(url)
-            digests = current_digests(catalog, blobs)
+        if live is not None:
+            digests = current_digests(catalog, blobs, pages_base)
             reject_version_reuse(previous_digest, digests)
         changed = catalog != previous or legacy_revision
         # Identical JSON still needs a republish when a fixed Pages file is gone.
-        if url and not changed and published_files_missing(catalog, pages_base):
+        if live is None and url and not changed and published_files_missing(catalog, pages_base):
             changed = True
         # Record whether preview existed so a later 404 cannot silently discard its backup.
         if url and changed and previous and args.acceptance and not args.host_on_pages and not args.rollback:

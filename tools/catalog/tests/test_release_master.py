@@ -12,7 +12,7 @@ from tools.release_master import git, main, release_plan
 
 
 class ExtensionsReleaseTests(unittest.TestCase):
-    """The Extensions wrapper uses the same master-tip rule as Hub."""
+    """Only Hub tags may use the shared release wrapper."""
 
     def setUp(self):
         """Create a bare origin and one repository whose master tip can be tagged."""
@@ -34,7 +34,7 @@ class ExtensionsReleaseTests(unittest.TestCase):
         self.base = git(self.repo, "rev-parse", "HEAD").stdout.strip()
 
     def test_extensions_tag_on_master_does_not_move_the_branch(self):
-        """extensions-vX.Y.Z is accepted only as a label for the current master commit."""
+        """Even a valid master commit cannot publish via a retired tag."""
         git(self.repo, "tag", "extensions-v1.4.0")
         git(self.repo, "push", "origin", "refs/tags/extensions-v1.4.0")
         output = self.root / "outputs"
@@ -43,9 +43,8 @@ class ExtensionsReleaseTests(unittest.TestCase):
                             "--candidate", self.base, "--push", "--github-output", str(output)])
         self.assertEqual(refused, 1)
         self.assertFalse(output.exists())
-        plan = release_plan(self.repo, "extensions-v1.4.0", self.base)
-        self.assertEqual(plan["product"], "extensions")
-        self.assertEqual(plan["version"], "1.4.0")
+        with self.assertRaisesRegex(ValueError, "stable version"):
+            release_plan(self.repo, "extensions-v1.4.0", self.base)
         self.assertEqual(
             git(self.root, "--git-dir", str(self.remote), "rev-parse", "master").stdout.strip(),
             self.base,
@@ -60,5 +59,5 @@ class ExtensionsReleaseTests(unittest.TestCase):
         sha = git(self.repo, "rev-parse", "HEAD").stdout.strip()
         git(self.repo, "tag", "extensions-v1.4.0")
         git(self.repo, "push", "origin", "refs/tags/extensions-v1.4.0")
-        with self.assertRaisesRegex(ValueError, "current master tip"):
+        with self.assertRaisesRegex(ValueError, "stable version"):
             release_plan(self.repo, "extensions-v1.4.0", sha)

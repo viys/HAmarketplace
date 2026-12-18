@@ -87,7 +87,7 @@ class SyncTests(unittest.TestCase):
 
     def test_tags_copy_raw_object_only(self):
         """Allow a tag behind master and do not consult version files or acceptance."""
-        for name, options in (("v1.2.3", []), ("extensions-v0.1.0", ["-a", "-m", "signed content"])):
+        for name, options in (("v1.2.3", []), ("v0.1.0", ["-a", "-m", "signed content"])):
             git(self.repo, "tag", *options, name, self.base)
             ref = "refs/tags/" + name
             git(self.repo, "push", "origin", ref)
@@ -109,7 +109,7 @@ class SyncTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             sync.synchronize(self.repo, self.target, self.base, "v1.2.3")
         self.assertEqual(sync.remote_oid(self.repo, self.target, ref), self.tip)
-        for tag in ("v1.0", "preview", "v1.2.3-rc1", "extensions-v1.0.0/extra"):
+        for tag in ("v1.0", "preview", "v1.2.3-rc1", "extensions-v1.0.0", "extensions-v1.0.0/extra"):
             with self.assertRaises(ValueError):
                 sync.synchronize(self.repo, self.target, self.base, tag)
 
@@ -164,9 +164,9 @@ class RulesTests(unittest.TestCase):
                           'GITHUB_SYNC_ENABLED == "true"', "CI_COMMIT_TAG =~"):
             self.assertIn(condition, rule["if"])
         pattern = rule["if"].split("/")[-2]
-        for tag in ("v1.0.0", "extensions-v12.34.56"):
+        for tag in ("v1.0.0", "v12.34.56"):
             self.assertRegex(tag, pattern)
-        for tag in ("", "v1.0.0-beta", "V1.0.0", "other-v1.2.3", "v1x0x0"):
+        for tag in ("", "extensions-v12.34.56", "v1.0.0-beta", "V1.0.0", "other-v1.2.3", "v1x0x0"):
             self.assertIsNone(re.fullmatch(pattern, tag))
         self.assertNotIn(rule, config["commit-info"]["rules"])
         for source, branch, protected in (("push", "v1.2.3", "true"), ("push", "master", "false"),

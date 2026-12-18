@@ -54,9 +54,9 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 
 这条命令读取当前工作树，不发布 Pages 文件。访问不到 GitHub 时，第三方卡片仍保留条目，下载地址和版本留空。蓝图和 SONOFF 官方 Dashboard 使用命令里的仓库引用，Quirk 使用上游固定提交。在 Hub 中打开 **More actions → Catalog source → Paste JSON**，粘贴 `build/catalog.json`，再选择 **Validate and save**，可以预览设备匹配。要从该来源安装，目录中的扩展地址必须能从 Home Assistant 访问。
 
-正式站点和预览站点的地址不同，版本号留在目录条目中，不写进路径。`extensions-vX.Y.Z` 把已验收文件复制到 `catalog.json` 旁边：`blueprints/automation/sonoff/<id>.yaml`、`dashboard/sonoff/<file>.js`、`quirks/<id>/quirk.py`。Home Assistant 更新蓝图时会再次获取导入时保存的地址，所以正式地址保持不变。Hub 根据该目录条目定位已安装副本：GitHub 地址是 `blueprints/automation/<所有者>/<id>.yaml`，其他地址，包括 GitHub Pages，是 `blueprints/automation/<主机名>/<id>.yaml`。推送 `master` 只更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接，预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件，预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。第三方 Dashboard 卡片仍使用各自的 GitHub Release 地址。
+正式站点和预览站点的地址不同，版本号留在目录条目中，不写进路径。生产站把选中的文件复制到 `catalog.json` 旁边：`blueprints/automation/sonoff/<id>.yaml`、`dashboard/sonoff/<file>.js`、`quirks/<id>/quirk.py`。Home Assistant 更新蓝图时会再次获取导入时保存的地址，所以正式地址保持不变。Hub 根据该目录条目定位已安装副本：GitHub 地址是 `blueprints/automation/<所有者>/<id>.yaml`，其他地址，包括 GitHub Pages，是 `blueprints/automation/<主机名>/<id>.yaml`。主线 CI 通过后，预览站更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接，预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件，预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。第三方 Dashboard 卡片仍使用各自的 GitHub Release 地址。
 
-正式目录里已经有相同版本时，发布前先对比该版本已记录的 sha256。内容相同则不需要再次发布。内容不同则失败，并保留原文件。版本升高后，用新内容替换同一路径。预览不对比正式文件。
+新资源合并前先在 GitLab 个人分支验证。master CI 通过后，预览跟随主线，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。第三方卡片按本次运行查到的有效上游 Release 升版，网络异常或历史标签无法比较时保留原条目。空条目可在获取有效版本后恢复。若 `blocked_tags` 禁用了线上标签，且没有可用的升级版本，清空该卡片的版本和下载地址，保留设备关联。各项结果见发布日志。
 
 蓝图覆盖率、Dashboard 覆盖率和 Catalog 测试从仓库根目录运行，命令见[贡献指南](CONTRIBUTING.zh-CN.md)。
 
@@ -72,7 +72,7 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 
 ### 单向同步至 GitHub
 
-同步默认关闭。先使用隔离的 GitHub 测试仓库。保护 GitLab 的 `master`，将 `v*` 和 `extensions-v*` 的创建权限限制给发布负责人。Tag 使用其指向提交中的 CI 配置，负责人只应为经过审核且 CI 配置可信的提交打标签。确认目标仓库允许同步身份推送 master 和创建标签。
+同步默认关闭。先使用隔离的 GitHub 测试仓库。保护 GitLab 的 `master`，将 `v*` 的创建权限限制给发布负责人。Tag 使用其指向提交中的 CI 配置，负责人只应为经过审核且 CI 配置可信的提交打标签。确认目标仓库允许同步身份推送 master 和创建标签。
 
 | 受保护的 GitLab CI/CD 变量 | 环境范围 | 值 |
 | --- | --- | --- |
@@ -81,16 +81,18 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 | `GITHUB_SYNC_ENABLED` | `*` | 最后设为 `true`，让流水线规则能够读取 |
 
 - 受保护的 master 推送记录提交后，仅将当前最新提交快进同步至 GitHub master。两端相同则跳过，目标分支不存在、领先或分叉则失败。GitLab Pages 上线后再增加根站验证。
-- 推送受保护的 `vX.Y.Z` 或 `extensions-vX.Y.Z` 时仅运行标签任务。即使标签指向旧提交，也只同步原始标签对象。发布校验和正式发布由 GitHub 负责。同名同对象跳过，同名不同对象报错。不要通过移动或删除标签重新触发发布。
+- 推送受保护的 `vX.Y.Z` 时仅运行标签任务。即使标签指向旧提交，也只同步原始标签对象。发布校验和正式发布由 GitHub 负责。同名同对象跳过，同名不同对象报错。不要通过移动或删除标签重新触发发布。
 - 先核对同步任务记录的两端对象 ID，再单独查看 GitHub Actions 结果。同步成功不代表发布成功。失败时先检查历史和权限再重试。停用时关闭开关、取消待执行的同步任务并撤销令牌。没有反向同步。
 
 ## CI 与发布检查
 
 CI 执行 TypeScript 类型检查、Oxlint、面板构建和 Playwright Chromium 测试，并在固定版本的断网 Home Assistant 镜像中运行完整 Hub Python 测试。发布保护、蓝图测试与覆盖率、Dashboard 覆盖率和 Catalog 测试也会执行。
 
-手动重建时，在 **Accept Hub package** 或 **Accept extensions snapshot** 中选择 `master`，输入当前分支顶端的完整 40 位 SHA。该提交在 master 上最新一次由推送或手动触发的 CI 必须成功。缺少记录、检查未完成、检查失败或查询失败都会阻止重建。必要时先在 master 上运行 **CI**。
+需要重试 Pages 时，在 master 上运行 **CI**。手动重建 Hub 时，在 **Accept Hub package** 中选择 `master`，输入当前分支顶端的完整 40 位 SHA。该提交在 master 上最新一次由推送或手动触发的 CI 必须成功。缺少记录、检查未完成、检查失败或查询失败都会阻止重建。必要时先在 master 上运行 **CI**。
 
-Pages 预览和生产部署共用一个串行队列，Hub 发布使用独立队列。每个队列最多等待 100 次运行。生成预览前和部署前分别核对 CI 提交与 master 最新提交。过期任务跳过部署和验证，无法查询时任务失败。
+仅首次部署空站时，在仓库 Actions 变量中将 `PAGES_INITIALIZE_SHA` 设为当前 master 完整的 40 位提交 SHA，手动在 master 运行 **CI**，完成后删除该变量。此时先部署预览，预览可用后再初始化生产站。普通推送和其他提交仍需已有站点。已有站点异常时请勿开启初始化。
+
+Pages 预览和生产部署共用一个串行队列。若预览在部署前构建失败，生产发布仍可保留线上预览并独立运行。若预览部署或核验失败，暂停本次生产发布。Hub 发布使用独立队列。每个队列最多等待 100 次运行。生成各站点前和部署前分别核对 CI 提交与 master 最新提交。过期任务跳过部署和验证，无法查询时任务失败。
 
 部署前，Pages 将两个线上目录、托管文件及元数据保存到独立的工作流工件，并记录 SHA256。快照不完整时阻止部署。某个环境首次部署时没有可恢复的上一版。预览链接仍跟随 master。
 

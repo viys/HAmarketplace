@@ -76,15 +76,15 @@ python -B -m unittest discover -s tools/catalog/tests
 
 本地生成读取当前工作树。访问不到 GitHub 时，第三方卡片仍留在目录中，下载 URL 和版本留空。这条命令不发布 Pages 文件。它的蓝图和 SONOFF 官方 Dashboard 链接使用仓库引用，Quirk 链接使用上游固定提交。
 
-正式发布和预览使用不同地址。版本号留在目录条目中，不写进路径。`extensions-vX.Y.Z` 把已验收快照复制到 `catalog.json` 旁边的固定路径：
+正式发布和预览使用不同地址。版本号留在目录条目中，不写进路径。生产站把选中的文件复制到 `catalog.json` 旁边的固定路径：
 
 - `blueprints/automation/sonoff/<id>.yaml`
 - `dashboard/sonoff/<file>.js`
 - `quirks/<id>/quirk.py`
 
-推送 `master` 只更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接。预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
+主线 CI 通过后，预览站更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接。预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
 
-正式目录里已经有相同版本时，发布前先对比该版本已记录的 sha256。内容相同则不需要再次发布。内容不同则失败，并保留原文件。版本升高后，用新内容替换同一路径。预览不对比正式文件。
+新资源合并前先在 GitLab 个人分支验证。master CI 通过后，预览跟随主线，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。第三方卡片按本次运行查到的有效上游 Release 升版，网络异常或历史标签无法比较时保留原条目。空条目可在获取有效版本后恢复。若 `blocked_tags` 禁用了线上标签，且没有可用的升级版本，清空该卡片的版本和下载地址，保留设备关联。各项结果见发布日志。
 
 ## 面板
 
@@ -153,7 +153,7 @@ npm --prefix frontend test
 
 Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览器测试需要 Playwright Chromium。`pwsh -File tests/ha/run-quirk-restart.ps1` 覆盖 Quirk 跨重启安装，需要 Docker 和脚本固定的镜像。`pwsh -File tests/ha/run-dashboard-cards.ps1` 仍读取已删除的夹具路径，夹具迁移完成前，不要把任一模式当作可以通过的入口。
 
-`.github/workflows/` 用两套独立标签发布。`vX.Y.Z` 发布该提交已经构建好的 Hub 安装包。`extensions-vX.Y.Z` 发布该提交已验收的扩展正式站点。推送 `master` 只更新预览站点。两个标签都必须已经指向当前 `master` 顶端，并且不会移动分支。Pages 在 GitHub 接受部署后保留该部署，再检查线上文件，并等待站点变得可读。正式地址、预览地址和相同版本的文件检查见目录生成。这些工作流还没运行时，执行上面的本地检查。
+仅 Hub 使用发布标签。`vX.Y.Z` 必须指向当前 master 顶端，用于发布该提交已构建的安装包。Pages 会核验部署并支持恢复上一份快照。资源选择规则见目录生成。工作流还没运行时，执行上面的本地检查。
 
 CI 同时运行隔离 HA 镜像中的完整 Hub Python 测试及面板类型、规范和 Chromium 检查。手动验收要求当前 master 顶端提交的最新 CI 成功。Pages 与 Hub 发布分别排队。恢复后再次验证，并保留原运行的失败状态。详见[发布检查](development.zh-CN.md#ci-与发布检查)。
 

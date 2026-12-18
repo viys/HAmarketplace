@@ -76,15 +76,15 @@ python -B -m unittest discover -s tools/catalog/tests
 
 Local generation reads the working tree. When GitHub cannot be reached, third-party card entries stay in the catalog and their download URL and version stay empty. This command does not publish Pages files. Its Blueprint and official SONOFF Dashboard links use the repository ref, and its Quirk links use the upstream pin.
 
-Production and preview publish different addresses. The version stays in the catalog entry and is not part of the path. The `extensions-vX.Y.Z` tag copies the accepted snapshot to fixed paths beside `catalog.json`:
+Production and preview publish different addresses. The version stays in the catalog entry and is not part of the path. Production copies the selected files to fixed paths beside `catalog.json`:
 
 - `blueprints/automation/sonoff/<id>.yaml`
 - `dashboard/sonoff/<file>.js`
 - `quirks/<id>/quirk.py`
 
-A push to `master` updates `preview/catalog.json` only and does not copy those files. Preview Blueprint links use `blob/master` in this repository. Preview official SONOFF Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
+Preview updates `preview/catalog.json` after master CI succeeds and does not copy those files. Preview Blueprint links use `blob/master` in this repository. Preview official SONOFF Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
 
-When the published catalog already has the same version, production compares the sha256 recorded for that version. Identical content does not need another publish. Different content fails and leaves the file in place. A higher version replaces the file at the same path. Preview does not compare production files.
+Verify new resources on a GitLab branch before merging. After master CI succeeds, Preview follows master. Production publishes new IDs and higher numeric versions independently. Equal or lower versions retain their live files, metadata and device links. Downgrades generate warnings. Removing a declaration and its references retires the resource and its hosted file. Renaming an ID removes the old one and adds the new one. Upstream cards use the latest valid Release observed during the run. Keep existing entries on network failures or incomparable legacy tags. A valid release can fill an empty entry. If the published tag is listed in `blocked_tags` and no upgrade is available, clear its version and download URL while retaining device links. Check the publication log for each decision.
 
 ## Panel
 
@@ -153,7 +153,7 @@ npm --prefix frontend test
 
 Hub Python tests need an environment that can import Home Assistant and ZHA. Browser tests need Playwright Chromium. `pwsh -File tests/ha/run-quirk-restart.ps1` covers Quirk install across a restart and needs Docker plus the image pinned by the script. `pwsh -File tests/ha/run-dashboard-cards.ps1` still reads removed fixture paths, so do not treat either mode as a passing entry point until those fixtures are migrated.
 
-`.github/workflows/` publishes two independent tags. `vX.Y.Z` publishes the Hub package already built for that commit. `extensions-vX.Y.Z` publishes the extensions production site from that commit's accepted snapshot. A push to `master` updates the preview site only. Both tags must already point at the current `master` tip and do not move a branch. Pages keeps a deployment that GitHub has accepted, then checks the live files and waits for the site to become readable. The production and preview addresses, and the same-version file check, are defined under Catalog. Run the local checks above when those workflows have not run.
+Only Hub uses a release tag. `vX.Y.Z` must point at the current master tip and publishes the package already built for that commit. Pages verifies each deployment and can restore the previous snapshot. See Catalog for resource selection. Run the local checks above when CI has not run.
 
 CI also runs the Hub Python suite in an isolated HA image and the panel type, lint and Chromium checks. Manual acceptance requires the latest successful master CI result for the current tip. Pages and Hub releases use separate queues. Verify restores and keep the failed run visible. See [publication checks](docs/development.md#ci-and-publication-checks).
 

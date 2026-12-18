@@ -1,6 +1,6 @@
-"""Validate a Hub or Extensions tag that already points at the current master tip.
+"""Validate a Hub tag that already points at the current master tip.
 
-vX.Y.Z publishes Hub. extensions-vX.Y.Z publishes Extensions. Neither tag moves a branch.
+vX.Y.Z publishes Hub without moving a branch.
 """
 
 import argparse
@@ -12,7 +12,6 @@ import sys
 
 
 HUB_TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
-EXTENSIONS_TAG = re.compile(r"extensions-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 
 
 def git(repository, *arguments, check=True):
@@ -29,13 +28,12 @@ def git(repository, *arguments, check=True):
 def release_plan(repository, tag, candidate, expected_master=None):
     """Accept one stable tag only when it still names the current master commit."""
     hub = HUB_TAG.fullmatch(tag)
-    extensions = EXTENSIONS_TAG.fullmatch(tag)
-    if hub is None and extensions is None:
-        raise ValueError("Use a stable version tag such as v1.2.3 or extensions-v1.2.3.")
+    if hub is None:
+        raise ValueError("Use a stable version tag such as v1.2.3.")
     if not re.fullmatch(r"[0-9a-f]{40}", candidate):
         raise ValueError("The candidate must be a full commit SHA.")
-    product = "hub" if hub is not None else "extensions"
-    version = ".".join((hub or extensions).groups())
+    product = "hub"
+    version = ".".join(hub.groups())
     git(repository, "fetch", "--no-tags", "origin",
         "refs/heads/master:refs/remotes/origin/master")
     master = git(repository, "rev-parse", "refs/remotes/origin/master").stdout.strip()
@@ -59,7 +57,7 @@ def main(argv=None):
     parser.add_argument("--expected-master")
     parser.add_argument("--repository", type=Path, default=Path.cwd())
     parser.add_argument("--github-output", type=Path)
-    parser.add_argument("--require-product", choices=("hub", "extensions"))
+    parser.add_argument("--require-product", choices=("hub",))
     parser.add_argument("--push", action="store_true")
     args = parser.parse_args(argv)
     try:
