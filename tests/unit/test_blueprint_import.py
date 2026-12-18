@@ -147,6 +147,18 @@ class FixtureRegistry:
 class NativePathTests(unittest.TestCase):
     """Map each catalog import URL to the file Home Assistant stores."""
 
+    def test_local_source_url(self):
+        """Allow only an explicit package to resolve the native HTTP folder."""
+        # Re-import uses the same path across package generations.
+        url = "http://127.0.0.1:18123/local/sonoff_device_hub/blueprints/demo.yaml"
+        secure = "https://hub.internal:8443/local/sonoff_device_hub/blueprints/demo.yaml"
+        self.assertIsNone(native_blueprint_path(url))
+        self.assertIsNone(native_blueprint_path(secure))
+        self.assertEqual(native_blueprint_path(url, package=True), "127.0.0.1/demo.yaml")
+        self.assertEqual(native_blueprint_path(secure, package=True), "hub.internal/demo.yaml")
+        self.assertEqual(native_blueprint_path(url, package=True), native_blueprint_path(url + "?v=2", package=True))
+        self.assertIsNone(native_blueprint_path("http://other/demo.yaml", package=True))
+
     def test_catalog_urls_select_their_own_folders(self):
         stem = "door_window_link_tp_wgzba.yaml"
         cases = {

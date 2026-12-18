@@ -50,6 +50,7 @@ class ReviewedQuirk:
     size: int
     artifact: bytes
     target: QuirkTarget
+    package_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,8 @@ def _fingerprint(target: QuirkTarget) -> str:
         [endpoint.id, endpoint.profile_id, endpoint.device_type, sorted(endpoint.input_clusters),
          sorted(endpoint.output_clusters)] for endpoint in target.endpoints
     ]]
+    if len(target.registrations) > 1:
+        fields.append(sorted(target.registrations))
     return sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -175,7 +178,10 @@ def _valid_state(state: object) -> bool:
     return (
         before is not None and after is not None and before["device_id"] == after["device_id"]
         and before["directory"] == after["directory"] and before["fingerprint"] == after["fingerprint"]
-        and _installed_semver(before) != _installed_semver(after)
+        and (
+            _installed_semver(before) != _installed_semver(after)
+            or before["digest"] != after["digest"]
+        )
     )
 
 
@@ -373,7 +379,7 @@ class QuirkLifecycle:
             installed_version = _filename_version(before, plan.extension_id)
             if installed_version is None:
                 raise QuirkPreflightError("ownership_conflict")
-            if not quirk_update_available(installed_version, artifact_version):
+            if not (candidate.package_digest and installed_version == artifact_version) and not quirk_update_available(installed_version, artifact_version):
                 raise QuirkPreflightError("no_update")
         if not global_install:
             candidate.target.verify(plan.observation.target)
@@ -382,7 +388,7 @@ class QuirkLifecycle:
         target_file = QuirkFile(
             Path(plan.observation.directory), plan.extension_id, candidate.artifact_digest, version=artifact_version,
         )
-        if target_file.read() is not None:
+        if (old is None or old.path != target_file.path) and target_file.read() is not None:
             raise QuirkPreflightError("ownership_conflict")
         # Planning only inspects the filesystem. Only an approved matching plan can move a user file.
         backup = plan_custom_quirk_backup(
@@ -465,6 +471,9 @@ class QuirkLifecycle:
         """Publish the approved module before disabling a confirmed conflicting user file."""
         if after is not None:
             target = QuirkLifecycle._owned_file(extension_id, after)
+            if before and before["version"] == after["version"]:
+                target.publish(b64decode(after["bytes"], validate=True), replacing=before["digest"])
+                return
             target.publish(b64decode(after["bytes"], validate=True))
         try:
             if before is not None:
@@ -592,6 +601,10 @@ class QuirkLifecycle:
     @staticmethod
     def _restore(extension_id: str, before: dict | None, after: dict | None, remove_confirmed: bool) -> None:
         """Reconcile only known files and never adopt a possible concurrent creation."""
+        if before and after and before["version"] == after["version"]:
+            source = QuirkLifecycle._owned_file(extension_id, before)
+            source.publish(b64decode(before["bytes"], validate=True), replacing=after["digest"])
+            return
         if after is not None:
             target = QuirkLifecycle._owned_file(extension_id, after)
             if target.read() is not None:

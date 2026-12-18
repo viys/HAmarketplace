@@ -155,7 +155,10 @@ def plan_custom_quirk_backup(directory: Path, target: QuirkTarget, candidate: by
             if is_hub_owned_quirk_filename(name):
                 continue
             models = custom_quirk_models(tree)
-            if identity in models:
+            if models.intersection(target.registrations or {identity}):
+                # A single backup cannot safely replace a multi-model registration.
+                if len(target.registrations) > 1:
+                    raise QuirkPreflightError("custom_quirk_conflict")
                 # Backup only stores a root basename, so package layouts stay unresolved conflicts.
                 if folder != root or name == "__init__.py":
                     raise QuirkPreflightError("custom_quirk_conflict")

@@ -29,6 +29,21 @@ python tools/package/package_local.py
 
 将 ZIP 内容解压到隔离 HA 配置目录下的 `custom_components/sonoff_device_hub/`，确认其中包含 `manifest.json` 和 `frontend/panel.js`。重启 HA，添加 **Sonoff Device Hub** 集成，再用管理员账户打开侧边栏面板。若面板加载失败，优先核对 HA 日志和实际安装目录中的构建文件。 [打包脚本](../../tools/package/package_local.py) · [安装说明](README.zh-CN.md)
 
+### 构建本地扩展源
+
+在仓库根目录运行。第一条命令打包全部声明资源。运行第二条前，将已编辑的脚本放在示例位置或替换为实际路径。
+
+```sh
+python -m tools.package.package_extensions
+python -m tools.package.package_extensions --quirk snzb-02dr2-quirk=build/local-extensions/snzb02dr2.py
+```
+
+将 `build/local-extensions/` 下的 ZIP 用作 Hub 来源，与集成安装包分开使用。命令会打印各项固定提交或覆盖路径。其余固定提交和第三方 Release 仍需联网访问 GitHub。打包后安装所需文件均在 ZIP 内。请仅分享有权分发的资源。
+
+同目录的 `catalog.json` 与最后一次成功打包一致。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。正式与预览各自在目录内容变化时更新时间。先升级 Hub 读取端，再发布新字段。旧版严格校验会拒绝该字段，新版可读缺少时间的旧目录。
+
+管理员在 **More actions → Catalog source → Local ZIP** 上传这个 ZIP。上传只生成预览，不会安装扩展。确认后，只有蓝图 YAML 会公开到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`，Home Assistant 以 `/local/sonoff_device_hub/blueprints/<id>.yaml` 提供该文件，访问不需要登录。Quirk 和 Dashboard 文件留在 Hub 私有目录。导入地址是实例的内部地址加上该路径，例如 `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant，再重新上传 ZIP。切换到 Official、Custom URL 或 Paste JSON 会删除这些公开副本。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。Paste JSON 会拒绝资源地址是包内相对路径的目录。
+
 ## 运行测试
 
 | 测试 | 运行方式和覆盖范围 |

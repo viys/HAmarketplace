@@ -29,6 +29,21 @@ The script builds the panel, reads the version from [`manifest.json`](../custom_
 
 Extract the ZIP into `custom_components/sonoff_device_hub/` under an isolated Home Assistant configuration directory, and confirm that it contains `manifest.json` and `frontend/panel.js`. Restart Home Assistant, add the **Sonoff Device Hub** integration, and open the sidebar panel with an administrator account. If the panel fails to load, check the Home Assistant log and the built files in the installed directory first. [Package script](../tools/package/package_local.py) · [Installation](../README.md)
 
+### Build a local extension source
+
+Run from the repository root. The first command packages all declared resources. For the second, put your edited script at the example path or substitute its path.
+
+```sh
+python -m tools.package.package_extensions
+python -m tools.package.package_extensions --quirk snzb-02dr2-quirk=build/local-extensions/snzb02dr2.py
+```
+
+Use the ZIP under `build/local-extensions/` as a Hub source. Keep the integration installer separate. The command prints each pin or override. It needs GitHub for remaining pins and third-party releases. After packaging, all installation files are in the ZIP. Share only resources you can redistribute.
+
+The companion `catalog.json` matches the latest successful ZIP. Each local generation sets `built_at` in UTC, e.g. `2026-12-18T07:30:42Z` gives `sonoff-extensions-local-20261218T073042Z.zip`. Same-second collisions add `-1`, `-2`, etc. Production and preview each retain their previous timestamp until catalog content changes. Upgrade Hub readers before publishing the field. Older strict readers reject it. New readers accept older catalogs without it.
+
+An administrator installs that ZIP from **More actions → Catalog source → Local ZIP**. The upload is previewed first and does not install extensions. Confirming it publishes only the blueprint YAML to `config/www/sonoff_device_hub/blueprints/<id>.yaml`, which Home Assistant serves at `/local/sonoff_device_hub/blueprints/<id>.yaml` without a sign-in. Quirk and Dashboard files stay in the Hub private directory. The import address is the instance’s internal URL plus that path, for example `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`. The first time `www` is created, restart Home Assistant and upload the ZIP again if the static file cannot be read. Switching to Official, Custom URL, or Paste JSON removes those public copies. Installed blueprints, quirks, and cards remain. Close any open blueprint import dialog and open it again from the Hub; the old dialog can still show the previous preview. Paste JSON still rejects a catalog whose resource addresses are package-relative paths.
+
 ## Run tests
 
 | Test | How to run it and what it covers |

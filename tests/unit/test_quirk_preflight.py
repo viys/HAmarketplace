@@ -15,7 +15,7 @@ from custom_components.sonoff_device_hub.quirks.quirk_ha import (
 )
 from custom_components.sonoff_device_hub.quirks.quirk_preflight import (
     EndpointEvidence, QuirkPreflightError, QuirkTarget,
-    configured_directory, verify_reviewed_quirk,
+    catalog_quirk_target, configured_directory, verify_reviewed_quirk,
 )
 from zigpy.zcl.clusters.general import Ota
 from zigpy.device import ZigbeeDevice
@@ -32,6 +32,26 @@ TARGET = QuirkTarget(
 
 class QuirkPreflightTests(unittest.TestCase):
     """Keep the compatibility decision exact and the source review separate."""
+
+    def test_multi_model_registration(self):
+        """Include both builders and their extra models in approval and conflict checks."""
+        # Match the two registration chains used by swv1c.
+        raw = (b'QuirkBuilder("SONOFF","SWV-ZFU").also_applies_to("SONOFF","SWV-ZFE")\n'
+               b'QuirkBuilder("SONOFF","SWV-ZNU").also_applies_to("SONOFF","SWV-ZNE")\n')
+        expected = {("SONOFF", "SWV-" + suffix) for suffix in ("ZFU", "ZFE", "ZNU", "ZNE")}
+        target = catalog_quirk_target(raw, expected)
+        self.assertEqual(target.registrations, expected)
+        with self.assertRaisesRegex(QuirkPreflightError, "unsafe_quirk"):
+            catalog_quirk_target(raw.replace(b'"SWV-ZNE"', b'model'))
+        with self.assertRaisesRegex(QuirkPreflightError, "incompatible_device"):
+            catalog_quirk_target(raw, expected | {("SONOFF", "missing")})
+        with self.assertRaises(QuirkPreflightError):
+            verify_reviewed_quirk(raw, size=len(raw), artifact_digest="0"*64, reviewed_digest="0"*64, target=target)
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / "custom.py").write_bytes(b'QuirkBuilder("SONOFF","SWV-ZNE")')
+            with self.assertRaisesRegex(QuirkPreflightError, "custom_quirk_conflict"):
+                plan_custom_quirk_backup(root, target, raw)
 
     def test_configured_directory(self):
         """Accept only a real explicitly configured directory."""

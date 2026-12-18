@@ -42,6 +42,7 @@ class QuirkTarget:
     model: str
     firmware: frozenset[int]
     endpoints: tuple[EndpointEvidence, ...]
+    registrations: frozenset[tuple[str, str]] = frozenset()
 
     def verify(self, observed: "QuirkTarget") -> None:
         """Block writes when any hardware or firmware evidence is missing or changed."""
@@ -103,35 +104,45 @@ def configured_directory(value: str | None) -> Path:
     return resolved
 
 
-def quirk_builder_identity(raw: bytes) -> tuple[str, str]:
-    """Read manufacturer/model from the single QuirkBuilder call in reviewed source."""
+def catalog_quirk_target(raw: bytes, expected: set[tuple[str, str]] | None = None) -> QuirkTarget:
+    """Read literal registrations without importing the reviewed module."""
     try:
         parsed = ast.parse(raw.decode("utf-8"))
     except (SyntaxError, UnicodeError, RecursionError, ValueError):
         raise QuirkPreflightError("unsafe_quirk") from None
-    builders = [
-        node for node in ast.walk(parsed)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "QuirkBuilder"
-    ]
-    if (
-        len(builders) != 1 or len(builders[0].args) != 2
-        or any(not isinstance(arg, ast.Constant) for arg in builders[0].args)
-    ):
+    builders = []
+    identities = set()
+    for node in ast.walk(parsed):
+        if not isinstance(node, ast.Call):
+            continue
+        direct = isinstance(node.func, ast.Name) and node.func.id == "QuirkBuilder"
+        if not direct and not (isinstance(node.func, ast.Attribute)
+                               and node.func.attr in {"also_applies_to", "applies_to"}):
+            continue
+        pair = _declared_pair(*node.args) if len(node.args) == 2 and not node.keywords else None
+        if not pair or not all(pair):
+            raise QuirkPreflightError("unsafe_quirk")
+        if direct:
+            builders.append((node.lineno, pair))
+        else:
+            # Only trust aliases chained to a literal builder in this file.
+            root = node.func.value
+            while isinstance(root, ast.Call) and isinstance(root.func, ast.Attribute):
+                root = root.func.value
+            if not (isinstance(root, ast.Call) and isinstance(root.func, ast.Name)
+                    and root.func.id == "QuirkBuilder"):
+                raise QuirkPreflightError("unsafe_quirk")
+        identities.add(pair)
+    if not builders:
         raise QuirkPreflightError("unsafe_quirk")
-    manufacturer, model = (arg.value for arg in builders[0].args)
-    if not isinstance(manufacturer, str) or not isinstance(model, str) or not manufacturer or not model:
-        raise QuirkPreflightError("unsafe_quirk")
-    return manufacturer, model
-
-
-def catalog_quirk_target(raw: bytes) -> QuirkTarget:
-    """Model identity for global installs without live firmware/endpoint evidence."""
-    manufacturer, model = quirk_builder_identity(raw)
-    return QuirkTarget(manufacturer, model, frozenset(), ())
+    if expected is not None and (not expected or not expected <= identities):
+        raise QuirkPreflightError("incompatible_device")
+    manufacturer, model = min(builders)[1]
+    return QuirkTarget(manufacturer, model, frozenset(), (), frozenset(identities))
 
 
 def verify_reviewed_quirk(raw: bytes, *, size: int, artifact_digest: str, reviewed_digest: str, target: QuirkTarget) -> None:
-    """Check exact approved bytes and a single fixed QuirkBuilder declaration."""
+    """Check exact approved bytes and the complete reviewed registration set."""
     if (
         not _SHA256.fullmatch(artifact_digest) or not _SHA256.fullmatch(reviewed_digest)
         or not compare_digest(artifact_digest, reviewed_digest)
@@ -141,8 +152,8 @@ def verify_reviewed_quirk(raw: bytes, *, size: int, artifact_digest: str, review
         raise QuirkPreflightError("size_mismatch")
     if not compare_digest(sha256(raw).hexdigest(), reviewed_digest):
         raise QuirkPreflightError("hash_mismatch")
-    manufacturer, model = quirk_builder_identity(raw)
-    if (manufacturer, model) != (target.manufacturer, target.model):
+    reviewed = catalog_quirk_target(raw)
+    if reviewed.registrations != (target.registrations or {(target.manufacturer, target.model)}):
         raise QuirkPreflightError("incompatible_device")
 
 
@@ -167,7 +178,7 @@ def custom_quirk_models(tree: ast.Module) -> set[tuple[str, str]]:
                 node.func.id if isinstance(node.func, ast.Name)
                 else node.func.attr if isinstance(node.func, ast.Attribute) else ""
             )
-            if name not in builders and not name.endswith("QuirkBuilder") and name != "applies_to":
+            if name not in builders and not name.endswith("QuirkBuilder") and name not in {"applies_to", "also_applies_to"}:
                 continue
             values = {key.arg: key.value for key in node.keywords}
             pair = _declared_pair(

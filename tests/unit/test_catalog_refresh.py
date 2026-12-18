@@ -250,11 +250,13 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registry.catalog.raw.decode(), raw)
 
     async def test_public_resolver_rejects_private_results(self):
-        """Reject a public-looking hostname before connecting to a private result."""
+        """Reject a private result, and allow the fake-IP range used by local proxies."""
         resolver = PublicResolver()
         with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "192.168.1.1"}]):
             with self.assertRaisesRegex(OSError, "non-public address"):
                 await resolver.resolve("example.com")
+        with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "198.18.0.164"}]):
+            self.assertEqual((await resolver.resolve("pages.example"))[0]["host"], "198.18.0.164")
 
     async def test_catalog_links_project_updates_by_id(self):
         """Render device bindings and update flags by stable id."""

@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.sonoff_device_hub.cards.card_asset import (
-    CardError, asset_url, fetch_release, resolve_candidate, write_asset,
+    CardError, asset_url, fetch_release, owned_file, resolve_candidate, write_asset,
 )
 from custom_components.sonoff_device_hub.cards.dashboard_cards import DashboardCards
 
@@ -56,6 +56,24 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.resolve_live.return_value = _candidate(RAW, "v1")
         self.resolve = AsyncMock(return_value=CARD)
+
+    async def test_package_install_and_reinstall(self):
+        """Use a new content URL for changed private bytes of the same version."""
+        from custom_components.sonoff_device_hub.cards.dashboard_cards import card_selection
+        from custom_components.sonoff_device_hub.catalog.local_package import Package
+        # Exercise the real resolver with a disabled HTTP client.
+        self.resolve_live.side_effect = resolve_candidate
+        for group, raw in (("sonoff", RAW), ("upstream", NEXT)):
+            key = f"dashboard/{group}/test-card.js"
+            digest = sha256(raw).hexdigest()
+            package = Package(digest, b"", {}, {key: raw}, {key: digest})
+            card = {**CARD, "package": package, "download_url": key, "version": "1.0.0"}
+            with patch("custom_components.sonoff_device_hub.cards.card_asset.ClientSession", side_effect=AssertionError):
+                await self.cards.async_change(CARD["id"], AsyncMock(return_value=card), selection=card_selection(card))
+            row, = self.collection.async_items()
+            self.assertIn(digest, row["url"])
+            self.assertEqual(owned_file(self.cards.root, row["url"]).read_bytes(), raw)
+            self.assertFalse((await self.cards.async_list([card]))[0]["update_available"])
 
     async def test_shared_installation_update_and_remove(self):
         """Register once, preserve one resource through update, then uninstall."""

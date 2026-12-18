@@ -47,8 +47,15 @@ Choose a source under **More actions → Catalog source**.
 | **Official** | Use the default published catalog. Select **Refresh catalog** to check again. |
 | **Custom URL** | Use a public HTTPS catalog URL. This suits a test catalog that Home Assistant can reach. |
 | **Paste JSON** | Paste generated catalog content to preview it. Paste new content here to update that preview. |
+| **Local ZIP** | Upload an extension ZIP built from the working tree. Use this to test resources on an isolated Home Assistant instance without publishing them. |
 
-Save the source with **Validate and save**. To install extensions from a source other than the official catalog, save and review the content first, then open the settings, select **Allow installation from this source**, and save. Confirm again after changing the source, URL, or pasted content. Home Assistant must still be able to reach the extension addresses in the catalog.
+Save Official, Custom URL, or Paste JSON with **Validate and save**. To install extensions from a custom URL or pasted catalog, save and review the content first, then open the settings, select **Allow installation from this source**, and save. Confirm again after changing the source, URL, or pasted content. Those catalogs still need Home Assistant to reach each extension address. A pasted catalog that contains package file paths is rejected; upload that file with **Local ZIP**.
+
+For **Local ZIP**, choose the ZIP and read the preview. It shows the package build time in UTC, the resource counts, and the warning that blueprint YAML becomes public and that Python and JavaScript can run after installation. **Activate package** only switches the catalog. It does not install extensions. The panel then shows that build time and a separate import time, also in UTC. Times are not used to decide which package is active.
+
+Install or reinstall each Quirk and Dashboard card from the device or model page. The same version can be installed again when the package contents changed; Hub does not treat that as a newer version. Quirk installation asks you to restart Home Assistant so ZHA loads the file. Blueprint import opens Home Assistant’s own import dialog. If the dialog was already open, close it and open it again after a package replacement so the preview matches the current YAML.
+
+If activation says the static files cannot be read, restart Home Assistant after `www` is created and upload the ZIP again. A failed upload or a failed replacement leaves the previous usable package in place. If the saved package is missing after a restart, the panel says so and still lets you upload again or choose another source. Switching away from **Local ZIP** removes the public blueprint copies. Files already installed in Home Assistant stay. The old local import links stop working.
 
 ## Diagnose common problems
 

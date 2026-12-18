@@ -170,7 +170,7 @@ class QuirkFile:
             if directory is not None:
                 os.close(directory)
 
-    def _read(self, directory: int) -> bytes | None:
+    def _read(self, directory: int, expected: str | None = None) -> bytes | None:
         """Reject special files and read only exact known bytes."""
         try:
             descriptor = os.open(self.filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
@@ -180,7 +180,7 @@ class QuirkFile:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise QuirkPreflightError("ownership_conflict")
             data = stream.read(MAX_QUIRK_BYTES + 1)
-        if not data or len(data) > MAX_QUIRK_BYTES or sha256(data).hexdigest() != self.digest:
+        if not data or len(data) > MAX_QUIRK_BYTES or sha256(data).hexdigest() != (expected or self.digest):
             raise QuirkPreflightError("ownership_conflict")
         return data
 
@@ -189,8 +189,8 @@ class QuirkFile:
         with self._open_directory() as directory:
             return self._read(directory)
 
-    def publish(self, data: bytes) -> None:
-        """Expose verified bytes to native ZHA without overwriting an existing module."""
+    def publish(self, data: bytes, *, replacing: str | None = None) -> None:
+        """Publish verified bytes, replacing only a matching managed version on explicit reinstall."""
         if not data or len(data) > MAX_QUIRK_BYTES or sha256(data).hexdigest() != self.digest:
             raise QuirkPreflightError("hash_mismatch")
         self.directory = ensure_quirks_directory(self.directory)
@@ -203,11 +203,19 @@ class QuirkFile:
                     stream.flush()
                     os.fsync(stream.fileno())
                 try:
-                    os.link(name, self.filename, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+                    if replacing:
+                        # Compare against journal ownership immediately before replacing this version.
+                        if self._read(directory, replacing) is None:
+                            raise QuirkPreflightError("ownership_conflict")
+                        os.replace(name, self.filename, src_dir_fd=directory, dst_dir_fd=directory)
+                        name = None
+                    else:
+                        os.link(name, self.filename, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
                 except FileExistsError:
                     raise QuirkPreflightError("ownership_conflict") from None
             finally:
-                os.unlink(name, dir_fd=directory)
+                if name:
+                    os.unlink(name, dir_fd=directory)
             os.fsync(directory)
 
     def retire(self) -> None:

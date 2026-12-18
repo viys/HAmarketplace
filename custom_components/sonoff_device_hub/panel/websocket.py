@@ -1,6 +1,12 @@
 """Strict, authenticated and read-only C1 WebSocket operations."""
 
+import asyncio
 from hashlib import sha256
+from time import monotonic
+from aiohttp import web
+from homeassistant.components import http
+from uuid import uuid4
+from ..catalog.local_package import MAX_UPLOAD, check_static, parse_package
 import hmac
 import json
 from uuid import UUID
@@ -85,6 +91,47 @@ def _page(runtime: Runtime, items: list[dict], msg: dict, inventory: str, catalo
     }
 
 
+class PackageUploadView(http.HomeAssistantView):
+    """Stage one short-lived ZIP preview without executing or publishing any member."""
+
+    url = "/api/sonoff_device_hub/package"
+    name = "api:sonoff_device_hub:package"
+
+    @http.require_admin
+    async def post(self, request: web.Request) -> web.Response:
+        """Stream a bounded upload and bind confirmation to the current administrator."""
+        hass = request.app[http.KEY_HASS]
+        runtime = active_runtime(hass)
+        if runtime is None or runtime.registry.uploading:
+            return web.Response(status=409)
+        registry = runtime.registry
+        registry.uploading = True
+        generation = registry.source_generation
+        try:
+            async with asyncio.timeout(120):
+                buffer = bytearray()
+                async for chunk in request.content.iter_chunked(65536):
+                    if len(buffer) + len(chunk) > MAX_UPLOAD:
+                        return web.Response(status=413)
+                    buffer.extend(chunk)
+                blob = bytes(buffer)
+                package = await hass.async_add_executor_job(parse_package, blob)
+            if active_runtime(hass) is not runtime or generation != registry.source_generation:
+                return web.Response(status=409)
+            # A later upload invalidates the old token, even for the same bytes.
+            token = uuid4().hex
+            registry.preview = (request[http.KEY_HASS_USER].id, token, generation, monotonic() + 900, package, blob)
+            asyncio.get_running_loop().call_later(900, registry.cancel_preview, token)
+            return web.json_response({
+                "token": token, "digest": package.digest, "built_at": package.data.get("built_at"),
+                **{kind: len(package.data[kind]) for kind in ("blueprints", "quirks", "dashboard")},
+            })
+        except (CatalogError, TimeoutError, OSError):
+            return web.Response(status=400)
+        finally:
+            registry.uploading = False
+
+
 async def _handle(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict,
 ) -> None:
@@ -108,10 +155,28 @@ async def _handle(
             "mode": registry.mode or "official", "url": registry.url,
             "pasted": registry.remembered_pasted(), "allow_install": registry.allow_install,
         }
+    elif suffix == "cancel_package":
+        runtime.registry.cancel_preview(msg["token"], connection.user.id)
+        reply = {"success": True}
+    elif suffix == "package_blueprint":
+        package = runtime.registry.package
+        try:
+            if package is None or package.digest != msg["digest"]:
+                raise CatalogError("package_expired")
+            reply = {"url": await check_static(hass, package, msg["extension_id"])}
+        except CatalogError as error:
+            connection.send_error(message_id, str(error), "Check Home Assistant internal address and /local/")
+            return
     elif suffix == "set_catalog_source":
         registry = runtime.registry
         try:
-            await registry.async_select(msg["mode"], msg.get("url", "").strip(), msg.get("pasted"), msg.get("allow_install", False))
+            if msg["mode"] == "package":
+                if msg.get("token"):
+                    await registry.async_activate(connection.user.id, msg["token"])
+                else:
+                    await registry.async_reuse()
+            else:
+                await registry.async_select(msg["mode"], msg.get("url", "").strip(), msg.get("pasted"), msg.get("allow_install", False))
         except (CatalogError, OSError) as error:
             code = str(error) if isinstance(error, CatalogError) else "cache_write"
             connection.send_error(message_id, code, "Catalog source could not be saved")
@@ -120,6 +185,9 @@ async def _handle(
         options = {key: value for key, value in entry.options.items() if key not in {CONF_CATALOG_FILE, CONF_CATALOG_LOCAL_DIGEST}}
         options.update(registry.source_options())
         hass.config_entries.async_update_entry(entry, options=options)
+        runtime.reviewed_quirks.clear()
+        if registry.package:
+            await runtime.async_refresh_extension_updates()
         reply = registry.status()
     elif suffix == "refresh_catalog":
         reply = await runtime.registry.async_refresh(manual=True)
@@ -356,8 +424,11 @@ def register_commands(hass: HomeAssistant) -> None:
         "get_status": {},
         "get_catalog_status": {},
         "get_catalog_source": {},
+        "cancel_package": {"token": _OPERATION},
+        "package_blueprint": {"extension_id": _EXTENSION, "digest": _DIGEST},
         "set_catalog_source": {
-            "mode": probatio.All(str, probatio.Match(r"^(official|custom|local)\Z")),
+            "mode": probatio.All(str, probatio.Match(r"^(official|custom|local|package)\Z")),
+            probatio.Optional("token"): _OPERATION,
             probatio.Optional("url"): probatio.All(str, probatio.Length(max=2048)),
             probatio.Optional("pasted"): probatio.All(str, probatio.Length(max=MAX_BODY)),
             probatio.Optional("allow_install"): bool,
@@ -405,7 +476,14 @@ def register_commands(hass: HomeAssistant) -> None:
         except probatio.Invalid:
             connection.send_error(msg["id"], "invalid_format", "Invalid Sonoff Device Hub request")
             return
-        await _handle(hass, connection, validated)
+        runtime = active_runtime(hass)
+        if runtime and msg["type"].split("/", 1)[1] in {
+            "set_catalog_source", "approve_quirk", "install_dashboard_card", "package_blueprint",
+        }:
+            async with runtime.registry.mutation_lock:
+                await _handle(hass, connection, validated)
+        else:
+            await _handle(hass, connection, validated)
 
     # HA validates its native envelope. Validate our command fields after HA
     # authorization because its automatic command errors log rejected values.

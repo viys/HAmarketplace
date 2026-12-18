@@ -11,7 +11,10 @@ import {
 import { labelsFor, type Label } from "./strings";
 
 type Page = "list" | "detail" | "cards" | "catalog" | "source";
-type SourceMode = "official" | "custom" | "local";
+type SourceMode = "official" | "custom" | "local" | "package";
+type PackagePreview = {
+  token: string; digest: string; built_at?: string; blueprints: number; quirks: number; dashboard: number;
+};
 type Show = "loading" | "ready" | "reconnecting" | "error";
 
 /** Cold start: the websocket is up before this config entry exists. */
@@ -44,18 +47,23 @@ class DeviceHubPanel extends LitElement {
     quirk: { state: true }, quirkPlan: { state: true }, quirkWorking: { state: true }, quirkError: { state: true },
     detailLoading: { state: true },
     cards: { state: true }, cardEntity: { state: true }, cardBusy: { state: true },
+    packagePreview: { state: true },
     sourceMode: { state: true }, sourceUrl: { state: true }, sourceText: { state: true },
-    sourceInstall: { state: true }, sourceBusy: { state: true },
+    sourceInstall: { state: true }, sourceBusy: { state: true }, sourceSaving: { state: true },
     sourceSavedUrl: { state: true }, sourceSavedText: { state: true },
+    sourceSavedInstall: { state: true },
   };
 
+  declare private packagePreview?: PackagePreview;
   declare private sourceMode: SourceMode;
   declare private sourceUrl: string;
   declare private sourceSavedUrl: string;
   declare private sourceText: string;
   declare private sourceSavedText: string;
   declare private sourceInstall: boolean;
+  declare private sourceSavedInstall: boolean;
   declare private sourceBusy: boolean;
+  declare private sourceSaving: boolean;
 
   static styles = css`
     :host {
@@ -157,7 +165,19 @@ class DeviceHubPanel extends LitElement {
       cursor: pointer;
     }
     button:hover:not(:disabled) { border-color: var(--hub-accent); }
-    button:disabled { opacity: 0.6; cursor: wait; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.primary:disabled {
+      background: var(--hub-surface);
+      color: var(--hub-secondary);
+      border-color: var(--hub-edge);
+    }
+    button.primary.is-saving:disabled {
+      opacity: 1;
+      cursor: progress;
+      background: var(--hub-accent);
+      color: var(--text-primary-color, #fff);
+      border-color: var(--hub-accent);
+    }
     button:focus-visible, input:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
     button.primary {
       background: var(--hub-accent);
@@ -192,12 +212,13 @@ class DeviceHubPanel extends LitElement {
       gap: 1.25rem;
       width: min(100%, 44rem);
       margin-top: 0.35rem;
+      container-type: inline-size;
     }
     .catalog-source fieldset { margin: 0; padding: 0; border: 0; }
     .catalog-source legend { padding: 0; margin-bottom: 0.45rem; color: var(--hub-secondary); }
     .source-choices {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       border: 1px solid var(--hub-edge);
       border-radius: 0.45rem;
       overflow: hidden;
@@ -215,8 +236,18 @@ class DeviceHubPanel extends LitElement {
       border-radius: 0;
       background: transparent;
       cursor: pointer;
+      text-align: center;
     }
     .source-choices label + label { box-shadow: inset 1px 0 0 var(--hub-edge); }
+    @container (max-width: 36rem) {
+      .source-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .source-choices label + label { box-shadow: none; }
+      .source-choices label:nth-child(2n) { box-shadow: inset 1px 0 0 var(--hub-edge); }
+      .source-choices label:nth-child(n + 3) { box-shadow: inset 0 1px 0 var(--hub-edge); }
+      .source-choices label:nth-child(4) {
+        box-shadow: inset 1px 0 0 var(--hub-edge), inset 0 1px 0 var(--hub-edge);
+      }
+    }
     .source-choices input { margin: 0; border-radius: 50%; accent-color: var(--hub-accent); }
     .source-choices label:has(input:checked) {
       background: var(--hub-accent);
@@ -247,6 +278,7 @@ class DeviceHubPanel extends LitElement {
     .catalog-source input[type="url"] { min-height: 2.75rem; }
     .catalog-source textarea { min-height: 16rem; resize: vertical; line-height: 1.45; }
     .catalog-source textarea:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
+    .package-current { display: grid; gap: 0.2rem; }
 
     .search { margin-block: 1rem; }
     .search input {
@@ -426,7 +458,7 @@ class DeviceHubPanel extends LitElement {
     this.menuOpen = false;
     this.sourceMode = "official";
     this.sourceUrl = this.sourceSavedUrl = this.sourceText = this.sourceSavedText = "";
-    this.sourceInstall = this.sourceBusy = false;
+    this.sourceInstall = this.sourceSavedInstall = this.sourceBusy = this.sourceSaving = false;
     this.blueprintBusy = false;
     this.installed = [];
     this.quirkWorking = false;
@@ -608,7 +640,7 @@ class DeviceHubPanel extends LitElement {
       this.sourceMode = source.mode;
       this.sourceUrl = this.sourceSavedUrl = source.url;
       this.sourceText = this.sourceSavedText = source.pasted ?? "";
-      this.sourceInstall = source.allow_install;
+      this.sourceInstall = this.sourceSavedInstall = source.allow_install;
       this.announcement = undefined;
       this.page = "source";
     } catch {
@@ -616,35 +648,98 @@ class DeviceHubPanel extends LitElement {
     }
   };
 
+  /** Upload to the authenticated preview endpoint before showing the confirmation. */
+  private async previewZip(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file || !this.hass || this.sourceBusy) return;
+    this.discardPreview();
+    this.sourceBusy = true;
+    this.announcement = undefined;
+    try {
+      // The filename is never used to determine package identity.
+      const response = await this.hass.fetchWithAuth("/api/sonoff_device_hub/package", {
+        method: "POST", body: file, headers: { "Content-Type": "application/zip" },
+      });
+      if (!response.ok) throw new Error("upload");
+      this.packagePreview = await response.json();
+    } catch {
+      this.announcement = "packageInvalid";
+    } finally {
+      input.value = "";
+      this.sourceBusy = false;
+    }
+  }
+
+  /** Drop the administrator's uncommitted candidate when leaving the form. */
+  private discardPreview() {
+    const token = this.packagePreview?.token;
+    this.packagePreview = undefined;
+    // The server also expires abandoned previews.
+    if (token) void this.hass?.callWS({ type: "sonoff_device_hub/cancel_package", token }).catch(() => {});
+  }
+
   /** Save only after the backend validates and activates the selected source. */
   private saveCatalogSource = async (event: SubmitEvent) => {
     event.preventDefault();
     if (!this.hass || this.sourceBusy) return;
     this.sourceBusy = true;
+    this.sourceSaving = true;
     try {
       await this.hass.callWS({
         type: "sonoff_device_hub/set_catalog_source", mode: this.sourceMode,
+        ...(this.sourceMode === "package" && this.packagePreview?.token ? { token: this.packagePreview.token } : {}),
         ...(this.sourceMode === "custom" ? { url: this.sourceUrl } : {}),
         ...(this.sourceMode === "local" && this.sourceText !== this.sourceSavedText ? { pasted: this.sourceText } : {}),
         allow_install: this.sourceInstall,
       });
       if (this.sourceMode === "custom") this.sourceSavedUrl = this.sourceUrl;
       if (this.sourceMode === "local") this.sourceSavedText = this.sourceText;
+      this.sourceSavedInstall = this.sourceInstall;
       this.announcement = undefined;
       await this.load();
-    } catch {
-      this.announcement = "sourceSaveError";
+      this.packagePreview = undefined;
+    } catch (error) {
+      this.announcement = errorCode(error) === "package_static" ? "packageStatic"
+        : errorCode(error) === "package_expired" ? "packageExpired"
+        : errorCode(error) === "use_zip" ? "packageUseZip" : "sourceSaveError";
+      this.discardPreview();
     } finally {
+      this.sourceSaving = false;
       this.sourceBusy = false;
     }
   };
 
+  /** Restore the saved source. Leaving the page is the back link, not Cancel. */
+  private cancelSourceEdits() {
+    this.discardPreview();
+    const saved = this.catalog?.source_mode;
+    if (saved === "official" || saved === "custom" || saved === "local" || saved === "package") {
+      this.sourceMode = saved;
+    }
+    this.sourceUrl = this.sourceSavedUrl;
+    this.sourceText = this.sourceSavedText;
+    this.sourceInstall = this.sourceSavedInstall;
+  }
+
   /** Render mutually exclusive source choices and only the active input. */
   private renderCatalogSource() {
     const t = this.text;
-    const sameSource = this.sourceMode === this.catalog?.source_mode
+    const preview = this.packagePreview;
+    const catalog = this.catalog;
+    // Display the wire second unchanged regardless of browser timezone.
+    const utc = (value?: string | null) => value ? value.replace("T", " ").replace("Z", " UTC") : t.packageUnknown;
+    const sameSource = this.sourceMode === catalog?.source_mode
       && (this.sourceMode !== "local" || this.sourceText === this.sourceSavedText)
       && (this.sourceMode !== "custom" || this.sourceUrl === this.sourceSavedUrl);
+    const packageActive = sameSource && this.sourceMode === "package";
+    const savedMode = catalog?.source_mode;
+    const sourceDirty = !!preview || !sameSource || this.sourceInstall !== this.sourceSavedInstall;
+    const reusePackage = this.sourceMode === "package" && !preview && !packageActive && !!catalog?.package_digest;
+    const saveLabel = this.sourceMode === "package" ? (preview ? t.packageConfirm : t.sourceUsePackage)
+      : this.sourceMode !== savedMode ? {
+        official: t.sourceUseOfficial, custom: t.sourceUseCustom, local: t.sourceUseLocal,
+      }[this.sourceMode] : t.sourceSave;
     return html`
       <button type="button" class="link" ?disabled=${this.sourceBusy}
         @click=${() => this.backToDevices()}>← ${t.backToDevices}</button>
@@ -652,15 +747,31 @@ class DeviceHubPanel extends LitElement {
         <fieldset ?disabled=${this.sourceBusy}>
           <legend>${t.catalogSource}</legend>
           <div class="source-choices">
-            ${(["official", "custom", "local"] as const).map((mode) => html`
+            ${(["official", "custom", "local", "package"] as const).map((mode) => html`
               <label><input type="radio" name="catalog-source" .value=${mode}
                 .checked=${this.sourceMode === mode} @change=${() => {
+                  this.discardPreview();
                   this.sourceMode = mode;
-                  this.sourceInstall = false;
-                }}>${{ official: t.sourceOfficial, custom: t.sourceCustom, local: t.sourceLocal }[mode]}</label>
+                  this.sourceInstall = mode === savedMode ? this.sourceSavedInstall : false;
+                }}>${{ official: t.sourceOfficial, custom: t.sourceCustom, local: t.sourceLocal, package: t.sourcePackage }[mode]}</label>
             `)}
           </div>
         </fieldset>
+        ${this.sourceMode === "package" && (catalog?.package_digest || catalog?.imported_at) ? html`
+          <div class="package-current">
+            <div class="muted">${t.packageBuilt} · ${utc(catalog?.package_built_at ?? (catalog?.source_mode === "package" ? catalog?.built_at : null))}</div>
+            <div class="muted">${t.packageImported} · ${utc(catalog?.imported_at)}${catalog?.package_digest ? html` · ${catalog.package_digest.slice(0, 12)}` : ""}</div>
+            ${packageActive && !catalog?.package_digest ? html`<p role="alert">${t.packageMissing}</p>` : null}
+          </div>` : sameSource ? html`
+          <div class="muted">${t.packageBuilt} · ${utc(catalog?.built_at)}</div>` : null}
+        ${this.sourceMode === "package" ? html`
+          <label>${catalog?.package_digest && !preview ? t.packageReplace : t.packageUpload}
+            <input type="file" accept=".zip" ?disabled=${this.sourceBusy} @change=${this.previewZip}></label>
+          ${preview ? html`<div>
+            <b>${t.packageBuilt} · ${utc(preview.built_at)} · ${preview.digest.slice(0, 12)}</b>
+            <p>Blueprints ${preview.blueprints} · Quirks ${preview.quirks} · Dashboard ${preview.dashboard}</p>
+            <p>${t.packageWarning}</p>
+          </div>` : null}` : null}
         ${this.sourceMode === "custom" ? html`<label>${t.sourceUrl}
           <input type="url" required maxlength="2048" .value=${this.sourceUrl}
             @input=${(e: Event) => { this.sourceUrl = (e.target as HTMLInputElement).value; this.sourceInstall = false; }}>
@@ -672,14 +783,15 @@ class DeviceHubPanel extends LitElement {
               this.sourceInstall = false;
             }}></textarea>
         </label>` : null}
-        ${this.sourceMode !== "official" && sameSource ? html`<label>
+        ${this.sourceMode !== "official" && this.sourceMode !== "package" && sameSource ? html`<label>
           <input type="checkbox" .checked=${this.sourceInstall}
             @change=${(e: Event) => { this.sourceInstall = (e.target as HTMLInputElement).checked; }}>${t.sourceInstall}
         </label>` : null}
-        <div class="actions">
-          <button type="submit" class="primary" ?disabled=${this.sourceBusy}>${t.sourceSave}</button>
-          <button type="button" ?disabled=${this.sourceBusy} @click=${() => this.backToDevices()}>${t.cancel}</button>
-        </div>
+        ${(sourceDirty || this.sourceSaving) && (this.sourceMode !== "package" || preview || reusePackage || this.sourceSaving) ? html`
+          <div class="actions">
+            <button type="submit" class="primary ${this.sourceSaving ? "is-saving" : ""}" ?disabled=${this.sourceBusy}>${this.sourceSaving ? t.sourceSaving : saveLabel}</button>
+            ${this.sourceMode === "package" || this.sourceSaving ? null : html`<button type="button" ?disabled=${this.sourceBusy} @click=${() => this.cancelSourceEdits()}>${t.cancel}</button>`}
+          </div>` : null}
       </form>`;
   }
 
@@ -707,6 +819,7 @@ class DeviceHubPanel extends LitElement {
 
   /** Leave Catalog source for the My Devices list. */
   private backToDevices() {
+    this.discardPreview();
     this.homeSegment = "devices";
     void this.backToList();
   }
@@ -920,7 +1033,7 @@ class DeviceHubPanel extends LitElement {
     // Confirm the displayed release, including third-party updates from the catalog.
     const semverUpdate = !!card.update_available && card.owned;
     const canInstall = !remove && (
-      card.state === "available" || semverUpdate
+      card.state === "available" || semverUpdate || (this.catalog?.source_mode === "package" && card.owned && card.state === "installed" && card.installed_tag === card.candidate_tag)
       || (!!card.candidate_digest && card.state === "installed" && card.owned)
     ) && card.installable !== false && !this.catalog?.local_preview;
     if (!remove && !canInstall) return;
@@ -1006,9 +1119,9 @@ class DeviceHubPanel extends LitElement {
           ${(this.page === "detail" || this.page === "catalog")
             && card.state === "installed" && card.owned && !card.withdrawn
             && card.installable !== false && !this.catalog?.local_preview
-            && (card.candidate_digest || card.update_available) ? html`
+            && (card.candidate_digest || card.update_available || (this.catalog?.source_mode === "package" && card.installed_tag === card.candidate_tag)) ? html`
             <button class="primary" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
-              ${t.quirkUpdate}
+              ${this.catalog?.source_mode === "package" && !card.update_available ? t.reinstall : t.quirkUpdate}
             </button>` : null}
           ${card.owned && card.state !== "yaml_pending" ? html`
             <button ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, true)}>
@@ -1074,14 +1187,20 @@ class DeviceHubPanel extends LitElement {
   }
 
   /** Hand off to HA's official import dialog (Import or Override / re-import) with catalog URL prefilled. */
-  private openOfficialImport(extensionId: string) {
+  private async openOfficialImport(extensionId: string) {
     const url = this.blueprintStatuses[extensionId]?.source_url;
     if (!url || this.blueprintBusy) return;
     this.announcement = undefined;
     try {
+      if (this.catalog?.source_mode === "package") {
+        const result = await this.hass?.callWS<{url: string}>({
+          type: "sonoff_device_hub/package_blueprint", extension_id: extensionId, digest: this.catalog.package_digest,
+        });
+        if (result?.url !== url) throw new Error("source changed");
+      }
       openHaBlueprintImport(url);
     } catch {
-      this.announcement = "blueprintImportFailed";
+      this.announcement = this.catalog?.source_mode === "package" ? "packageStatic" : "blueprintImportFailed";
     }
   }
 
@@ -1155,7 +1274,7 @@ class DeviceHubPanel extends LitElement {
               ${!imported && canOpenOfficial ? html`
                 <button class="primary" ?disabled=${this.blueprintBusy}
                   @click=${() => this.openOfficialImport(item.id)}>${t.import}</button>` : null}
-              ${imported && status?.update_available && canOpenOfficial ? html`
+              ${imported && (status?.update_available || this.catalog?.source_mode === "package") && canOpenOfficial ? html`
                 <button class="primary" ?disabled=${this.blueprintBusy}
                   @click=${() => this.openOfficialImport(item.id)}>${t.blueprintReimport}</button>` : null}
               ${imported && !item.test_only ? html`
@@ -1198,9 +1317,9 @@ class DeviceHubPanel extends LitElement {
             ${canStage && !present && !this.catalog?.local_preview ?
               html`<button class="primary" ?disabled=${this.quirkWorking}
                 @click=${() => this.changeQuirk("install")}>${t.quirkInstall}</button>` : null}
-            ${canStage && present && item.update_available && !this.catalog?.local_preview ?
+            ${canStage && present && (item.update_available || (this.catalog?.source_mode === "package" && item.installed_version === item.available_version)) && !this.catalog?.local_preview ?
               html`<button class="primary" ?disabled=${this.quirkWorking}
-                @click=${() => this.changeQuirk("update")}>${t.quirkUpdate}</button>` : null}
+                @click=${() => this.changeQuirk("update")}>${item.update_available ? t.quirkUpdate : t.reinstall}</button>` : null}
             ${canStage && present ?
               html`<button ?disabled=${this.quirkWorking}
                 @click=${() => this.changeQuirk("remove")}>${t.quirkRemove}</button>` : null}
@@ -1208,6 +1327,7 @@ class DeviceHubPanel extends LitElement {
           ${plan ? html`
             <aside class="actions">
               <strong>${titles[plan.action]}</strong>
+              ${plan.restart_required && plan.action !== "remove" ? html`<span>${t.quirkApplyRestart}</span>` : null}
               ${plan.backup ? html`<span>${t.quirkBackup} ${plan.backup.source} → ${plan.backup.destination}</span>` : null}
               <button class="primary" ?disabled=${this.quirkWorking}
                 @click=${() => this.changeQuirk("confirm")}>${t.approve}</button>

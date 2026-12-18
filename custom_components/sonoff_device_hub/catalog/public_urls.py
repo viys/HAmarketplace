@@ -1,6 +1,6 @@
 """Constrain connections to public addresses for catalog-provided URLs."""
 
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 import socket
 from urllib.parse import urlsplit
 
@@ -10,15 +10,24 @@ from aiohttp.resolver import ThreadedResolver
 from ..runtime.const import PAGES_BASE_URL
 
 
+# Clash, Surge and similar proxies answer DNS with this benchmark range.
+_FAKE_IP = ip_network("198.18.0.0/15")
+
+
+def _connectable(address) -> bool:
+    """Allow a public address or the virtual address used by a local fake-IP proxy."""
+    return address.is_global or (address.version == 4 and address in _FAKE_IP)
+
+
 class PublicResolver(ThreadedResolver):
     """Validate the same address records used by the actual TLS connection."""
 
     async def resolve(self, host, port=0, family=socket.AF_INET):
-        """Reject a host if any returned address is outside public space."""
+        """Reject a host if any returned address is a private or local destination."""
         addresses = await super().resolve(host, port, family)
         for entry in addresses:
             address = ip_address(entry["host"])
-            if not address.is_global or address.is_multicast:
+            if address.is_multicast or not _connectable(address):
                 raise OSError("non-public address")
         return addresses
 

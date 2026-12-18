@@ -42,6 +42,8 @@ def card_repository(card: dict) -> str:
 
 def card_selection(card: dict) -> str | None:
     """Identify the exact upstream release displayed for confirmation."""
+    if package := card.get("package"):
+        return sha256(f"{package.digest}:{card['id']}:{package.hashes[card['download_url']]}".encode()).hexdigest()
     if url := card.get("download_url"):
         return sha256(json.dumps([card["id"], card["version"], url]).encode()).hexdigest()
     if not (release := card.get("release")):

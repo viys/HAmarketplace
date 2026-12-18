@@ -37,6 +37,7 @@ RUNTIME_FILES = (
     "catalog/catalog.schema.json",
     "catalog/catalog_contract.py",
     "catalog/extensions_source.py",
+    "catalog/local_package.py",
     "catalog/public_urls.py",
     "catalog/registry.py",
     "catalog/registry_schema.py",

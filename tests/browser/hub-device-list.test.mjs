@@ -59,13 +59,14 @@ test("catalog menu switches between URL and pasted JSON, and explains a local re
     await page.getByRole("radio", { name: "Official" }).check();
     await page.getByRole("radio", { name: "Custom URL" }).check();
     assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
-    await page.getByRole("button", { name: "Validate and save" }).click();
+    await page.getByRole("button", { name: "Use Custom URL" }).click();
     await page.waitForFunction(() => window.catalogSourceTest.mode === "custom");
+    assert.equal(await page.getByRole("button", { name: "Use Custom URL" }).count(), 0);
     assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
     await open();
     await page.getByRole("radio", { name: "Paste JSON" }).check();
     await page.getByLabel("Catalog JSON").fill("bad");
-    await page.getByRole("button", { name: "Validate and save" }).click();
+    await page.getByRole("button", { name: "Use Paste JSON" }).click();
     await page.getByText("The catalog source could not be saved.", { exact: false }).waitFor();
     assert.equal(await page.evaluate(() => window.catalogSourceTest.mode), "custom");
     const pasted = '{"schema_version":1}';
@@ -74,15 +75,16 @@ test("catalog menu switches between URL and pasted JSON, and explains a local re
     assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
     await page.getByRole("radio", { name: "Paste JSON" }).check();
     assert.equal(await page.getByLabel("Catalog JSON").inputValue(), pasted);
-    await page.getByRole("button", { name: "Validate and save" }).click();
+    await page.getByRole("button", { name: "Use Paste JSON" }).click();
     await page.waitForFunction(() => window.catalogSourceTest.mode === "local");
     assert.equal(await page.getByLabel("Catalog JSON").inputValue(), pasted);
     await page.getByRole("button", { name: "More actions" }).click();
     await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
     await page.getByRole("button", { name: "Update local catalog" }).click();
     await page.getByRole("radio", { name: "Official" }).check();
-    await page.getByRole("button", { name: "Validate and save" }).click();
+    await page.getByRole("button", { name: "Use Official" }).click();
     await page.waitForFunction(() => window.catalogSourceTest.mode === "official");
+    assert.equal(await page.getByRole("button", { name: "Use Official" }).count(), 0);
     await open();
     await page.getByRole("radio", { name: "Custom URL" }).check();
     assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
@@ -495,5 +497,154 @@ test("Dashboard card lifecycle stays on the device and handles external, failed 
     assert.match(await page.locator("pre").innerText(), /type: module/);
   } finally {
     await browser.close();
+  }
+});
+
+test("local ZIP keeps UTC text across time zones and encodes the official import URL", async () => {
+  const built = "2026-12-18 07:30:42 UTC";
+  for (const [zone, language] of [["America/Los_Angeles", "en"], ["Asia/Shanghai", "zh-CN"]]) {
+    const browser = await launchBrowser();
+    try {
+      const page = await (await browser.newContext({ timezoneId: zone, locale: language })).newPage();
+      // A real origin lets the official import helper use history.pushState.
+      await page.route("http://127.0.0.1:18123/**", (route) => route.fulfill({
+        status: 200, contentType: "text/html", body: "<sonoff-device-hub></sonoff-device-hub>",
+      }));
+      await page.goto("http://127.0.0.1:18123/sonoff-device-hub");
+      await page.addScriptTag({ path: panelPath, type: "module" });
+      await page.evaluate((uiLanguage) => {
+        const state = {
+          mode: "official", uploadOk: true, saved: null, cancelled: null,
+          digest: null, imported: null, built: null,
+        };
+        window.packageSourceTest = state;
+        const snapshot = () => ({
+          revision: 3, freshness: "fresh", last_checked_at: null, generated_at: null, outcome: "updated",
+          safe_error: null, source_mode: state.mode, built_at: state.mode === "package" ? state.built : null,
+          imported_at: state.imported, package_digest: state.digest, package_built_at: state.built,
+        });
+        document.querySelector("sonoff-device-hub").hass = {
+          language: uiLanguage,
+          connection: Object.assign(new EventTarget(), { connected: true }),
+          fetchWithAuth: async () => ({
+            ok: state.uploadOk,
+            json: async () => ({
+              token: "preview-token", digest: "d".repeat(64), built_at: "2026-12-18T07:30:42Z",
+              blueprints: 1, quirks: 2, dashboard: 3,
+            }),
+          }),
+          callWS: async (message) => {
+            if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
+            if (message.type === "sonoff_device_hub/get_status") return {
+              api_version: 1, app_version: "0.4.0", readiness: "ready",
+              capabilities: ["status", "catalog", "discovery", "diagnostics"],
+            };
+            if (message.type === "sonoff_device_hub/get_catalog_status") return snapshot();
+            if (message.type === "sonoff_device_hub/get_catalog_source") return {
+              mode: state.mode, url: "", pasted: "", allow_install: state.mode !== "custom",
+            };
+            if (message.type === "sonoff_device_hub/cancel_package") {
+              state.cancelled = message.token;
+              return { success: true };
+            }
+            if (message.type === "sonoff_device_hub/set_catalog_source") {
+              if (message.mode === "package" && message.token && message.token !== "preview-token") throw { code: "package_expired" };
+              if (message.mode === "package" && !message.token && !state.digest) throw { code: "package_invalid" };
+              if (message.mode === "package" && message.token) {
+                state.digest = "d".repeat(64);
+                state.imported = "2026-12-18T07:35:16Z";
+                state.built = "2026-12-18T07:30:42Z";
+              }
+              state.saved = message;
+              state.mode = message.mode;
+              return snapshot();
+            }
+            if (message.type === "sonoff_device_hub/package_blueprint") {
+              if (message.digest !== "d".repeat(64)) throw { code: "package_expired" };
+              return { url: "http://127.0.0.1:18123/local/sonoff_device_hub/blueprints/door window.yaml" };
+            }
+            return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
+          },
+        };
+      }, language);
+      const open = async () => {
+        await page.getByRole("button", { name: "More actions" }).click();
+        await page.getByRole("menuitem", { name: "Catalog source" }).click();
+      };
+      await open();
+      await page.getByText(`Built · Unknown`).waitFor();
+      await page.getByRole("radio", { name: "Local ZIP" }).check();
+      assert.equal(await page.getByRole("checkbox", { name: "Allow installation from this source" }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: "Cancel" }).count(), 0);
+      await page.evaluate(() => { window.packageSourceTest.uploadOk = false; });
+      await page.getByLabel("Extension ZIP").setInputFiles({
+        name: "renamed-earlier.zip", mimeType: "application/zip", buffer: Buffer.from("bad"),
+      });
+      await page.getByText("Cannot read this ZIP.").waitFor();
+      await page.evaluate(() => { window.packageSourceTest.uploadOk = true; });
+      await page.getByLabel("Extension ZIP").setInputFiles({
+        name: "renamed-earlier.zip", mimeType: "application/zip", buffer: Buffer.from("zip-bytes"),
+      });
+      await page.getByText(built).waitFor();
+      await page.getByText("Only use trusted packages.").waitFor();
+      assert.equal(await page.getByRole("button", { name: "Cancel" }).count(), 0);
+      await page.getByRole("radio", { name: "Official" }).check();
+      await page.waitForFunction(() => window.packageSourceTest.cancelled === "preview-token");
+      await page.getByRole("radio", { name: "Local ZIP" }).check();
+      await page.getByLabel("Extension ZIP").setInputFiles({
+        name: "renamed-earlier.zip", mimeType: "application/zip", buffer: Buffer.from("zip-bytes"),
+      });
+      await page.getByRole("button", { name: "Activate package" }).click();
+      await page.waitForFunction(() => window.packageSourceTest.mode === "package");
+      await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
+      assert.equal(await page.getByText(built).count(), 1);
+      assert.equal(await page.getByRole("button", { name: "Activate package" }).count(), 0);
+      await page.getByRole("radio", { name: "Official" }).check();
+      assert.equal(await page.getByText(/Imported ·/).count(), 0);
+      assert.equal(await page.getByText(/Switching away/).count(), 0);
+      await page.getByRole("button", { name: "Use Official" }).waitFor();
+      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("group", { name: "Catalog source" }).waitFor();
+      await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
+      assert.equal(await page.getByRole("button", { name: "My Devices", exact: true }).count(), 0);
+      await page.getByRole("radio", { name: "Official" }).check();
+      await page.getByRole("button", { name: "Use Official" }).click();
+      await page.waitForFunction(() => window.packageSourceTest.mode === "official");
+      await page.getByRole("radio", { name: "Local ZIP" }).check();
+      await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
+      await page.getByRole("button", { name: "Use Local ZIP" }).click();
+      await page.waitForFunction(() => window.packageSourceTest.mode === "package" && !window.packageSourceTest.saved.token);
+      const panel = page.locator("sonoff-device-hub");
+      await panel.evaluate((element) => {
+        element.page = "detail";
+        element.device = { id: "dev", name: "Door", model: "X", integration: "zha", state: "compatible" };
+        element.deviceMatches = [{ id: "door", name: "Door link", test_only: false }];
+        element.blueprintStatuses = {
+          door: {
+            source_url: "http://127.0.0.1:18123/local/sonoff_device_hub/blueprints/door window.yaml",
+            imported: true, update_available: false, installed_version: "1.0.0", available_version: "1.0.0",
+          },
+        };
+        element.quirk = {
+          extension_id: "demo", available_version: "1.0.0", installed_version: "1.0.0",
+          update_available: false, legacy_installed: false, state: "idle", device_id: "global",
+          device_model: "X", operation_id: null, pending_action: null,
+        };
+        element.quirkPlan = undefined;
+      });
+      await page.getByRole("button", { name: "Reinstall", exact: true }).waitFor();
+      await panel.evaluate((element) => {
+        element.quirkPlan = {
+          plan_id: "a".repeat(32), action: "update", version: "1.0.0", restart_required: true, backup: null,
+        };
+      });
+      await page.getByText("Restart Home Assistant after confirming so ZHA loads this Quirk.").waitFor();
+      await page.getByRole("button", { name: "Update", exact: true }).click();
+      await page.waitForFunction(() => window.location.search.includes("blueprint_url="));
+      const imported = await page.evaluate(() => new URL(window.location.href).searchParams.get("blueprint_url"));
+      assert.equal(imported, "http://127.0.0.1:18123/local/sonoff_device_hub/blueprints/door window.yaml");
+    } finally {
+      await browser.close();
+    }
   }
 });

@@ -1,6 +1,7 @@
 """Shared contract for the generated Extensions catalog."""
 
 import json
+from datetime import datetime
 from ipaddress import ip_address
 from pathlib import Path
 import re
@@ -63,10 +64,24 @@ def _valid_blueprint_import(url: str, key: str) -> bool:
     ) is not None
 
 
-def _validate_catalog(document: dict) -> dict:
+def validate_package_catalog(document: dict) -> dict:
+    """Accept only canonical archive members, never URLs supplied by a package."""
+    # Keep this entry point separate from remote and pasted catalogs.
+    return _validate_catalog(document, package=True)
+
+
+def _validate_catalog(document: dict, *, package: bool = False) -> dict:
     """Check a schema 1 document and adapt card keys for Hub consumers."""
     schema = json.loads(Path(__file__).with_name("catalog.schema.json").read_bytes())
+    if package:
+        # The schema is private to this call. Check exact paths against IDs below.
+        defs = schema["$defs"]
+        for kind, field in (("blueprintVersion", "import_url"), ("quirkVersion", "download_url"),
+                            ("card", "download_url")):
+            defs[kind]["properties"][field] = {"type": "string"}
     Draft202012Validator(schema).validate(document)
+    if "built_at" in document:
+        datetime.strptime(document["built_at"], "%Y-%m-%dT%H:%M:%SZ")
     devices = document["devices"]
     for ids in ([device["id"] for device in devices], [rule["id"] for device in devices for rule in device["match_rules"]]):
         if len(ids) != len(set(ids)):
@@ -77,6 +92,15 @@ def _validate_catalog(document: dict) -> dict:
             raise ValueError(f"unmatched {kind} references: {sorted(refs ^ document[kind].keys())}")
         for key, entry in document[kind].items():
             url = entry["import_url" if kind == "blueprints" else "download_url"]
+            if package:
+                paths = {
+                    "blueprints": (f"blueprints/automation/sonoff/{key}.yaml",),
+                    "quirks": (f"quirks/{key}/quirk.py",),
+                    "dashboard": (f"dashboard/upstream/{key}.js", f"dashboard/sonoff/{key}.js"),
+                }
+                if not entry["version"] or url not in paths[kind]:
+                    raise ValueError(f"invalid package resource: {key}")
+                continue
             if url is None:
                 if entry["version"] is not None:
                     raise ValueError(f"missing download URL: {key}")

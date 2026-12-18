@@ -244,6 +244,23 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.path(newer).read_bytes(), newer.artifact)
         self.assertEqual(self.host.persisted["installed"][EXTENSION]["version"], "1.0.2")
 
+    async def test_package_reinstall(self):
+        """Use a changed package to replace only the verified same-version file."""
+        first = candidate(1)
+        await self.apply("install", first)
+        self.activate(first)
+        # The version is deliberately unchanged in a developer build.
+        changed = replace(candidate(2), commit=first.commit, package_digest="f"*64)
+        plan = await self.manager.async_prepare(
+            "owner", "device", "update", EXTENSION, changed, source_generation=1,
+        )
+        self.assertTrue(plan["restart_required"])
+        with self.assertRaisesRegex(QuirkPreflightError, "^invalid_plan$"):
+            await self.manager.async_approve("owner", plan["plan_id"], source_generation=2)
+        self.assertEqual(self.path(first).read_bytes(), first.artifact)
+        await self.manager.async_approve("owner", plan["plan_id"], source_generation=1)
+        self.assertEqual(self.path(first).read_bytes(), changed.artifact)
+
     async def test_update_rejects_same_semver_without_bump(self):
         """Keep the installed bytes when the catalog version did not advance."""
         first = candidate(1)

@@ -12,7 +12,7 @@ export interface HomeAssistant {
   locale?: { language?: string };
   connection: Connection;
   callWS<T>(message: { type: string } & Record<string, unknown>): Promise<T>;
-  fetchWithAuth(path: string): Promise<Response>;
+  fetchWithAuth(path: string, init?: RequestInit): Promise<Response>;
 }
 
 export interface HubStatus {
@@ -70,7 +70,11 @@ export interface Catalog {
   outcome: "idle" | "refreshing" | "updated" | "unchanged" | "error" | "rate_limited";
   safe_error: string | null;
   local_preview?: boolean;
-  source_mode?: "official" | "custom" | "local";
+  source_mode?: "official" | "custom" | "local" | "package";
+  built_at?: string | null;
+  imported_at?: string | null;
+  package_digest?: string | null;
+  package_built_at?: string | null;
 }
 export type MatchState = "compatible" | "unknown" | "incompatible";
 export interface Device {

@@ -150,6 +150,11 @@ async def resolve_candidate(card: dict) -> dict:
     asset = card_asset_name(card)
     if not _ASSET.fullmatch(asset):
         raise CardError("card_source_invalid")
+    if package := card.get("package"):
+        # Use only validated, private package bytes and the existing content-addressed installer.
+        raw = package.read(card["download_url"])
+        return {"tag": card["version"], "sha256": sha256(raw).hexdigest(), "asset": asset,
+                "raw": raw, "sequence": 1, "withdrawn": False}
     source = card["source"]
     try:
         async with ClientSession(

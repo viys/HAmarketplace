@@ -30,7 +30,7 @@ _GITHUB_RAW = re.compile(
 _HA_WEBSITE = re.compile(r"[a-z0-9-]+\.home-assistant\.io")
 
 
-def native_blueprint_path(url: str) -> str | None:
+def native_blueprint_path(url: str, *, package: bool = False) -> str | None:
     """Return the automation path Home Assistant assigns to one import URL.
 
     A GitHub blob or raw address uses the repository owner in that address.
@@ -40,9 +40,13 @@ def native_blueprint_path(url: str) -> str | None:
     """
     parsed = urlsplit(url.strip())
     host = (parsed.hostname or "").lower()
+    local = parsed.path.startswith("/local/sonoff_device_hub/blueprints/")
     parts = [unquote(part) for part in parsed.path.split("/") if part]
+    # Package mode is the only source that may install from the Hub's public folder.
+    if local and not package:
+        return None
     if (
-        parsed.scheme != "https" or not host or not parts
+        (parsed.scheme != "https" and not (package and parsed.scheme == "http" and local)) or not host or not parts
         or any(part in {".", ".."} for part in parts)
         or host in {"gist.github.com", "community.home-assistant.io"}
     ):

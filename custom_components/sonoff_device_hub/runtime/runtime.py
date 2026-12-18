@@ -168,17 +168,29 @@ class Runtime:
         existing = self.reviewed_quirks.get(extension_id)
         if existing is not None and (
             self.registry.catalog_file is None
-            or (entry and existing.candidate.commit == artifact_version)
+            or (entry and self.registry.package is None and not existing.candidate.package_digest
+                and existing.candidate.commit == artifact_version)
         ):
             return existing
         if self.quirk_dir_for(extension_id) is None or artifact_version is None or not isinstance(entry, dict):
             raise QuirkPreflightError("quirk_unavailable")
         try:
-            bound_id, artifact = await fetch_published_quirk(
-                extension_id, entry, official=self.registry.mode == "official",
-            )
+            package = self.registry.package
+            if package:
+                bound_id, artifact = extension_id, package.read(entry["download_url"])
+            else:
+                bound_id, artifact = await fetch_published_quirk(
+                    extension_id, entry, official=self.registry.mode == "official",
+                )
+            if self.registry.catalog is not current:
+                raise QuirkPreflightError("target_changed")
             digest = sha256(artifact).hexdigest()
-            target = catalog_quirk_target(artifact)
+            expected = {
+                (rule["predicates"]["manufacturer"], rule["predicates"]["model"])
+                for device in catalog_data["devices"] if extension_id in device.get("quirks", [])
+                for rule in device.get("match_rules", []) if rule["integration"] == "zha"
+            }
+            target = catalog_quirk_target(artifact, expected or None)
         except (QuirkSourceError, QuirkPreflightError) as error:
             code = str(error) or "artifact_unavailable"
             self.events.record("quirk_failure", error=code)
@@ -187,6 +199,7 @@ class Runtime:
             raise QuirkPreflightError("quirk_unavailable")
         candidate = ReviewedQuirk(
             extension_id, artifact_version, 1, digest, digest, len(artifact), artifact, target,
+            package_digest=package.digest if package else None,
         )
         binding = ReviewedQuirkBinding(self.quirks, GLOBAL_DEVICE_ID, candidate)
         self.attach_reviewed_quirk(binding, replace=True)
@@ -317,7 +330,8 @@ class Runtime:
                 return []
             # Resolve authoring defaults into operation metadata after catalog validation.
             cards = [
-                {**card, "official_origin": self.registry.mode == "official", "source": "github_release" if (
+                {**card, **({"package": self.registry.package} if self.registry.package else {}),
+                 "official_origin": self.registry.mode == "official", "source": "github_release" if (
                     (url := card.get("download_url")) and urlsplit(url).hostname == "github.com"
                     and "/releases/download/" in urlsplit(url).path
                 ) else "extensions"}

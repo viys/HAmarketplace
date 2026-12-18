@@ -96,24 +96,31 @@ def resolve_quirk(key: str, source: dict, models: set[tuple[str, str]], *, inclu
 
     url = f"https://raw.githubusercontent.com/{repo}/{commit}/{file}"
     raw = download(url)
-    # Only literal builder registrations count as supported identities.
-    found = set()
-    for node in ast.walk(ast.parse(raw, filename=file)):
-        if not isinstance(node, ast.Call) or len(node.args) < 2:
-            continue
-        call = node.func
-        if (isinstance(call, ast.Name) and call.id == "QuirkBuilder") or (
-            isinstance(call, ast.Attribute) and call.attr in {"QuirkBuilder", "applies_to", "also_applies_to"}
-        ):
-            first, second = node.args[:2]
-            if all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) for arg in (first, second)):
-                found.add((first.value, second.value))
-    if not models <= found:
-        raise ValueError(f"Quirk {key} missing target identities: {sorted(models - found)}")
+    check_registration(key, raw, models)
     entry = {"version": source["version"]}
     if include_url:
         entry["download_url"] = url
     return entry, raw
+
+
+def check_registration(key: str, raw: bytes, models: set[tuple[str, str]]) -> None:
+    """Check local overrides and upstream scripts without executing them."""
+    # Dynamic builder calls are rejected, matching Hub install preflight.
+    found = set()
+    for node in ast.walk(ast.parse(raw, filename=key)):
+        if not isinstance(node, ast.Call):
+            continue
+        call = node.func
+        if not ((isinstance(call, ast.Name) and call.id == "QuirkBuilder") or (
+            isinstance(call, ast.Attribute) and call.attr in {"QuirkBuilder", "applies_to", "also_applies_to"}
+        )):
+            continue
+        pair = node.args if len(node.args) == 2 and not node.keywords else ()
+        if not all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value for arg in pair):
+            raise ValueError(f"Quirk {key} uses dynamic registration")
+        found.add((pair[0].value, pair[1].value))
+    if not models or not models <= found:
+        raise ValueError(f"Quirk {key} missing target identities: {sorted(models - found)}")
 
 
 def resolve_card(key: str, source: dict, previous: dict, root: Path) -> dict:

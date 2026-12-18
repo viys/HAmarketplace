@@ -15,7 +15,7 @@ from .diagnostics import HubDiagnosticsView
 from .catalog.extensions_source import ExtensionsSource
 from .panel.panel import PANEL_PATH, async_setup_panel
 from .runtime.runtime import Runtime
-from .panel.websocket import register_commands
+from .panel.websocket import PackageUploadView, register_commands
 
 type HubEntry = ConfigEntry[Runtime]
 _LOGGER = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Register authenticated routes and commands once per HA process."""
     register_commands(hass)
     hass.http.register_view(HubDiagnosticsView)
+    hass.http.register_view(PackageUploadView)
     return True
 
 
@@ -64,7 +65,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
         catalog_url=entry.options.get(CONF_CATALOG_URL, ""),
         catalog_install=entry.options.get(CONF_CATALOG_INSTALL, False),
     )
-    await runtime.registry.async_load()
+    await runtime.registry.async_restore_source(entry.options)
     # A crash between replacing the cache and saving options must not grant trust to new pasted bytes.
     if runtime.registry.mode == "local" and (
         runtime.registry.catalog is None

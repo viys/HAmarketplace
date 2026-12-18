@@ -62,7 +62,8 @@ class DeviceHubOptionsFlow(OptionsFlow):
                 if registry is None:
                     raise CatalogError("not_ready")
                 pasted = (user_input.get("catalog_json") or None) if selected == "local" else None
-                await registry.async_select(selected, url, pasted, allowed)
+                async with registry.mutation_lock:
+                    await registry.async_select(selected, url, pasted, allowed)
             except CatalogError as error:
                 errors["base"] = str(error)
             except (OSError, RuntimeError):
@@ -75,7 +76,7 @@ class DeviceHubOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({
-                vol.Required("catalog_source", default=selected): vol.In(["official", "custom", "local"]),
+                vol.Required("catalog_source", default="official" if selected == "package" else selected): vol.In(["official", "custom", "local"]),
                 vol.Optional(CONF_CATALOG_URL, default=url): TextSelector(),
                 vol.Optional("catalog_json"): TextSelector(TextSelectorConfig(multiline=True)),
                 vol.Optional(CONF_CATALOG_INSTALL, default=allowed): bool,

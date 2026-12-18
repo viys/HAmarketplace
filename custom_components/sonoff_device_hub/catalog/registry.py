@@ -25,6 +25,7 @@ from ..runtime.events import EventLog, SAFE_ERRORS
 from .extensions_source import ExtensionsSource, SourceError
 from .public_urls import public_connector
 from .registry_schema import CatalogError, MAX_BODY, SHA256, validate_catalog_bundle
+from .local_package import MAX_UPLOAD, PUBLIC, Package, atomic_file, check_static, parse_package, publish
 
 HTTP_TIMEOUT = 20
 MAX_HISTORY = 10_000
@@ -35,6 +36,25 @@ _ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{0,254}"')
 _USER_AGENT = "SONOFF-Device-Hub"
 _LOCAL_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.json")
 _PASTED_SOURCE = "local:pasted"
+
+
+def pasted_package_paths(raw: bytes) -> bool:
+    """Detect archive-relative resource paths that belong in a Local ZIP."""
+    try:
+        document = json.loads(raw)
+    except (UnicodeError, json.JSONDecodeError, ValueError):
+        return False
+    if not isinstance(document, dict):
+        return False
+    for kind, field in (("blueprints", "import_url"), ("quirks", "download_url"), ("dashboard", "download_url")):
+        entries = document.get(kind)
+        if not isinstance(entries, dict):
+            continue
+        for entry in entries.values():
+            url = entry.get(field) if isinstance(entry, dict) else None
+            if isinstance(url, str) and "://" not in url:
+                return True
+    return False
 
 
 def _cache_path(base: Path, source_key: str) -> Path:
@@ -154,10 +174,168 @@ class Registry:
         self._flight: asyncio.Task | None = None
         self._source_lock = asyncio.Lock()
         self.source_generation = 0
+        self.package: Package | None = None
+        self.imported_at: str | None = None
+        # Kept after another source is selected so Local ZIP can still describe the archive.
+        self.remembered: Package | None = None
+        self.remembered_imported_at: str | None = None
+        self.package_dir = cache_path.parent / f"{DOMAIN}.packages"
+        self.preview = None
+        self.uploading = False
+        self.mutation_lock = asyncio.Lock()
         self._last_manual = float("-inf")
         self._untrusted_cache = False
         self._closed = False
         self.after_catalog: Callable[[], Awaitable[None]] | None = None
+
+    def cancel_preview(self, token: str, owner: str | None = None) -> None:
+        """Release the matching candidate on cancellation or timeout."""
+        # An old expiry callback cannot cancel a newer candidate.
+        if self.preview and self.preview[1] == token and (owner is None or self.preview[0] == owner):
+            self.preview = None
+
+    def _restore_package(self, digest: str) -> Package:
+        """Revalidate the persisted snapshot before making it visible."""
+        if not SHA256.fullmatch(digest):
+            raise CatalogError("package_invalid")
+        # Do not trust the stored filename as evidence of file integrity.
+        with (self.package_dir / f"{digest}.zip").open("rb") as stream:
+            package = parse_package(stream.read(MAX_UPLOAD + 1))
+        if package.digest != digest:
+            raise CatalogError("package_invalid")
+        return package
+
+    def _note_package(self, package: Package, imported_at: str | None) -> None:
+        """Remember an archive after the active catalog moves to another source."""
+        self.remembered = package
+        self.remembered_imported_at = imported_at
+
+    def _load_remembered(self, options: dict) -> None:
+        """Read a saved archive for display without publishing it."""
+        digest = options.get("package_digest", "")
+        imported = options.get("package_imported_at")
+        if not isinstance(digest, str) or not digest or not isinstance(imported, str):
+            return
+        try:
+            self._note_package(self._restore_package(digest), imported)
+        except (OSError, CatalogError, ValueError, TypeError, KeyError):
+            return
+
+    def _bind_package(self, package: Package) -> None:
+        """Derive native import URLs from HA settings, never from uploaded hosts."""
+        from homeassistant.helpers.network import get_url, NoURLAvailableError
+        if not package.data["blueprints"]:
+            return
+        try:
+            base = get_url(self.hass, allow_external=False, allow_cloud=False).rstrip("/")
+        except NoURLAvailableError as error:
+            raise CatalogError("package_static") from error
+        # Keep the portable wire bytes intact for diagnostics and cache identity.
+        for key, entry in package.data["blueprints"].items():
+            entry["import_url"] = f"{base}/local/{PUBLIC}/{key}.yaml"
+
+    async def async_restore_source(self, options: dict) -> None:
+        """Use the committed HA options to recover interrupted static publication."""
+        root = self.base_path.parent.parent
+        try:
+            if self.mode == "package":
+                self.allow_install = False
+                package = await self.hass.async_add_executor_job(
+                    self._restore_package, options.get("package_digest", ""),
+                )
+                self._bind_package(package)
+                self.imported_at = options["package_imported_at"]
+                checked = datetime.fromisoformat(self.imported_at)
+                await self.hass.async_add_executor_job(publish, root, self.package_dir, package)
+                self.package = package
+                self._note_package(package, self.imported_at)
+                self.source_key = "package:" + package.digest
+                self.path = _cache_path(self.base_path, self.source_key)
+                self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
+                self.allow_install = True
+                self.outcome = "updated"
+                return
+            # A crash before options were committed may have left staged YAML.
+            await self.hass.async_add_executor_job(publish, root, self.package_dir, None)
+        except (OSError, KeyError, TypeError, ValueError):
+            if self.mode == "package":
+                self.error, self.outcome = "package_invalid", "error"
+                return
+        if self.mode != "package":
+            await self.hass.async_add_executor_job(self._load_remembered, options)
+        await self.async_load()
+
+    async def async_activate(self, owner: str, token: str) -> None:
+        """Consume an administrator's validated preview under the source lock."""
+        async with self._source_lock:
+            if self._flight is not None and not self._flight.done():
+                await asyncio.shield(self._flight)
+            preview = self.preview
+            if (self._closed or not preview or preview[:3] != (owner, token, self.source_generation)
+                    or monotonic() >= preview[3]):
+                raise CatalogError("package_expired")
+            self.preview = None
+            package, blob = preview[4:]
+            self._bind_package(package)
+            root = self.base_path.parent.parent
+            archive = self.package_dir / f"{package.digest}.zip"
+            job = self.hass.async_add_executor_job
+            await job(atomic_file, archive, blob)
+            try:
+                await job(publish, root, self.package_dir, package)
+                async with asyncio.timeout(30):
+                    for key in package.data["blueprints"]:
+                        await check_static(self.hass, package, key)
+            except (Exception, asyncio.CancelledError) as error:
+                # Restore old public files before allowing a second activation.
+                await job(publish, root, self.package_dir, self.package)
+                if isinstance(error, TimeoutError):
+                    raise CatalogError("package_static") from error
+                raise
+            checked = datetime.now(UTC).replace(microsecond=0)
+            self.imported_at = checked.isoformat().replace("+00:00", "Z")
+            self.package = package
+            self._note_package(package, self.imported_at)
+            self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
+            self.mode, self.catalog_file, self.allow_install = "package", "", True
+            self.source_key = "package:" + package.digest
+            self.path = _cache_path(self.base_path, self.source_key)
+            self.source_generation += 1
+            self.outcome, self.error = "updated", None
+
+    async def async_reuse(self) -> None:
+        """Return to the retained archive without asking for another upload."""
+        async with self._source_lock:
+            if self._flight is not None and not self._flight.done():
+                await asyncio.shield(self._flight)
+            remembered, imported = self.remembered, self.remembered_imported_at
+            if self._closed or remembered is None or not imported:
+                raise CatalogError("package_invalid")
+            package = await self.hass.async_add_executor_job(self._restore_package, remembered.digest)
+            self._bind_package(package)
+            root = self.base_path.parent.parent
+            job = self.hass.async_add_executor_job
+            try:
+                await job(publish, root, self.package_dir, package)
+                async with asyncio.timeout(30):
+                    for key in package.data["blueprints"]:
+                        await check_static(self.hass, package, key)
+            except (Exception, asyncio.CancelledError) as error:
+                await job(publish, root, self.package_dir, None)
+                if isinstance(error, TimeoutError):
+                    raise CatalogError("package_static") from error
+                raise
+            checked = datetime.fromisoformat(imported)
+            self.imported_at = imported
+            self.package = package
+            self._note_package(package, imported)
+            self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
+            self.mode, self.catalog_file, self.allow_install = "package", "", True
+            self.source_key = "package:" + package.digest
+            self.path = _cache_path(self.base_path, self.source_key)
+            self.source_generation += 1
+            self.preview = None
+            self.outcome, self.error = "updated", None
 
     async def async_load(self) -> None:
         """Load the saved catalog on a worker before serving requests."""
@@ -254,6 +432,11 @@ class Registry:
             "outcome": self.outcome,
             "last_checked_at": current.checked.isoformat().replace("+00:00", "Z") if current else None,
             "generated_at": None,
+            "built_at": current.data.get("built_at") if current else None,
+            "imported_at": self.imported_at or self.remembered_imported_at,
+            "package_digest": (self.package or self.remembered).digest if (self.package or self.remembered) else None,
+            "package_built_at": (self.package or self.remembered).data.get("built_at")
+            if (self.package or self.remembered) else None,
             "safe_error": self.error,
             "local_preview": not self.allow_install or bool(self.catalog_file),
             "source_mode": self.mode or ("local" if self.catalog_file else "official"),
@@ -264,7 +447,7 @@ class Registry:
         async with self._source_lock:
             if self._closed:
                 return self.status()
-            if self.mode == "local":
+            if self.mode in {"local", "package"}:
                 return {**self.status(), "safe_error": "local_catalog"} if manual else self.status()
             if self._flight is None or self._flight.done():
                 now = monotonic()
@@ -303,6 +486,8 @@ class Registry:
                     raw = pasted.encode("utf-8")
                 except UnicodeError as error:
                     raise CatalogError("invalid_json") from error
+                if pasted_package_paths(raw):
+                    raise CatalogError("use_zip")
                 candidate = await self.hass.async_add_executor_job(target._accept_bundle, raw, None, datetime.now(UTC))
                 await self.hass.async_add_executor_job(target._write_cache, candidate)
                 target.catalog = candidate
@@ -316,6 +501,11 @@ class Registry:
                     raise CatalogError(target.error or "invalid_schema")
             if target.catalog is None:
                 raise CatalogError("missing_cache")
+            if self.mode == "package":
+                await self.hass.async_add_executor_job(publish, self.base_path.parent.parent, self.package_dir, None)
+                if self.package is not None:
+                    self._note_package(self.package, self.imported_at)
+                self.package = self.imported_at = None
             self.mode, self.url, self.catalog_file = mode, target.url, ""
             self.path, self.source_key, self.catalog = target.path, target.source_key, target.catalog
             # Trust must be granted in a separate save after selecting new content.
@@ -330,6 +520,10 @@ class Registry:
     def source_options(self) -> dict:
         """Persist install approval with the specific pasted snapshot it authorizes."""
         options = {CONF_CATALOG_MODE: self.mode, CONF_CATALOG_URL: self.url, CONF_CATALOG_INSTALL: self.allow_install}
+        remembered = self.package or self.remembered
+        imported = self.imported_at or self.remembered_imported_at
+        if remembered is not None and imported:
+            options.update(package_digest=remembered.digest, package_imported_at=imported)
         if self.mode == "local" and self.allow_install and self.catalog:
             options[CONF_CATALOG_LOCAL_DIGEST] = self.catalog.digest
         return options
@@ -375,6 +569,8 @@ class Registry:
 
     def catalog_token(self) -> str | None:
         """Identify the cached catalog bytes for cursors and in-flight checks."""
+        if self.package:
+            return self.package.digest
         return None if self.catalog is None else self.catalog.digest
 
     def _accept_bundle(self, raw: bytes, etag: str | None, checked: datetime) -> CachedCatalog:

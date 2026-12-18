@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -403,6 +404,18 @@ def load_cards(manifest: Path) -> dict:
     return cards
 
 
+def utc_second() -> str:
+    """Use one portable UTC second for a catalog and its optional archive."""
+    # Keep filenames and wire timestamps independent of the host timezone.
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def catalog_content(document: dict) -> dict:
+    """Compare publication payloads without the clock or mutating backups."""
+    # Nested fields remain part of the comparison.
+    return {key: value for key, value in document.items() if key != "built_at"}
+
+
 def main() -> int:
     """Generate a fork preview or a production Pages artifact from the same sources."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -470,7 +483,8 @@ def main() -> int:
             raise ValueError("the current Catalog baseline must be schema 1")
         if args.rollback:
             restored, _legacy = read_baseline(None, url.replace("/catalog.json", "/catalog.previous.json"), False)
-            if restored.get("schema_version") != previous.get("schema_version") or restored == previous:
+            if (restored.get("schema_version") != previous.get("schema_version")
+                    or catalog_content(restored) == catalog_content(previous)):
                 raise ValueError("rollback snapshot must differ from the current snapshot")
             catalog, blobs = restored, {}
         else:
@@ -485,7 +499,13 @@ def main() -> int:
         if live is not None:
             digests = current_digests(catalog, blobs, pages_base)
             reject_version_reuse(previous_digest, digests)
-        changed = catalog != previous or legacy_revision
+        content_changed = catalog_content(catalog) != catalog_content(previous)
+        if not args.rollback:
+            if not url or content_changed:
+                catalog["built_at"] = utc_second()
+            elif "built_at" in previous:
+                catalog["built_at"] = previous["built_at"]
+        changed = content_changed or legacy_revision
         # Identical JSON still needs a republish when a fixed Pages file is gone.
         if live is None and url and not changed and published_files_missing(catalog, pages_base):
             changed = True
