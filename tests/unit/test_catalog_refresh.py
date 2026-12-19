@@ -166,7 +166,8 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rejected["errors"], {"base": "invalid_schema"})
             self.assertEqual(entry.options, initial)
             saved = await flow.async_step_init({"catalog_source": "local", "catalog_json": raw.decode()})
-            self.assertEqual(saved["data"], {**initial, "catalog_mode": "local", "catalog_url": "", "catalog_install": False})
+            self.assertEqual(saved["data"], {**initial, "catalog_mode": "local", "catalog_url": "",
+                                             "catalog_install": False, "catalog_fake_ip": False})
             self.assertEqual(registry.catalog.raw, raw)
             self.assertEqual((await registry.async_refresh(manual=True))["safe_error"], "local_catalog")
             self.fetch.assert_awaited_once()
@@ -179,7 +180,7 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         second = "https://example.com/second.json"
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def fetch_catalog(url, *, etag=None):
+        async def fetch_catalog(url, *, etag=None, allow_fake_ip=False, official=False):
             """Hold a refresh while a new source is selected."""
             if url == first and etag:
                 entered.set()
@@ -198,7 +199,11 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             await refreshing
             await changing
-            self.assertEqual(fetch.await_args_list, [call(first, etag=None), call(first, etag='"one"'), call(second, etag=None)])
+            self.assertEqual(fetch.await_args_list, [
+                call(first, etag=None, allow_fake_ip=False, official=False),
+                call(first, etag='"one"', allow_fake_ip=False, official=False),
+                call(second, etag=None, allow_fake_ip=False, official=False),
+            ])
             self.assertEqual(registry.url, second)
             self.assertNotEqual(registry.path, first_path)
             self.assertFalse(registry.allow_install)
@@ -245,7 +250,7 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(registry.mode, "official")
             self.assertEqual(registry.url, url)
             self.assertEqual(registry.remembered_pasted(), raw)
-            fetch.assert_awaited_with(PUBLISHED_CATALOG_URL, etag=None)
+            fetch.assert_awaited_with(PUBLISHED_CATALOG_URL, etag=None, allow_fake_ip=False, official=True)
         await registry.async_select("local", "", None, False)
         self.assertEqual(registry.catalog.raw.decode(), raw)
 
@@ -256,7 +261,44 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(OSError, "non-public address"):
                 await resolver.resolve("example.com")
         with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "198.18.0.164"}]):
-            self.assertEqual((await resolver.resolve("pages.example"))[0]["host"], "198.18.0.164")
+            with self.assertRaisesRegex(OSError, "non-public address"):
+                await resolver.resolve("pages.example")
+            proxy = PublicResolver(allow_fake_ip=True)
+            self.assertEqual((await proxy.resolve("pages.example"))[0]["host"], "198.18.0.164")
+        for address in ("127.0.0.1", "10.0.0.1", "169.254.1.2", "::1", "224.0.0.1"):
+            with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "198.19.1.1"}, {"host": address}]):
+                with self.assertRaises(OSError):
+                    await proxy.resolve("example.com")
+
+    async def test_fake_ip_validation_error(self):
+        """Only suggest proxy opt-in when it can resolve the DNS rejection."""
+        registry = Registry(self.hass, self.cache, EventLog(), mode="official")
+        # Use the real aiohttp connector so wrapped DNS failures reach the form.
+        for hosts, code in ((["198.18.0.1"], "fake_ip_blocked"),
+                            (["198.18.0.1", "192.168.1.1"], "offline")):
+            with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": ip} for ip in hosts]):
+                with self.assertRaisesRegex(CatalogError, code):
+                    await registry.async_select("custom", "https://example.com/catalog.json", None, False)
+            self.assertEqual(registry.mode, "official")
+
+    async def test_fake_ip_custom_source(self):
+        """Require explicit opt-in and revoke install approval when DNS policy changes."""
+        registry = Registry(self.hass, self.cache, EventLog(), mode="official")
+        url = "https://example.com/catalog.json"
+        with patch("custom_components.sonoff_device_hub.catalog.registry._fetch_json",
+                   return_value=Response(200, None, self.catalog())) as fetch:
+            await registry.async_select("custom", url, None, False, allow_fake_ip=True)
+            fetch.assert_awaited_with(url, etag=None, official=False, allow_fake_ip=True)
+            options = registry.source_options()
+            restored = Registry(self.hass, self.cache, EventLog(), mode="custom", url=url)
+            await restored.async_restore_source(options)
+            self.assertTrue(restored.allow_fake_ip)
+            # Saving the same URL with strict DNS must repeat validation.
+            await registry.async_select("custom", url, None, True)
+            self.assertFalse(registry.allow_install)
+            fetch.assert_awaited_with(url, etag=None, official=False, allow_fake_ip=False)
+            await registry.async_select("local", "", sample_catalog_text(), False, allow_fake_ip=True)
+            self.assertFalse(registry.allow_fake_ip)
 
     async def test_catalog_links_project_updates_by_id(self):
         """Render device bindings and update flags by stable id."""

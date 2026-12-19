@@ -180,7 +180,7 @@ class Runtime:
                 bound_id, artifact = extension_id, package.read(entry["download_url"])
             else:
                 bound_id, artifact = await fetch_published_quirk(
-                    extension_id, entry, official=self.registry.mode == "official",
+                    extension_id, entry, official=self.registry.mode == "official", allow_fake_ip=self.registry.allow_fake_ip,
                 )
             if self.registry.catalog is not current:
                 raise QuirkPreflightError("target_changed")
@@ -331,7 +331,7 @@ class Runtime:
             # Resolve authoring defaults into operation metadata after catalog validation.
             cards = [
                 {**card, **({"package": self.registry.package} if self.registry.package else {}),
-                 "official_origin": self.registry.mode == "official", "source": "github_release" if (
+                 "allow_fake_ip": self.registry.allow_fake_ip, "official_origin": self.registry.mode == "official", "source": "github_release" if (
                     (url := card.get("download_url")) and urlsplit(url).hostname == "github.com"
                     and "/releases/download/" in urlsplit(url).path
                 ) else "extensions"}

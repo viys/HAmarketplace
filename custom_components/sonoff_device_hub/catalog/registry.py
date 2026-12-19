@@ -18,12 +18,12 @@ from homeassistant.core import HomeAssistant
 
 from .catalog_contract import validate_public_url
 from ..runtime.const import (
-    CONF_CATALOG_INSTALL, CONF_CATALOG_LOCAL_DIGEST, CONF_CATALOG_MODE, CONF_CATALOG_URL,
+    CONF_CATALOG_FAKE_IP, CONF_CATALOG_INSTALL, CONF_CATALOG_LOCAL_DIGEST, CONF_CATALOG_MODE, CONF_CATALOG_URL,
     DOMAIN, PUBLISHED_CATALOG_URL,
 )
 from ..runtime.events import EventLog, SAFE_ERRORS
 from .extensions_source import ExtensionsSource, SourceError
-from .public_urls import public_connector
+from .public_urls import FakeIpBlocked, public_connector
 from .registry_schema import CatalogError, MAX_BODY, SHA256, validate_catalog_bundle
 from .local_package import MAX_UPLOAD, PUBLIC, Package, atomic_file, check_static, parse_package, publish
 
@@ -89,6 +89,7 @@ class CachedCatalog:
 
 async def _fetch_bytes(
     url: str, *, etag: str | None = None, accept: str = "application/json",
+    allow_fake_ip: bool = False, official: bool = False,
 ) -> Response:
     """GET one body without credentials, redirects or compression."""
     headers = {
@@ -106,7 +107,7 @@ async def _fetch_bytes(
     async with ClientSession(
         timeout=ClientTimeout(total=HTTP_TIMEOUT), trust_env=False,
         cookie_jar=DummyCookieJar(), auto_decompress=False,
-        connector=public_connector(url, official=url == PUBLISHED_CATALOG_URL),
+        connector=public_connector(url, official=official, allow_fake_ip=allow_fake_ip),
     ) as session, session.get(url, headers=headers, allow_redirects=False) as response:
         if response.status != 200:
             return Response(response.status, response.headers.get("ETag"))
@@ -122,9 +123,10 @@ async def _fetch_bytes(
         return Response(response.status, response.headers.get("ETag"), bytes(body))
 
 
-async def _fetch_json(url: str, *, etag: str | None = None) -> Response:
+async def _fetch_json(url: str, *, etag: str | None = None, allow_fake_ip: bool = False, official: bool = False) -> Response:
     """GET one JSON document without credentials, redirects or compression."""
-    return await _fetch_bytes(url, etag=etag, accept="application/json")
+    return await _fetch_bytes(url, etag=etag, accept="application/json",
+                              allow_fake_ip=allow_fake_ip, official=official)
 
 
 def read_local_catalog(hass: HomeAssistant, filename: str) -> bytes:
@@ -157,6 +159,7 @@ class Registry:
         self.catalog_file = catalog_file
         self.base_path = cache_path
         self.mode = mode
+        self.allow_fake_ip = False
         self.url = url
         self.allow_install = mode in (None, "official") or allow_install
         self.source_key = (
@@ -181,6 +184,7 @@ class Registry:
         self.remembered_imported_at: str | None = None
         self.package_dir = cache_path.parent / f"{DOMAIN}.packages"
         self.preview = None
+        self._cleanup_timer: asyncio.TimerHandle | None = None
         self.uploading = False
         self.mutation_lock = asyncio.Lock()
         self._last_manual = float("-inf")
@@ -193,6 +197,36 @@ class Registry:
         # An old expiry callback cannot cancel a newer candidate.
         if self.preview and self.preview[1] == token and (owner is None or self.preview[0] == owner):
             self.preview = None
+
+    def _prune_packages(self, keep: str) -> None:
+        """Remove only Hub-named archives from the private directory."""
+        # A failed cleanup is retried on the next successful restore or activation.
+        try:
+            if self.package_dir.is_symlink() or not self.package_dir.is_dir():
+                return
+            for path in self.package_dir.glob("*.zip"):
+                if (path.stem != keep and SHA256.fullmatch(path.stem)
+                        and not path.is_symlink() and path.is_file()):
+                    path.unlink(missing_ok=True)
+        except OSError:
+            self.events.record("cache_save_failure", error="cache_write")
+
+    async def _cleanup_packages(self) -> None:
+        """Serialize delayed garbage collection with new uploads and source changes."""
+        async with self._source_lock:
+            # Re-read the active reference after waiting, including when switched away.
+            saved = self.package or self.remembered
+            if not self._closed and saved:
+                await self.hass.async_add_executor_job(self._prune_packages, saved.digest)
+
+    def schedule_package_cleanup(self) -> None:
+        """Leave a recovery window for HA's delayed config entry save."""
+        if self._cleanup_timer:
+            self._cleanup_timer.cancel()
+        # Coalesce rapid replacements and retain the last committed archive during a switch.
+        self._cleanup_timer = asyncio.get_running_loop().call_later(
+            60, lambda: self.hass.async_create_task(self._cleanup_packages()),
+        )
 
     def _restore_package(self, digest: str) -> Package:
         """Revalidate the persisted snapshot before making it visible."""
@@ -237,6 +271,7 @@ class Registry:
     async def async_restore_source(self, options: dict) -> None:
         """Use the committed HA options to recover interrupted static publication."""
         root = self.base_path.parent.parent
+        self.allow_fake_ip = self.mode == "custom" and options.get(CONF_CATALOG_FAKE_IP) is True
         try:
             if self.mode == "package":
                 self.allow_install = False
@@ -249,6 +284,7 @@ class Registry:
                 await self.hass.async_add_executor_job(publish, root, self.package_dir, package)
                 self.package = package
                 self._note_package(package, self.imported_at)
+                await self.hass.async_add_executor_job(self._prune_packages, package.digest)
                 self.source_key = "package:" + package.digest
                 self.path = _cache_path(self.base_path, self.source_key)
                 self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
@@ -263,6 +299,8 @@ class Registry:
                 return
         if self.mode != "package":
             await self.hass.async_add_executor_job(self._load_remembered, options)
+            if self.remembered:
+                await self.hass.async_add_executor_job(self._prune_packages, self.remembered.digest)
         await self.async_load()
 
     async def async_activate(self, owner: str, token: str) -> None:
@@ -280,12 +318,13 @@ class Registry:
             root = self.base_path.parent.parent
             archive = self.package_dir / f"{package.digest}.zip"
             job = self.hass.async_add_executor_job
-            await job(atomic_file, archive, blob)
             try:
                 await job(publish, root, self.package_dir, package)
                 async with asyncio.timeout(30):
                     for key in package.data["blueprints"]:
                         await check_static(self.hass, package, key)
+                # Do not leave archives behind when publication or self-check fails.
+                await job(atomic_file, archive, blob)
             except (Exception, asyncio.CancelledError) as error:
                 # Restore old public files before allowing a second activation.
                 await job(publish, root, self.package_dir, self.package)
@@ -297,13 +336,13 @@ class Registry:
             self.package = package
             self._note_package(package, self.imported_at)
             self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
-            self.mode, self.catalog_file, self.allow_install = "package", "", True
+            self.mode, self.catalog_file, self.allow_install, self.allow_fake_ip = "package", "", True, False
             self.source_key = "package:" + package.digest
             self.path = _cache_path(self.base_path, self.source_key)
             self.source_generation += 1
             self.outcome, self.error = "updated", None
 
-    async def async_reuse(self) -> None:
+    async def async_reuse(self, digest: str) -> None:
         """Return to the retained archive without asking for another upload."""
         async with self._source_lock:
             if self._flight is not None and not self._flight.done():
@@ -311,6 +350,9 @@ class Registry:
             remembered, imported = self.remembered, self.remembered_imported_at
             if self._closed or remembered is None or not imported:
                 raise CatalogError("package_invalid")
+            # A different administrator may have replaced the displayed package.
+            if digest != remembered.digest or self.package is not None:
+                raise CatalogError("package_expired")
             package = await self.hass.async_add_executor_job(self._restore_package, remembered.digest)
             self._bind_package(package)
             root = self.base_path.parent.parent
@@ -330,7 +372,7 @@ class Registry:
             self.package = package
             self._note_package(package, imported)
             self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
-            self.mode, self.catalog_file, self.allow_install = "package", "", True
+            self.mode, self.catalog_file, self.allow_install, self.allow_fake_ip = "package", "", True, False
             self.source_key = "package:" + package.digest
             self.path = _cache_path(self.base_path, self.source_key)
             self.source_generation += 1
@@ -462,7 +504,7 @@ class Registry:
         # An abandoned WebSocket request must not cancel other refresh callers.
         return await asyncio.shield(flight)
 
-    async def async_select(self, mode: str, url: str, pasted: str | None, allow_install: bool) -> None:
+    async def async_select(self, mode: str, url: str, pasted: str | None, allow_install: bool, *, allow_fake_ip: bool = False) -> None:
         """Validate a candidate before replacing the active source and its snapshot."""
         if mode not in {"official", "custom", "local"}:
             raise CatalogError("invalid_source_path")
@@ -479,7 +521,9 @@ class Registry:
             if self._flight is not None and not self._flight.done():
                 await asyncio.shield(self._flight)
             target = Registry(self.hass, self.base_path, self.events, mode=mode, url=remembered_url)
-            changed = target.source_key != self.source_key or (mode == "local" and pasted is not None)
+            target.allow_fake_ip = mode == "custom" and allow_fake_ip is True
+            changed = (target.source_key != self.source_key or (mode == "local" and pasted is not None)
+                       or target.allow_fake_ip != self.allow_fake_ip)
             if mode == "local" and pasted is not None:
                 # Replacing a pasted catalog is intentional.
                 try:
@@ -507,6 +551,7 @@ class Registry:
                     self._note_package(self.package, self.imported_at)
                 self.package = self.imported_at = None
             self.mode, self.url, self.catalog_file = mode, target.url, ""
+            self.allow_fake_ip = target.allow_fake_ip
             self.path, self.source_key, self.catalog = target.path, target.source_key, target.catalog
             # Trust must be granted in a separate save after selecting new content.
             self.allow_install = mode == "official" or (not changed and allow_install)
@@ -520,6 +565,7 @@ class Registry:
     def source_options(self) -> dict:
         """Persist install approval with the specific pasted snapshot it authorizes."""
         options = {CONF_CATALOG_MODE: self.mode, CONF_CATALOG_URL: self.url, CONF_CATALOG_INSTALL: self.allow_install}
+        options[CONF_CATALOG_FAKE_IP] = self.allow_fake_ip
         remembered = self.package or self.remembered
         imported = self.imported_at or self.remembered_imported_at
         if remembered is not None and imported:
@@ -553,6 +599,8 @@ class Registry:
         """Stop the owned refresh and finish any persistence already in flight."""
         async with self._source_lock:
             self._closed = True
+            if self._cleanup_timer:
+                self._cleanup_timer.cancel()
             if self._flight is not None and not self._flight.done():
                 self._flight.cancel()
                 try:
@@ -599,7 +647,8 @@ class Registry:
                 address = self.url if self.mode == "custom" else PUBLISHED_CATALOG_URL
                 response = await (
                     self.fetch(conditional) if self._fetch_injected
-                    else _fetch_json(address, etag=conditional)
+                    else _fetch_json(address, etag=conditional, allow_fake_ip=self.allow_fake_ip,
+                                     official=self.mode in (None, "official"))
                 )
 
             etag = response.etag if response.etag and _ETAG.fullmatch(response.etag) else None
@@ -633,6 +682,9 @@ class Registry:
                 code = "cache_write"
             elif isinstance(error, TimeoutError):
                 code = "timeout"
+            elif self.mode == "custom" and isinstance(getattr(error, "os_error", error), FakeIpBlocked):
+                # aiohttp wraps resolver failures in a connector error.
+                code = "fake_ip_blocked"
             else:
                 code = "offline"
             self.error = code if code in SAFE_ERRORS else "invalid_schema"

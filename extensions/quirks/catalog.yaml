@@ -34,9 +34,3 @@ swv1c-quirk:
   commit: 6ff697e094501c60eb02d44baf31432da227f55e
   file: zhaquirks/sonoff/swv1c.py
   version: 1.0.0
-swv2c-quirk:
-  repository: zigpy/zha-device-handlers
-  pr: 5110
-  commit: 49392dcc1d457c366f1ef47f12203da3f274c0a8
-  file: zhaquirks/sonoff/sonoff_swv2c.py
-  version: 1.0.0

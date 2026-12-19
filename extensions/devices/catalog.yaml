@@ -21,8 +21,6 @@ swv-zf2:
   integrations:
   - zha
   - mqtt
-  quirks:
-  - swv2c-quirk
   dashboard:
   - swv-schedule
 
@@ -31,8 +29,6 @@ swv-zf2e:
   integrations:
   - zha
   - mqtt
-  quirks:
-  - swv2c-quirk
   dashboard:
   - swv-schedule
 
@@ -41,8 +37,6 @@ swv-zf2u:
   integrations:
   - zha
   - mqtt
-  quirks:
-  - swv2c-quirk
   dashboard:
   - swv-schedule
 
@@ -71,8 +65,6 @@ swv-zn2e:
   integrations:
   - zha
   - mqtt
-  quirks:
-  - swv2c-quirk
   dashboard:
   - swv-schedule
 
@@ -81,8 +73,6 @@ swv-zn2u:
   integrations:
   - zha
   - mqtt
-  quirks:
-  - swv2c-quirk
   dashboard:
   - swv-schedule
 

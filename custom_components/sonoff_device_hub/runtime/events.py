@@ -31,7 +31,7 @@ _EVENT_TYPES = {
     "quirk_bound": ("quirk", "ready", logging.INFO),
 }
 SAFE_ERRORS = frozenset({
-    "timeout", "offline", "http_status", "unexpected_encoding", "missing_cache",
+    "timeout", "offline", "fake_ip_blocked", "http_status", "unexpected_encoding", "missing_cache",
     "invalid_json", "duplicate_key", "too_deep", "too_large", "invalid_schema",
     "duplicate_id", "invalid_artifact_url", "invalid_repository", "publisher_mismatch",
     "dangling_reference", "missing_release", "inverted_bounds", "revocation_digest", "release_mutated",

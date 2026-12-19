@@ -50,7 +50,7 @@ class TestCatalogSources(TestCase):
         def quirk(_key, source, _models, *, include_url):
             """Return a pinned, already reviewed script for a compiler fixture."""
             assert include_url
-            return {"version": source["version"], "download_url": origin}, self.script
+            return {"version": source["version"], "download_url": origin}, self.script.replace(b"Test model", _key.encode())
 
         with patch("generate_catalog.resolve_quirk", side_effect=quirk), patch(
             "generate_catalog.verify_remote_file",
@@ -90,7 +90,7 @@ class TestCatalogSources(TestCase):
         def quirk(_key, source, _models, *, include_url):
             """Return a local stand-in so the compiler does not contact GitHub."""
             assert include_url
-            return {"version": source["version"], "download_url": "https://example.invalid/quirk.py"}, self.script
+            return {"version": source["version"], "download_url": "https://example.invalid/quirk.py"}, self.script.replace(b"Test model", _key.encode())
 
         with patch("generate_catalog.resolve_quirk", side_effect=quirk), patch(
             "generate_catalog.verify_remote_file",
@@ -129,7 +129,7 @@ class TestCatalogSources(TestCase):
         for key, entry in hosted["quirks"].items():
             relative = f"quirks/{key}/quirk.py"
             self.assertEqual(entry["download_url"], f"{pages}/{relative}")
-            self.assertEqual(hosted_blobs[relative], self.script)
+            self.assertEqual(hosted_blobs[relative], self.script.replace(b"Test model", key.encode()))
 
     def test_pushed_repository_resolves_links_and_keeps_digest(self):
         """A pushed ref supplies install links; Pages and fork Quirks share one digest."""

@@ -51,6 +51,10 @@ Choose a source under **More actions → Catalog source**.
 
 Save Official, Custom URL, or Paste JSON with **Validate and save**. To install extensions from a custom URL or pasted catalog, save and review the content first, then open the settings, select **Allow installation from this source**, and save. Confirm again after changing the source, URL, or pasted content. Those catalogs still need Home Assistant to reach each extension address. A pasted catalog that contains package file paths is rejected; upload that file with **Local ZIP**.
 
+**Allow Fake-IP DNS** is off by default. Enable it under **Custom URL** only if you trust a proxy that resolves domains to `198.18.0.0/15`. It applies to the catalog, Quirk downloads and Dashboard cards fetched by Hub. It does not change official, pasted or ZIP sources, Home Assistant’s native blueprint importer, or the checks for other private addresses. Changing this setting requires a fresh validation and installation approval.
+
+Hub keeps the last activated ZIP when switching away. After a replacement, it clears older managed archives after a short recovery window. If another administrator replaces the saved ZIP, reopen the source settings before activating it.
+
 For **Local ZIP**, choose the ZIP and read the preview. It shows the package build time in UTC, the resource counts, and the warning that blueprint YAML becomes public and that Python and JavaScript can run after installation. **Activate package** only switches the catalog. It does not install extensions. The panel then shows that build time and a separate import time, also in UTC. Times are not used to decide which package is active.
 
 Install or reinstall each Quirk and Dashboard card from the device or model page. The same version can be installed again when the package contents changed; Hub does not treat that as a newer version. Quirk installation asks you to restart Home Assistant so ZHA loads the file. Blueprint import opens Home Assistant’s own import dialog. If the dialog was already open, close it and open it again after a package replacement so the preview matches the current YAML.

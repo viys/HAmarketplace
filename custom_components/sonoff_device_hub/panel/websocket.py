@@ -153,6 +153,7 @@ async def _handle(
         registry = runtime.registry
         reply = {
             "mode": registry.mode or "official", "url": registry.url,
+            "allow_fake_ip": registry.allow_fake_ip,
             "pasted": registry.remembered_pasted(), "allow_install": registry.allow_install,
         }
     elif suffix == "cancel_package":
@@ -174,9 +175,10 @@ async def _handle(
                 if msg.get("token"):
                     await registry.async_activate(connection.user.id, msg["token"])
                 else:
-                    await registry.async_reuse()
+                    await registry.async_reuse(msg.get("digest", ""))
             else:
-                await registry.async_select(msg["mode"], msg.get("url", "").strip(), msg.get("pasted"), msg.get("allow_install", False))
+                await registry.async_select(msg["mode"], msg.get("url", "").strip(), msg.get("pasted"),
+                                            msg.get("allow_install", False), allow_fake_ip=msg.get("allow_fake_ip", False))
         except (CatalogError, OSError) as error:
             code = str(error) if isinstance(error, CatalogError) else "cache_write"
             connection.send_error(message_id, code, "Catalog source could not be saved")
@@ -185,6 +187,8 @@ async def _handle(
         options = {key: value for key, value in entry.options.items() if key not in {CONF_CATALOG_FILE, CONF_CATALOG_LOCAL_DIGEST}}
         options.update(registry.source_options())
         hass.config_entries.async_update_entry(entry, options=options)
+        if msg.get("token") and registry.package:
+            registry.schedule_package_cleanup()
         runtime.reviewed_quirks.clear()
         if registry.package:
             await runtime.async_refresh_extension_updates()
@@ -429,9 +433,11 @@ def register_commands(hass: HomeAssistant) -> None:
         "set_catalog_source": {
             "mode": probatio.All(str, probatio.Match(r"^(official|custom|local|package)\Z")),
             probatio.Optional("token"): _OPERATION,
+            probatio.Optional("digest"): _DIGEST,
             probatio.Optional("url"): probatio.All(str, probatio.Length(max=2048)),
             probatio.Optional("pasted"): probatio.All(str, probatio.Length(max=MAX_BODY)),
             probatio.Optional("allow_install"): bool,
+            probatio.Optional("allow_fake_ip"): bool,
         },
         "get_quirk": {**device, probatio.Optional("extension_id"): _EXTENSION},
         "prepare_quirk": {"action": _QUIRK_ACTION, **device, probatio.Optional("extension_id"): _EXTENSION},

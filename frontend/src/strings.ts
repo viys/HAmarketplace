@@ -39,6 +39,8 @@ const en = {
   packageExpired: "This preview expired or the source changed. Upload the ZIP again.",
   packageMissing: "The saved package is unavailable. Upload it again or select another source.",
   packageBuilt: "Built", packageImported: "Imported", packageUnknown: "Unknown", reinstall: "Reinstall",
+  sourceFakeIp: "Allow Fake-IP DNS",
+  sourceFakeIpBlocked: "Fake-IP detected. If you trust your proxy, select “Allow Fake-IP DNS” and try again.",
   sourceLocal: "Paste JSON", sourceUrl: "Catalog URL", sourceJson: "Catalog JSON",
   sourceInstall: "Allow installation from this source", sourceSave: "Validate and save",
   sourceSaving: "Saving…",

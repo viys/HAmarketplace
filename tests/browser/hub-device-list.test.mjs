@@ -38,6 +38,10 @@ test("catalog menu switches between URL and pasted JSON, and explains a local re
             case "sonoff_device_hub/get_catalog_source": return {
               mode: state.mode, url: state.url, pasted: state.pasted, allow_install: false };
             case "sonoff_device_hub/set_catalog_source":
+              if (msg.mode === "custom" && !msg.allow_fake_ip) {
+                await new Promise((resolve) => { state.rejectProxy = resolve; });
+                throw Object.assign(new Error("Blocked"), { code: "fake_ip_blocked" });
+              }
               if (msg.pasted === "bad") throw Error("invalid_json");
               Object.assign(state, { mode: msg.mode, url: msg.url ?? state.url, pasted: msg.pasted ?? state.pasted });
               return snapshot();
@@ -55,12 +59,27 @@ test("catalog menu switches between URL and pasted JSON, and explains a local re
     await page.getByLabel("Search devices…").waitFor();
     await open();
     await page.getByRole("radio", { name: "Custom URL" }).check();
+    const proxy = page.getByRole("checkbox", { name: /Fake-IP DNS/ });
+    assert.equal(await proxy.isChecked(), false);
+    await proxy.check();
     await page.getByLabel("Catalog URL").fill("https://example.com/catalog.json");
+    assert.equal(await proxy.isChecked(), false);
     await page.getByRole("radio", { name: "Official" }).check();
     await page.getByRole("radio", { name: "Custom URL" }).check();
     assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
     await page.getByRole("button", { name: "Use Custom URL" }).click();
+    await page.waitForFunction(() => !!window.catalogSourceTest.rejectProxy);
+    assert.equal(await page.getByLabel("Catalog URL").isDisabled(), true);
+    await page.evaluate(() => window.catalogSourceTest.rejectProxy());
+    const hint = page.getByText(/Fake-IP detected/);
+    await hint.waitFor();
+    assert.equal(await page.evaluate(() => window.catalogSourceTest.mode), "official");
+    await proxy.check();
+    await hint.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "Use Custom URL" }).click();
     await page.waitForFunction(() => window.catalogSourceTest.mode === "custom");
+    assert.equal(await page.evaluate(() => window.catalogSourceTest.requests.find(
+      (msg) => msg.type === "sonoff_device_hub/set_catalog_source").allow_fake_ip), false);
     assert.equal(await page.getByRole("button", { name: "Use Custom URL" }).count(), 0);
     assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
     await open();
@@ -549,7 +568,7 @@ test("local ZIP keeps UTC text across time zones and encodes the official import
             }
             if (message.type === "sonoff_device_hub/set_catalog_source") {
               if (message.mode === "package" && message.token && message.token !== "preview-token") throw { code: "package_expired" };
-              if (message.mode === "package" && !message.token && !state.digest) throw { code: "package_invalid" };
+              if (message.mode === "package" && !message.token && (!state.digest || message.digest !== state.digest)) throw { code: "package_expired" };
               if (message.mode === "package" && message.token) {
                 state.digest = "d".repeat(64);
                 state.imported = "2026-12-18T07:35:16Z";

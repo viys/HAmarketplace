@@ -445,6 +445,10 @@ class QuirkLifecycle:
             before, after, backup = await self.hass.async_add_executor_job(self._check_plan, plan, state["installed"])
             if backup != plan.backup:
                 raise QuirkPreflightError("target_changed")
+            # A verified same-byte reinstall has no transition to journal or publish.
+            if (plan.candidate and plan.candidate.package_digest and before and after
+                    and before["version"] == after["version"] and before["digest"] == after["digest"]):
+                return self.status()
             pending = {"id": plan_id, "owner": owner, "extension_id": plan.extension_id, "action": plan.action,
                        "before": before, "after": after, "state": "applying"}
             if backup:

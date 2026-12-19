@@ -29,6 +29,8 @@ The script builds the panel, reads the version from [`manifest.json`](../custom_
 
 Extract the ZIP into `custom_components/sonoff_device_hub/` under an isolated Home Assistant configuration directory, and confirm that it contains `manifest.json` and `frontend/panel.js`. Restart Home Assistant, add the **Sonoff Device Hub** integration, and open the sidebar panel with an administrator account. If the panel fails to load, check the Home Assistant log and the built files in the installed directory first. [Package script](../tools/package/package_local.py) · [Installation](../README.md)
 
+When compiling pinned scripts for publication or ZIP export, the generator uses Hub’s static Quirk checks and rejects a manufacturer/model registered by multiple scripts, including aliases. Keep one owner for every registration.
+
 ### Build a local extension source
 
 Run from the repository root. The first command packages all declared resources. For the second, put your edited script at the example path or substitute its path.
@@ -36,9 +38,17 @@ Run from the repository root. The first command packages all declared resources.
 ```sh
 python -m tools.package.package_extensions
 python -m tools.package.package_extensions --quirk snzb-02dr2-quirk=build/local-extensions/snzb02dr2.py
+python -m tools.package.package_extensions --refresh
+python -m tools.package.package_extensions --offline
 ```
 
-Use the ZIP under `build/local-extensions/` as a Hub source. Keep the integration installer separate. The command prints each pin or override. It needs GitHub for remaining pins and third-party releases. After packaging, all installation files are in the ZIP. Share only resources you can redistribute.
+Use the ZIP under `build/local-extensions/` as a Hub source. Keep the integration installer separate. After packaging, all installation files are in the ZIP. Share only resources you can redistribute.
+
+Local packaging caches verified upstream Quirks and third-party Dashboard assets in `.cache/extensions/` (ignored by Git). A normal build downloads only missing, invalid or blocked entries or changed sources. With a complete cache it makes no GitHub requests, even to check for new Dashboard releases. The command prints each pin or release tag and whether it was cached or downloaded. Set `GH_TOKEN` if anonymous GitHub requests are rate limited.
+
+- Use `--refresh` to revalidate pinned Quirks and download the latest allowed stable Dashboard releases. Each successful download replaces its own cache entry. A failed refresh stops packaging.
+- Use `--offline` to prohibit network access. Missing or unusable entries stop packaging and identify the resource. Run a normal build online once to populate the cache. The two flags are mutually exclusive.
+- Blueprints, SONOFF Dashboard files and explicit `--quirk` overrides always come from the working files. Overrides never replace cached upstream scripts. Preview and production publication do not use this cache.
 
 The companion `catalog.json` matches the latest successful ZIP. Each local generation sets `built_at` in UTC, e.g. `2026-12-18T07:30:42Z` gives `sonoff-extensions-local-20261218T073042Z.zip`. Same-second collisions add `-1`, `-2`, etc. Production and preview each retain their previous timestamp until catalog content changes. Upgrade Hub readers before publishing the field. Older strict readers reject it. New readers accept older catalogs without it.
 

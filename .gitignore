@@ -233,6 +233,7 @@ __marimo__/
 __pycache__/
 *.pyc
 /build
+/.cache/extensions/
 
 /coverage-report/
 /dashboard-coverage-report/

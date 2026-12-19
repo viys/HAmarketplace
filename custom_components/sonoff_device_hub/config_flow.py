@@ -15,6 +15,7 @@ from .runtime.const import (
     CONF_CATALOG_INSTALL,
     CONF_CATALOG_LOCAL_DIGEST,
     CONF_CATALOG_MODE,
+    CONF_CATALOG_FAKE_IP,
     CONF_CATALOG_URL,
     DOMAIN,
     NAME,
@@ -63,7 +64,8 @@ class DeviceHubOptionsFlow(OptionsFlow):
                     raise CatalogError("not_ready")
                 pasted = (user_input.get("catalog_json") or None) if selected == "local" else None
                 async with registry.mutation_lock:
-                    await registry.async_select(selected, url, pasted, allowed)
+                    await registry.async_select(selected, url, pasted, allowed,
+                                                allow_fake_ip=user_input.get(CONF_CATALOG_FAKE_IP, False))
             except CatalogError as error:
                 errors["base"] = str(error)
             except (OSError, RuntimeError):
@@ -79,6 +81,7 @@ class DeviceHubOptionsFlow(OptionsFlow):
                 vol.Required("catalog_source", default="official" if selected == "package" else selected): vol.In(["official", "custom", "local"]),
                 vol.Optional(CONF_CATALOG_URL, default=url): TextSelector(),
                 vol.Optional("catalog_json"): TextSelector(TextSelectorConfig(multiline=True)),
+                vol.Optional(CONF_CATALOG_FAKE_IP, default=self._entry.options.get(CONF_CATALOG_FAKE_IP, False)): bool,
                 vol.Optional(CONF_CATALOG_INSTALL, default=allowed): bool,
             }),
             errors=errors,

@@ -29,6 +29,8 @@ python tools/package/package_local.py
 
 将 ZIP 内容解压到隔离 HA 配置目录下的 `custom_components/sonoff_device_hub/`，确认其中包含 `manifest.json` 和 `frontend/panel.js`。重启 HA，添加 **Sonoff Device Hub** 集成，再用管理员账户打开侧边栏面板。若面板加载失败，优先核对 HA 日志和实际安装目录中的构建文件。 [打包脚本](../../tools/package/package_local.py) · [安装说明](README.zh-CN.md)
 
+发布或导出 ZIP 时，生成器复用 Hub 的 Quirk 静态校验。如果多个脚本注册了相同厂商和型号（包括附加型号），构建将失败。每个注册组合应只归属一个脚本。
+
 ### 构建本地扩展源
 
 在仓库根目录运行。第一条命令打包全部声明资源。运行第二条前，将已编辑的脚本放在示例位置或替换为实际路径。
@@ -36,9 +38,17 @@ python tools/package/package_local.py
 ```sh
 python -m tools.package.package_extensions
 python -m tools.package.package_extensions --quirk snzb-02dr2-quirk=build/local-extensions/snzb02dr2.py
+python -m tools.package.package_extensions --refresh
+python -m tools.package.package_extensions --offline
 ```
 
-将 `build/local-extensions/` 下的 ZIP 用作 Hub 来源，与集成安装包分开使用。命令会打印各项固定提交或覆盖路径。其余固定提交和第三方 Release 仍需联网访问 GitHub。打包后安装所需文件均在 ZIP 内。请仅分享有权分发的资源。
+将 `build/local-extensions/` 下的 ZIP 用作 Hub 来源，与集成安装包分开使用。打包后安装所需文件均在 ZIP 内。请仅分享有权分发的资源。
+
+本地打包将通过校验的上游 Quirk 和第三方 Dashboard 文件缓存在 `.cache/extensions/`，Git 会忽略该目录。默认只下载缓存缺失、损坏、被禁用或来源发生变化的资源。缓存完整时不会请求 GitHub，也不会检查 Dashboard 是否有新版本。命令会打印固定提交或发布标签，并标明使用缓存还是下载。匿名请求受限时可设置 `GH_TOKEN`。
+
+- `--refresh` 重新校验 Quirk 固定提交，并下载第三方 Dashboard 最新的合规稳定版。各项资源下载成功后分别更新缓存，刷新失败则停止打包。
+- `--offline` 禁止联网。缓存缺失或不可用时停止打包并提示资源 ID。首次使用前先联网执行一次默认打包。两个参数不能同时使用。
+- 蓝图、SONOFF Dashboard 和 `--quirk` 指定的覆盖文件始终读取本地文件。覆盖文件不会写入上游缓存。预览和正式发布都不使用此缓存。
 
 同目录的 `catalog.json` 与最后一次成功打包一致。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。正式与预览各自在目录内容变化时更新时间。先升级 Hub 读取端，再发布新字段。旧版严格校验会拒绝该字段，新版可读缺少时间的旧目录。
 

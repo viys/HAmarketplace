@@ -20,7 +20,7 @@ from jsonschema import ValidationError
 
 from catalog_sources import (
     unique_json_object, validate_catalog, REPOSITORY, download, pages_relative, quirk_artifact,
-    resolve_card, resolve_quirk,
+    check_quirk_overlaps, resolve_card, resolve_quirk,
 )
 from merge_pages import preserve_prefix
 from publication import KINDS, production_devices, publication_plan
@@ -322,6 +322,8 @@ def build_from_sources(
             blobs[quirk_artifact(key, entry)] = raw
         else:
             quirks[key] = preview_quirk(source)
+    if publish:
+        check_quirk_overlaps(quirks, blobs)
     if repository is None:
         raise ValueError("--repository is required")
 

@@ -161,7 +161,8 @@ async def resolve_candidate(card: dict) -> dict:
             timeout=ClientTimeout(total=20), trust_env=False, cookie_jar=DummyCookieJar(),
             auto_decompress=False,
             headers={"Accept-Encoding": "identity", "User-Agent": _USER_AGENT},
-            **({"connector": public_connector(card["download_url"] or "", official=card.get("official_origin", False))}
+            **({"connector": public_connector(card["download_url"] or "", official=card.get("official_origin", False),
+                                               allow_fake_ip=card.get("allow_fake_ip", False))}
                if "download_url" in card else {}),
         ) as session:
             if card.get("download_url"):

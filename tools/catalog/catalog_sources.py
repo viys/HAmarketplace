@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 from pathlib import Path
@@ -14,6 +13,10 @@ from urllib.request import Request, urlopen
 # Load the single contract without importing HA or the integration entrypoint.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components/sonoff_device_hub/catalog"))
 from catalog_contract import unique_json_object, validate_catalog
+
+# The preflight module uses only the standard library and never loads a Quirk.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components/sonoff_device_hub/quirks"))
+from quirk_preflight import MAX_QUIRK_BYTES, QuirkPreflightError, catalog_quirk_target
 
 MAX_DOWNLOAD = 1024 * 1024
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
@@ -104,23 +107,27 @@ def resolve_quirk(key: str, source: dict, models: set[tuple[str, str]], *, inclu
 
 
 def check_registration(key: str, raw: bytes, models: set[tuple[str, str]]) -> None:
-    """Check local overrides and upstream scripts without executing them."""
-    # Dynamic builder calls are rejected, matching Hub install preflight.
-    found = set()
-    for node in ast.walk(ast.parse(raw, filename=key)):
-        if not isinstance(node, ast.Call):
-            continue
-        call = node.func
-        if not ((isinstance(call, ast.Name) and call.id == "QuirkBuilder") or (
-            isinstance(call, ast.Attribute) and call.attr in {"QuirkBuilder", "applies_to", "also_applies_to"}
-        )):
-            continue
-        pair = node.args if len(node.args) == 2 and not node.keywords else ()
-        if not all(isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value for arg in pair):
-            raise ValueError(f"Quirk {key} uses dynamic registration")
-        found.add((pair[0].value, pair[1].value))
-    if not models or not models <= found:
-        raise ValueError(f"Quirk {key} missing target identities: {sorted(models - found)}")
+    """Apply the Hub's install checks to upstream pins and local overrides."""
+    # Reject oversized overrides before parsing their syntax tree.
+    if not 0 < len(raw) <= MAX_QUIRK_BYTES:
+        raise ValueError(f"invalid Quirk size: {key}")
+    try:
+        catalog_quirk_target(raw, models)
+    except QuirkPreflightError as error:
+        reason = "missing target identities" if str(error) == "incompatible_device" else "unsupported or dynamic registration"
+        raise ValueError(f"Quirk {key}: {reason}") from error
+
+
+def check_quirk_overlaps(quirks: dict, files: dict[str, bytes]) -> None:
+    """Reject cross-file collisions, including aliases absent from the device list."""
+    owners = {}
+    for key, entry in quirks.items():
+        # Include unchanged Pages artifacts as well as freshly resolved pins.
+        raw = files[quirk_artifact(key, entry)]
+        for identity in sorted(catalog_quirk_target(raw).registrations):
+            if identity in owners:
+                raise ValueError(f"duplicate Quirk registration {identity}: {owners[identity]} and {key}")
+            owners[identity] = key
 
 
 def resolve_card(key: str, source: dict, previous: dict, root: Path) -> dict:

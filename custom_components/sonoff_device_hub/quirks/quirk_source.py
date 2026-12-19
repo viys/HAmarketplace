@@ -38,7 +38,7 @@ def quirk_dirs_in_catalog(catalog: dict) -> set[str]:
 
 async def _fetch_raw(
     url: str, *, max_bytes: int, json_body: bool, host: str | None = "raw.githubusercontent.com",
-    official: bool = False,
+    official: bool = False, allow_fake_ip: bool = False,
 ) -> bytes:
     """Read an artifact from the caller's fixed host without following redirects."""
     try:
@@ -55,7 +55,7 @@ async def _fetch_raw(
         async with ClientSession(
             timeout=ClientTimeout(total=SOURCE_TIMEOUT), trust_env=False,
             cookie_jar=DummyCookieJar(), auto_decompress=False,
-            connector=public_connector(url, official=official),
+            connector=public_connector(url, official=official, allow_fake_ip=allow_fake_ip),
         ) as session:
             async with session.get(url, headers=headers, allow_redirects=False) as response:
                 if response.status != 200:
@@ -77,7 +77,7 @@ async def _fetch_raw(
     return raw
 
 
-async def fetch_published_quirk(extension_id: str, entry: dict, *, official: bool = False) -> tuple[str, bytes]:
+async def fetch_published_quirk(extension_id: str, entry: dict, *, official: bool = False, allow_fake_ip: bool = False) -> tuple[str, bytes]:
     """Fetch the quirk file announced by version and download_url."""
     version = entry.get("version")
     url = entry.get("download_url")
@@ -88,5 +88,6 @@ async def fetch_published_quirk(extension_id: str, entry: dict, *, official: boo
         or not isinstance(url, str)
     ):
         raise QuirkSourceError("invalid_source_path")
-    raw = await _fetch_raw(url, max_bytes=MAX_ARTIFACT_BYTES, json_body=False, host=None, official=official)
+    raw = await _fetch_raw(url, max_bytes=MAX_ARTIFACT_BYTES, json_body=False, host=None, official=official,
+                           allow_fake_ip=allow_fake_ip)
     return extension_id, raw

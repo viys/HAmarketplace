@@ -51,6 +51,10 @@
 
 Official、Custom URL 和 Paste JSON 用 **Validate and save** 保存。要从自定义网址或粘贴目录安装扩展，先保存并核对内容，再打开设置，勾选 **Allow installation from this source** 并保存。更换来源、URL 或粘贴内容后，需要重新确认。这些目录里的扩展地址仍须能从 Home Assistant 访问。粘贴内容如果使用包内相对路径，会被拒绝，应改用 **Local ZIP** 上传。
 
+**Allow Fake-IP DNS** 默认关闭。仅当你信任将域名解析到 `198.18.0.0/15` 的代理时，才在 **Custom URL** 下开启。它只影响 Hub 获取自定义目录、Quirk 和 Dashboard 卡片，不改变官方源、粘贴 JSON、本地 ZIP、HA 原生蓝图导入及其他私网地址的校验。修改开关后需重新校验目录并确认安装授权。
+
+切换到其他来源时，Hub 保留最近一次启用的 ZIP。替换成功并经过短暂的恢复期后，会清理旧的受管压缩包。如果其他管理员已替换保存的包，请重新打开来源设置，核对后再启用。
+
 使用 **Local ZIP** 时，先选择 ZIP 并阅读预览。预览包含 UTC 构建时间、资源数量，以及蓝图 YAML 会公开、安装后的 Python 和 JavaScript 会执行的提示。**Activate package** 只切换目录，不会安装扩展。启用后，面板同时显示该构建时间和单独的 UTC 导入时间。这两个时间不决定当前是哪一个包。
 
 在设备或型号页面分别安装或重装 Quirk 和 Dashboard 卡片。包内同版本内容变化时可以再次安装，Hub 不会把它显示成更高版本。Quirk 安装会提示重启 Home Assistant，以便 ZHA 加载文件。蓝图导入打开的是 Home Assistant 自己的导入弹窗。如果弹窗已经打开，替换包之后先关闭它，再从 Hub 重新打开，预览才会是当前 YAML。

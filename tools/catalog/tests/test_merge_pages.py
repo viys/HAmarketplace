@@ -368,7 +368,7 @@ class ProductionSiteTests(TestCase):
             with patch("merge_pages.download", download), patch.object(generator, "REPO_ROOT", sources), patch.object(
                 generator, "BLUEPRINTS_ROOT", sources / "blueprints",
             ), patch.object(generator, "verify_remote_file"), patch.object(
-                generator, "resolve_quirk", return_value=({"version": "1.0.0"}, b"old pin"),
+                generator, "resolve_quirk", return_value=({"version": "1.0.0"}, b'QuirkBuilder("SONOFF", "DEMO")'),
             ) as resolve:
                 # An empty site requires explicit bootstrap, first preview and then production.
                 with self.assertRaisesRegex(ValueError, "other Pages prefix"):
@@ -393,7 +393,7 @@ class ProductionSiteTests(TestCase):
                 site = root / "two"
                 verify_published(urls["production_url"], snap)
                 self.assertFalse((site / module).exists())
-                self.assertEqual((site / script).read_bytes(), b"old pin")
+                self.assertEqual((site / script).read_bytes(), b'QuirkBuilder("SONOFF", "DEMO")')
                 self.assertIn(b"1.0.1", (site / blueprint).read_bytes())
                 self.assertEqual((site / "preview/catalog.json").read_bytes(), preview)
                 self.assertEqual(json.loads((site / "resource-digests.json").read_bytes())["dashboard"], {})

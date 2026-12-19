@@ -19,10 +19,15 @@ class ExtensionArchiveTests(TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        self.cache = self.root / "cache"
+        self.enterContext(patch.object(pkg, "CACHE_ROOT", self.cache))
         devices = pkg.gen.load_devices(pkg.gen.REPO_ROOT / "devices/catalog.yaml")
-        self.raw = "".join(f"QuirkBuilder({r['predicates']['manufacturer']!r}, {r['predicates']['model']!r})\n"
-                           for d in devices for r in d["match_rules"] if r["integration"] == "zha").encode()
-        self.pin = self.enterContext(patch.object(pkg.sources, "resolve_quirk", return_value=({}, self.raw)))
+        self.scripts = {}
+        for device in devices:
+            for key in device["quirks"]:
+                self.scripts.setdefault(key, bytearray()).extend(f'QuirkBuilder("SONOFF", "{device["model"]}")\n'.encode())
+        self.pin = self.enterContext(patch.object(pkg.sources, "resolve_quirk",
+                                                  side_effect=lambda key, *_: ({}, bytes(self.scripts[key]))))
         self.enterContext(patch.object(pkg.gen, "utc_second", return_value="2026-12-18T07:30:42Z"))
         self.asset = self.enterContext(patch.object(pkg.sources, "download", return_value=b"module"))
         cards = pkg.gen.load_cards(pkg.gen.REPO_ROOT / "dashboard/catalog.yaml")
@@ -31,15 +36,83 @@ class ExtensionArchiveTests(TestCase):
         url = f"https://github.com/{source['repository']}/releases/download/v1.2.3/{asset}"
         self.release = dict(id=1, tag_name="v1.2.3", draft=False, prerelease=False,
                             assets=[dict(name=asset, size=6, browser_download_url=url)])
-        self.enterContext(patch.object(pkg.sources, "github_api", return_value=self.release))
+        self.api = self.enterContext(patch.object(pkg.sources, "github_api", return_value=self.release))
         self.card = key
         self.key = next(iter(pkg.gen.load_yaml(pkg.gen.REPO_ROOT / "quirks/catalog.yaml")))
+
+    def test_cached_build(self):
+        """Warm default and offline builds never query GitHub, including releases."""
+        expected = pkg.build([])
+        # Fail even on metadata-only requests or unexpected override resolution.
+        self.pin.side_effect = self.api.side_effect = self.asset.side_effect = AssertionError
+        self.assertEqual(pkg.build([]), expected)
+        self.assertEqual(pkg.build([], mode="offline"), expected)
+        script = self.root / "override.py"
+        script.write_bytes(self.scripts[self.key] + b"# edit")
+        _, files = pkg.build([f"{self.key}={script}"], mode="offline")
+        self.assertEqual(files[f"quirks/{self.key}/quirk.py"], script.read_bytes())
+        self.assertEqual(pkg.build([]), expected)
+
+    def test_offline_and_repair(self):
+        """Missing or damaged entries fail offline and reload individually online."""
+        with self.assertRaisesRegex(ValueError, self.key):
+            pkg.build([], mode="offline")
+        self.pin.assert_not_called()
+        expected = pkg.build([])
+        self.pin.reset_mock()
+        # Corrupt one file of each kind, without changing the declarations.
+        for kind in ("dashboard", "quirks"):
+            entry = next((self.cache / kind).glob("*.cache"))
+            entry.write_bytes(entry.read_bytes() + b"x")
+            with self.assertRaisesRegex(ValueError, "offline cache"):
+                pkg.build([], mode="offline")
+            self.assertEqual(pkg.build([]), expected)
+        self.pin.assert_called_once()
+        self.assertEqual(self.api.call_count, 2)
+        self.assertEqual(self.asset.call_count, 2)
+
+    def test_refresh(self):
+        """Explicit refresh updates both pins and card releases, retaining good bytes on failure."""
+        expected = pkg.build([])
+        self.asset.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            pkg.build([], mode="refresh")
+        self.assertEqual(pkg.build([], mode="offline"), expected)
+        # Change the upstream tag and asset without touching the declaration.
+        self.asset.side_effect = None
+        self.asset.return_value = b"new js"
+        self.release["tag_name"] = "v2.0.0"
+        asset = self.release["assets"][0]
+        asset["browser_download_url"] = asset["browser_download_url"].replace("v1.2.3", "v2.0.0")
+        self.pin.reset_mock()
+        doc, files = pkg.build([], mode="refresh")
+        self.assertEqual(self.pin.call_count, len(self.scripts))
+        card = doc["dashboard"][self.card]
+        self.assertEqual(card["version"], "2.0.0")
+        self.assertEqual(files[card["download_url"]], b"new js")
+        self.assertEqual(pkg.build([], mode="offline"), (doc, files))
+
+    def test_pin_change(self):
+        """Changing one commit invalidates just its own cached registration."""
+        pkg.build([])
+        self.pin.reset_mock()
+        # Preserve all unrelated manifests and use a different valid SHA.
+        load = pkg.gen.load_yaml
+        manifest = pkg.gen.REPO_ROOT / "quirks/catalog.yaml"
+        pins = load(manifest)
+        pins[self.key]["commit"] = "a" * 40
+        with patch.object(pkg.gen, "load_yaml", side_effect=lambda p: pins if p == manifest else load(p)):
+            with self.assertRaisesRegex(ValueError, self.key):
+                pkg.build([], mode="offline")
+            pkg.build([])
+        self.pin.assert_called_once()
+        self.api.assert_called_once()
 
     def test_pair(self):
         """Keep two same-second builds and their exact bytes."""
         # Local override must bypass the remote resolver for this ID.
         script = self.root / "override.py"
-        script.write_bytes(self.raw + b"# edit")
+        script.write_bytes(self.scripts[self.key] + b"# edit")
         first = pkg.export(self.root, [f"{self.key}={script}"])
         self.assertNotIn(self.key, [call.args[0] for call in self.pin.call_args_list])
         second = pkg.export(self.root, [])
@@ -80,11 +153,30 @@ class ExtensionArchiveTests(TestCase):
         with self.assertRaisesRegex(ValueError, "dynamic registration"):
             pkg.sources.check_registration(self.key, raw, {("SONOFF", "X")})
 
+    def test_registration_contract(self):
+        """Reject unsupported registration shapes before generating a ZIP."""
+        # These were previously accepted or caused a tuple index error.
+        for raw in (b'mod.QuirkBuilder("SONOFF","X")', b'QuirkBuilder(manufacturer="SONOFF", model="X")',
+                    b'b=QuirkBuilder("SONOFF","X"); b.also_applies_to("SONOFF","Y")', b"x"*262145):
+            with self.subTest(raw=raw[:32]), self.assertRaises(ValueError):
+                pkg.sources.check_registration(self.key, raw, {("SONOFF", "X")})
+
+    def test_cross_quirk_alias(self):
+        """An extra registration can conflict even when the declared IDs differ."""
+        # Use a real SWV alias and a local override for another declared ID.
+        script = self.root / "conflict.py"
+        script.write_bytes(self.scripts[self.key].rstrip() + b'.also_applies_to("SONOFF","SWV-ZNE")')
+        with self.assertRaisesRegex(ValueError, "duplicate Quirk registration.*SWV-ZNE"):
+            pkg.export(self.root, [f"{self.key}={script}"])
+
     def test_blocked(self):
         """Honor both denied tags and hashes when gathering card files."""
+        pkg.build([])
         # Simulate a maintainer blocking the otherwise valid fixture.
         cards = pkg.gen.load_cards(pkg.gen.REPO_ROOT / "dashboard/catalog.yaml")
         for field, value in (("blocked_tags", "v1.2.3"), ("blocked_sha256", pkg.sha256(b"module").hexdigest())):
             with patch.object(pkg.gen, "load_cards", return_value=cards), patch.dict(cards[self.card], {field: [value]}):
+                with self.assertRaisesRegex(ValueError, self.card):
+                    pkg.build([], mode="offline")
                 with self.assertRaises(ValueError):
                     pkg.build([])

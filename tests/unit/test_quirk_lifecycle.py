@@ -244,6 +244,18 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.path(newer).read_bytes(), newer.artifact)
         self.assertEqual(self.host.persisted["installed"][EXTENSION]["version"], "1.0.2")
 
+    async def test_package_identical_reinstall(self):
+        """Identical package bytes should not create a pending journal or rewrite the file."""
+        first = candidate(1)
+        await self.apply("install", first)
+        self.activate(first)
+        # Ownership and approval are checked before taking the no-op path.
+        with patch.object(self.manager, "_change") as write, patch.object(self.manager, "_save") as save:
+            await self.apply("update", replace(first, package_digest="a"*64))
+            write.assert_not_called()
+            save.assert_not_called()
+        self.assertEqual(self.path(first).read_bytes(), first.artifact)
+
     async def test_package_reinstall(self):
         """Use a changed package to replace only the verified same-version file."""
         first = candidate(1)

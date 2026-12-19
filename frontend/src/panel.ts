@@ -51,7 +51,7 @@ class DeviceHubPanel extends LitElement {
     sourceMode: { state: true }, sourceUrl: { state: true }, sourceText: { state: true },
     sourceInstall: { state: true }, sourceBusy: { state: true }, sourceSaving: { state: true },
     sourceSavedUrl: { state: true }, sourceSavedText: { state: true },
-    sourceSavedInstall: { state: true },
+    sourceSavedInstall: { state: true }, sourceFakeIp: { state: true }, sourceSavedFakeIp: { state: true },
   };
 
   declare private packagePreview?: PackagePreview;
@@ -62,6 +62,8 @@ class DeviceHubPanel extends LitElement {
   declare private sourceSavedText: string;
   declare private sourceInstall: boolean;
   declare private sourceSavedInstall: boolean;
+  declare private sourceFakeIp: boolean;
+  declare private sourceSavedFakeIp: boolean;
   declare private sourceBusy: boolean;
   declare private sourceSaving: boolean;
 
@@ -457,6 +459,7 @@ class DeviceHubPanel extends LitElement {
     this.refreshing = false;
     this.menuOpen = false;
     this.sourceMode = "official";
+    this.sourceFakeIp = this.sourceSavedFakeIp = false;
     this.sourceUrl = this.sourceSavedUrl = this.sourceText = this.sourceSavedText = "";
     this.sourceInstall = this.sourceSavedInstall = this.sourceBusy = this.sourceSaving = false;
     this.blueprintBusy = false;
@@ -633,11 +636,12 @@ class DeviceHubPanel extends LitElement {
     if (!this.hass || this.sourceBusy) return;
     try {
       const source = await this.hass.callWS<{
-        mode: SourceMode; url: string; pasted?: string; allow_install: boolean;
+        mode: SourceMode; url: string; pasted?: string; allow_install: boolean; allow_fake_ip?: boolean;
       }>({
         type: "sonoff_device_hub/get_catalog_source",
       });
       this.sourceMode = source.mode;
+      this.sourceFakeIp = this.sourceSavedFakeIp = source.mode === "custom" && source.allow_fake_ip === true;
       this.sourceUrl = this.sourceSavedUrl = source.url;
       this.sourceText = this.sourceSavedText = source.pasted ?? "";
       this.sourceInstall = this.sourceSavedInstall = source.allow_install;
@@ -685,22 +689,27 @@ class DeviceHubPanel extends LitElement {
     if (!this.hass || this.sourceBusy) return;
     this.sourceBusy = true;
     this.sourceSaving = true;
+    this.announcement = undefined;
     try {
       await this.hass.callWS({
         type: "sonoff_device_hub/set_catalog_source", mode: this.sourceMode,
-        ...(this.sourceMode === "package" && this.packagePreview?.token ? { token: this.packagePreview.token } : {}),
-        ...(this.sourceMode === "custom" ? { url: this.sourceUrl } : {}),
+        ...(this.sourceMode === "package"
+          ? this.packagePreview ? { token: this.packagePreview.token } : { digest: this.catalog?.package_digest }
+          : {}),
+        ...(this.sourceMode === "custom" ? { url: this.sourceUrl, allow_fake_ip: this.sourceFakeIp } : {}),
         ...(this.sourceMode === "local" && this.sourceText !== this.sourceSavedText ? { pasted: this.sourceText } : {}),
         allow_install: this.sourceInstall,
       });
       if (this.sourceMode === "custom") this.sourceSavedUrl = this.sourceUrl;
       if (this.sourceMode === "local") this.sourceSavedText = this.sourceText;
+      this.sourceSavedFakeIp = this.sourceMode === "custom" && this.sourceFakeIp;
       this.sourceSavedInstall = this.sourceInstall;
       this.announcement = undefined;
       await this.load();
       this.packagePreview = undefined;
     } catch (error) {
-      this.announcement = errorCode(error) === "package_static" ? "packageStatic"
+      this.announcement = errorCode(error) === "fake_ip_blocked" ? "sourceFakeIpBlocked"
+        : errorCode(error) === "package_static" ? "packageStatic"
         : errorCode(error) === "package_expired" ? "packageExpired"
         : errorCode(error) === "use_zip" ? "packageUseZip" : "sourceSaveError";
       this.discardPreview();
@@ -712,12 +721,14 @@ class DeviceHubPanel extends LitElement {
 
   /** Restore the saved source. Leaving the page is the back link, not Cancel. */
   private cancelSourceEdits() {
+    this.announcement = undefined;
     this.discardPreview();
     const saved = this.catalog?.source_mode;
     if (saved === "official" || saved === "custom" || saved === "local" || saved === "package") {
       this.sourceMode = saved;
     }
     this.sourceUrl = this.sourceSavedUrl;
+    this.sourceFakeIp = this.sourceSavedFakeIp;
     this.sourceText = this.sourceSavedText;
     this.sourceInstall = this.sourceSavedInstall;
   }
@@ -731,7 +742,7 @@ class DeviceHubPanel extends LitElement {
     const utc = (value?: string | null) => value ? value.replace("T", " ").replace("Z", " UTC") : t.packageUnknown;
     const sameSource = this.sourceMode === catalog?.source_mode
       && (this.sourceMode !== "local" || this.sourceText === this.sourceSavedText)
-      && (this.sourceMode !== "custom" || this.sourceUrl === this.sourceSavedUrl);
+      && (this.sourceMode !== "custom" || (this.sourceUrl === this.sourceSavedUrl && this.sourceFakeIp === this.sourceSavedFakeIp));
     const packageActive = sameSource && this.sourceMode === "package";
     const savedMode = catalog?.source_mode;
     const sourceDirty = !!preview || !sameSource || this.sourceInstall !== this.sourceSavedInstall;
@@ -752,6 +763,8 @@ class DeviceHubPanel extends LitElement {
                 .checked=${this.sourceMode === mode} @change=${() => {
                   this.discardPreview();
                   this.sourceMode = mode;
+                  this.announcement = undefined;
+                  this.sourceFakeIp = mode === "custom" && this.sourceUrl === this.sourceSavedUrl && this.sourceSavedFakeIp;
                   this.sourceInstall = mode === savedMode ? this.sourceSavedInstall : false;
                 }}>${{ official: t.sourceOfficial, custom: t.sourceCustom, local: t.sourceLocal, package: t.sourcePackage }[mode]}</label>
             `)}
@@ -773,8 +786,21 @@ class DeviceHubPanel extends LitElement {
             <p>${t.packageWarning}</p>
           </div>` : null}` : null}
         ${this.sourceMode === "custom" ? html`<label>${t.sourceUrl}
-          <input type="url" required maxlength="2048" .value=${this.sourceUrl}
-            @input=${(e: Event) => { this.sourceUrl = (e.target as HTMLInputElement).value; this.sourceInstall = false; }}>
+          <input type="url" required maxlength="2048" .value=${this.sourceUrl} ?disabled=${this.sourceBusy}
+            @input=${(e: Event) => {
+              this.announcement = undefined;
+              this.sourceUrl = (e.target as HTMLInputElement).value;
+              this.sourceFakeIp = false;
+              this.sourceInstall = false;
+            }}>
+        </label>` : null}
+        ${this.sourceMode === "custom" ? html`<label>
+          <input type="checkbox" .checked=${this.sourceFakeIp} ?disabled=${this.sourceBusy}
+            @change=${(e: Event) => {
+              this.sourceFakeIp = (e.target as HTMLInputElement).checked;
+              this.announcement = undefined;
+              this.sourceInstall = false;
+            }}>${t.sourceFakeIp}
         </label>` : null}
         ${this.sourceMode === "local" ? html`<label>${t.sourceJson}
           <textarea rows="8" maxlength="1048576" required

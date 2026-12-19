@@ -231,6 +231,29 @@ class PackageTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.registry.source_options(), committed)
         self.assertEqual(self.registry.imported_at, committed["package_imported_at"])
 
+    async def test_archive_retention(self):
+        """Failed replacements leave no orphan, and cleanup keeps the latest valid package."""
+        self.stage()
+        await self.registry.async_activate("admin", "token")
+        folder = self.registry.package_dir
+        old = folder / f"{self.registry.package.digest}.zip"
+        self.stage(b"\n# failed\n")
+        self.check.side_effect = CatalogError("package_static")
+        with self.assertRaises(CatalogError):
+            await self.registry.async_activate("admin", "token")
+        self.assertEqual(list(folder.glob("*.zip")), [old])
+        self.check.side_effect = None
+        self.stage(b"\n# new\n")
+        await self.registry.async_activate("admin", "token")
+        current = folder / f"{self.registry.package.digest}.zip"
+        # User files and the current package survive the deferred cleanup.
+        (folder / "other.zip").write_bytes(b"user")
+        await self.registry._cleanup_packages()
+        self.assertFalse(old.exists())
+        self.assertTrue(current.exists())
+        self.assertTrue((folder / "other.zip").exists())
+        self.assertTrue((folder / "public.json").exists())
+
     async def test_identity_ignores_time_and_filename(self):
         """An earlier build and a renamed archive keep the content digest."""
         self.stage()
@@ -277,7 +300,7 @@ class PackageTests(IsolatedAsyncioTestCase):
     async def test_reuse_republishes_the_saved_package(self):
         """Switching back uses the retained archive and its original import time."""
         with self.assertRaises(CatalogError):
-            await self.registry.async_reuse()
+            await self.registry.async_reuse("0"*64)
         self.stage()
         await self.registry.async_activate("admin", "token")
         imported, digest = self.registry.imported_at, self.registry.package.digest
@@ -292,7 +315,11 @@ class PackageTests(IsolatedAsyncioTestCase):
             await self.registry.async_select("official", "", None, False)
         self.assertFalse(self.file.exists())
         self.assertIsNone(self.registry.package)
-        await self.registry.async_reuse()
+        with self.assertRaisesRegex(CatalogError, "package_expired"):
+            await self.registry.async_reuse("0"*64)
+        self.assertFalse(self.file.exists())
+        self.assertEqual(self.registry.mode, "official")
+        await self.registry.async_reuse(digest)
         self.assertTrue(self.file.is_file())
         self.assertEqual(self.registry.mode, "package")
         self.assertEqual(self.registry.package.digest, digest)

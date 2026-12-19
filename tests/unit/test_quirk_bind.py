@@ -155,7 +155,10 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
     async def test_ensure_binding_fetches_one_quirk(self) -> None:
         runtime = self._runtime()
 
-        async def fake_fetch(extension_id: str, entry: dict, *, official: bool = False):
+        async def fake_fetch(extension_id: str, entry: dict, *, official: bool = False, allow_fake_ip: bool = False):
+            """Observe source-specific DNS flags without network traffic."""
+            # This fixture has no explicit proxy approval.
+            self.assertFalse(allow_fake_ip)
             self.assertEqual(extension_id, "tp-wgzba-quirk")
             self.assertTrue(entry["download_url"].endswith("/quirk.py"))
             self.assertFalse(official)
