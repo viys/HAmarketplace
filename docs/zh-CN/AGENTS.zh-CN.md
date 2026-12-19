@@ -146,7 +146,7 @@ type: what the change does
 从仓库根目录运行的本地检查：
 
 ```sh
-python -B -m unittest discover -s extensions/blueprints/tests
+python -B -m unittest discover -s extensions/blueprints/tests -t extensions/blueprints
 python -m tools.blueprints.run_coverage
 npm ci --prefix extensions/dashboard
 node tools/dashboard/run_coverage.mjs
@@ -154,7 +154,7 @@ python -B -m unittest discover -s tests
 npm --prefix frontend test
 ```
 
-Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览器测试需要 Playwright Chromium。`pwsh -File tests/ha/run-quirk-restart.ps1` 覆盖 Quirk 跨重启安装，需要 Docker 和脚本固定的镜像。`pwsh -File tests/ha/run-dashboard-cards.ps1` 仍读取已删除的夹具路径，夹具迁移完成前，不要把任一模式当作可以通过的入口。
+Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览器测试需要 Playwright Chromium。两个隔离验收脚本都需要 Docker 和脚本指定的本地 HA 镜像。运行 `pwsh -File tests/ha/run-quirk-restart.ps1` 验证安装、更新和卸载后的重启效果。运行 `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage`，再用 `-Mode yaml` 验证两种 Dashboard 资源模式。两个脚本均可通过 `-HubZip` 复用本地包，Dashboard 脚本还支持 `-ExtensionsZip`。
 
 仅 Hub 使用发布标签。`vX.Y.Z` 必须指向当前 master 顶端，用于发布该提交已构建的安装包。Pages 会核验部署并支持恢复上一份快照。资源选择规则见目录生成。工作流还没运行时，执行上面的本地检查。
 

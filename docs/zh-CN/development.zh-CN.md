@@ -67,8 +67,10 @@ ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编�
 | 前端静态检查 | `npm --prefix frontend run typecheck` 和 `npm --prefix frontend run lint`，分别检查类型和 lint。 |
 | 面板浏览器测试 | 构建后运行 `npm --prefix frontend test`。通过 Playwright Chromium 和模拟 HA 响应验证设备列表、目录来源和面板操作。 |
 | Python 单元测试 | 在有 HA 和 ZHA 依赖的环境中运行 `python -B -m unittest discover -s tests`。覆盖目录刷新与缓存、设备匹配、Blueprint、Quirk、Dashboard 卡片和诊断。 |
-| Quirk 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-quirk-restart.ps1`。需要 PowerShell、Chrome、可用的 Docker 和脚本指定的本地 HA 镜像。脚本在本机端口 `18130` 启动测试容器，覆盖 Quirk 跨 HA 重启的流程。 |
-| Dashboard 隔离 HA 验收 | 脚本入口为 `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage` 和 `-Mode yaml`。当前脚本仍读取 `extensions/dashboard/upstream/trv-schedule-card.json` 与 `extensions/devices/trv-zbl.json`，这两个文件不在当前目录中。两种模式都需等测试夹具迁移后再作为验收入口。 |
+| Quirk 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-quirk-restart.ps1`。脚本使用本机回环端口 `18130`，验证权限、操作确认以及安装、更新和卸载后每次重启时 ZHA 原生集群的变化。设备为模拟设备，无需无线硬件。 |
+| Dashboard 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage`，再用 `-Mode yaml` 运行。两者分别使用本机回环端口 `18155` 和 `18156`，以 SONOFF 自有的 `swv-schedule` 模块验证 Hub 资源管理。两种模式都会传入损坏的模块内容，确认原资源仍可用后重新尝试更新。storage 模式另检查 Hub 的 Supported 页面刷新，YAML 模式重新加载引用的资源文件。测试不操作卡片内部控件。 |
+
+请准备 PowerShell 7、Node.js 24、前端依赖、Playwright Chromium、Docker 和脚本固定的 Home Assistant 2026.11.1 本地镜像。两个脚本默认构建 Hub ZIP，传入 `-HubZip <路径>` 可复用已有包。Dashboard 脚本默认读取工作区中的 SONOFF 自有模块，传入 `-ExtensionsZip <路径>` 可改用可信 ZIP 中的同一模块。无需下载第三方卡片。每个脚本使用独立的临时容器和专用卷。
 
 Python 测试数据和断言主要在 [`tests/support/`](../../tests/support) 与 [`tests/unit/`](../../tests/unit)，隔离 HA 脚本和测试夹具在 [`tests/ha/`](../../tests/ha)。面板模拟测试、隔离 HA 验收和真机试用应分别记录结果。
 

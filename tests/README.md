@@ -6,7 +6,7 @@ Run these commands from the Hub repository root. Catalog projection tests build 
 | --- | --- |
 | Catalog refresh and cache, Blueprint import, Quirk configuration and lifecycle | `python -B -m unittest discover -s tests` in a Home Assistant environment with ZHA dependencies |
 | Hub UI | `npm --prefix frontend ci`, `npm --prefix frontend run build`, then `npm --prefix frontend test`. The browser test uses Playwright Chromium. |
-| Dashboard card distribution and lifecycle | `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage` and `-Mode yaml`. Both modes await fixture migration. The runner reads `extensions/dashboard/upstream/trv-schedule-card.json` and `extensions/devices/trv-zbl.json`, which are not in the tree. |
-| Quirk install across Home Assistant restarts | `pwsh -File tests/ha/run-quirk-restart.ps1` with the pinned Home Assistant Docker image |
+| Hub Dashboard resource management | Run `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage` and repeat with `-Mode yaml`. Both use the local SONOFF `swv-schedule` module or its copy in a trusted `-ExtensionsZip <path>`. Only Hub operations and HA resources are tested. |
+| Quirk installation, update and removal | Run `pwsh -File tests/ha/run-quirk-restart.ps1` to check native cluster changes across three Home Assistant restarts. |
 
-The runners in `ha/` start isolated Home Assistant containers. Blueprint, Dashboard, and catalog-generator checks are listed in [Contributing](../CONTRIBUTING.md), not in this file.
+Both runners accept `-HubZip <path>` to test an existing build. See the [development guide](../docs/development.md) for the required Docker image and browser setup. The runners in `ha/` start isolated Home Assistant containers. Blueprint, Dashboard, and catalog-generator checks are listed in [Contributing](../CONTRIBUTING.md), not in this file.

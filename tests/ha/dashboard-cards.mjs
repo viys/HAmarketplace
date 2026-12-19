@@ -10,15 +10,16 @@ const [name, port, mode, stage] = process.argv.slice(2);
 assert.ok(mode === "storage" || mode === "yaml");
 const ha = isolatedHA(name, "dashboard-card-acceptance", port);
 const domain = "sonoff_device_hub";
-const cardId = "trv-schedule-card";
+const cardId = "swv-schedule";
 const deviceId = "one";
 const pass = randomBytes(20).toString("hex");
-await ha.waitFor(async () => (await fetch(ha.origin + "/manifest.json")).ok, "HA onboarding");
+await ha.waitFor(async () => (await fetch(ha.origin + "/manifest.json", {
+  signal: AbortSignal.timeout(1500),
+})).ok, "HA onboarding", 180);
 const user = await ha.http("/api/onboarding/users", { method: "POST", body: {
   name: "Dashboard fixture", username: "fixture-admin", password: pass, client_id: ha.origin + "/", language: "en",
 } });
-const credentials = await ha.exchange(user.auth_code);
-const token = credentials.access_token;
+const token = (await ha.exchange(user.auth_code)).access_token;
 for (const step of ["core_config", "analytics", "integration"]) {
   await ha.http("/api/onboarding/" + step, {
     method: "POST", token, body: { client_id: ha.origin + "/", redirect_uri: ha.origin + "/" },
@@ -28,7 +29,7 @@ const admin = await ha.socket(token);
 await ha.waitFor(async () => (await admin.raw("dashboard_card_fixture/control", { revision: 1, bad: false })).success,
   "fixture transport registration");
 const form = await ha.http("/api/config/config_entries/flow", { method: "POST", token, body: { handler: domain } });
-const created = await ha.http("/api/config/config_entries/flow/" + form.flow_id, {
+const created = form.type === "create_entry" ? form : await ha.http("/api/config/config_entries/flow/" + form.flow_id, {
   method: "POST", token, body: {},
 });
 assert.equal(created.type, "create_entry");
@@ -56,8 +57,11 @@ try {
   const listed = await readCard();
   assert.equal(listed.state, "available");
   assert.equal(listed.candidate_digest, null);
-  const install = (sha256) => admin.send(domain + "/install_dashboard_card", {
-    device_id: deviceId, card_id: cardId, ...(sha256 ? { sha256 } : {}),
+  const firstTag = listed.available_version;
+  const nextTag = (Number(firstTag.split(".")[0]) + 1) + ".0.0";
+  // Bind every install to the candidate the administrator actually reviewed.
+  const install = (candidate, sha256) => admin.send(domain + "/install_dashboard_card", {
+    device_id: deviceId, card_id: cardId, selection: candidate.candidate_key, ...(sha256 ? { sha256 } : {}),
   });
 
   const ordinary = await admin.send("config/auth/create", { name: "Ordinary", group_ids: ["system-users"] });
@@ -67,15 +71,15 @@ try {
   const nonAdmin = await ha.socket(await ha.login("ordinary", pass));
   try {
     const denied = await nonAdmin.raw(domain + "/install_dashboard_card", {
-      device_id: deviceId, card_id: cardId,
+      device_id: deviceId, card_id: cardId, selection: listed.candidate_key,
     });
     assert.equal(denied.error?.code, "unauthorized");
   } finally {
     nonAdmin.close();
   }
 
-  // Tip bytes resolve on Install; list no longer prefetches sha256.
-  await install();
+  // Hub resolves module bytes on install.
+  await install(listed);
   let installed = await readCard();
   if (mode === "yaml") {
     assert.equal(installed.state, "yaml_pending");
@@ -83,83 +87,71 @@ try {
     installed = await readCard();
   }
   assert.equal(installed.state, "installed");
-  assert.equal(installed.installed_tag, "v1.0.0");
+  assert.equal(installed.installed_tag, firstTag);
   assert.deepEqual(await readCard("two"), installed);
   const response = await fetch(ha.origin + installed.previous_url);
   assert.equal(response.status, 200);
   const installedDigest = createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex");
-  await install(installedDigest);
+  await install(installed, installedDigest);
   assert.equal((await admin.send("lovelace/resources")).filter(({ url }) => url === installed.previous_url).length, 1);
 
   if (mode === "storage") {
-    // Avoid HA's Overview home: create a classic Lovelace path that hosts the card.
-    const dashboardPath = "fixture-card";
-    await admin.send("lovelace/dashboards/create", {
-      title: "Fixture Card", url_path: dashboardPath, icon: "mdi:calendar",
-      require_admin: false, show_in_sidebar: true,
-    });
-    await admin.send("lovelace/config/save", {
-      url_path: dashboardPath,
-      config: { views: [{
-        title: "Fixture Dashboard",
-        cards: [{ type: "custom:trv-schedule-card", entity: "climate.fixture_valve" }],
-      }] },
-    });
-    const browser = await chromium.launch({ channel: "chrome" });
+    const browser = await chromium.launch();
     try {
       const page = await browser.newPage();
-      const errors = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      await page.addInitScript(({ origin, credentials }) => {
-        localStorage.setItem("hassTokens", JSON.stringify({
-          hassUrl: origin, clientId: origin + "/", ...credentials,
-          expires: Date.now() + credentials.expires_in * 1000,
-        }));
-      }, { origin: ha.origin, credentials });
-      await page.goto(ha.origin + "/" + dashboardPath);
-      const card = page.locator("trv-schedule-card");
-      try {
-        await page.waitForFunction(() => !!customElements.get("trv-schedule-card"), null, { timeout: 20000 });
-        await card.locator('button[data-action="step"][data-d="0.5"]').first().click({ timeout: 15000 });
-      } catch (error) {
-        const details = await page.evaluate(() => {
-          const host = document.querySelector("home-assistant");
-          return {
-            path: location.pathname, title: document.title, auth: !!host?.hass?.user,
-            moduleLoaded: !!customElements.get("trv-schedule-card"),
-            text: document.body.innerText.slice(0, 600),
-          };
-        });
-        await writeFile(join(stage, "browser-failure.json"), JSON.stringify({ ...details, errors }, null, 2));
-        await page.screenshot({ path: join(stage, "browser-failure.png") });
-        throw error;
-      }
-      await card.locator('button[data-action="save"]').click();
-      await ha.waitFor(async () => {
-        const state = await ha.http("/api/states/text.fixture_valve_weekly_schedule_monday", { token });
-        return state.state.startsWith("00:00/16.5");
-      }, "simulated schedule saved from HA Dashboard");
+      // Exercise only the Hub panel and its resource state, independent of the card UI.
+      await page.goto(ha.origin + "/sonoff-device-hub");
+      await page.locator('input[name="username"]').fill("fixture-admin");
+      await page.locator('input[name="password"]').fill(pass);
+      await page.locator('input[name="password"]').press("Enter");
+      const panel = page.locator("sonoff-device-hub");
+      await panel.getByRole("button", { name: "Supported", exact: true }).click();
+      const search = panel.getByRole("searchbox");
+      await search.fill("swv");
+      await panel.getByRole("button", { name: /SWV-ZF2/ }).click();
+      await panel.getByRole("button", { name: "Uninstall", exact: true }).waitFor();
+      await admin.send("dashboard_card_fixture/control", { revision: 2, bad: true });
+      await panel.getByRole("button", { name: "More actions" }).click();
+      await panel.getByRole("menuitem", { name: "Refresh catalog" }).click();
+      await panel.getByRole("button", { name: "Update", exact: true }).waitFor();
+      await panel.getByRole("button", { name: "← Supported" }).click();
+      assert.equal(await search.inputValue(), "swv");
+      assert.equal(await panel.locator(".supported-tools .summary").innerText(), "1 model · 1 update available");
     } finally {
       await browser.close();
     }
+  } else {
+    await admin.send("dashboard_card_fixture/control", { revision: 2, bad: true });
+    await admin.send(domain + "/refresh_catalog");
   }
 
-  await admin.send("dashboard_card_fixture/control", { revision: 2, bad: true });
-  await admin.send(domain + "/refresh_catalog");
-  const rejected = await admin.raw(domain + "/install_dashboard_card", {
-    device_id: deviceId, card_id: cardId,
+  const upgrade = await readCard();
+  assert.equal(upgrade.update_available, true);
+  const stale = await admin.raw(domain + "/install_dashboard_card", {
+    device_id: deviceId, card_id: cardId, selection: listed.candidate_key,
   });
-  assert.ok(rejected.error?.code);
-  assert.equal((await readCard()).installed_tag, "v1.0.0");
+  assert.equal(stale.error?.code, "card_selection_changed");
+  const rejected = await admin.raw(domain + "/install_dashboard_card", {
+    device_id: deviceId, card_id: cardId, selection: upgrade.candidate_key,
+  });
+  assert.equal(rejected.error?.code, "card_digest_mismatch");
+  const retained = await readCard();
+  assert.equal(retained.state, "installed");
+  assert.equal(retained.installed_tag, firstTag);
+  assert.equal(retained.previous_url, installed.previous_url);
+  const original = await fetch(ha.origin + retained.previous_url);
+  assert.equal(original.status, 200);
+  assert.equal(createHash("sha256").update(Buffer.from(await original.arrayBuffer())).digest("hex"), installedDigest);
   await admin.send("dashboard_card_fixture/control", { revision: 2, bad: false });
-  await install();
+  await install(upgrade);
   if (mode === "yaml") {
     const pending = await readCard();
     assert.equal(pending.state, "yaml_pending");
     await yamlResources(pending.resource_url);
   }
   const version2 = await readCard();
-  assert.equal(version2.installed_tag, "fixture-v2");
+  assert.equal(version2.installed_tag, nextTag);
+  assert.equal(version2.update_available, false);
 
   await admin.send(domain + "/remove_dashboard_card", { card_id: cardId });
   if (mode === "yaml") {
@@ -171,7 +163,7 @@ try {
   await writeFile(join(stage, "acceptance-" + mode + ".json"), JSON.stringify({
     ha: "2026.11.1", mode, digest: installedDigest,
     installed: true, updated: true, rejected_bad_digest: true, denied_non_admin: true, removed: true,
-    simulated_dashboard_save: mode === "storage",
+    supported_refresh: mode === "storage",
   }, null, 2));
   console.log(`PASS Dashboard card ${mode}: install, update, rejection, ownership and uninstall`);
 } finally {

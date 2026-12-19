@@ -1,25 +1,23 @@
 """Exercise the real HA Store and ZHA resolver with no gateway or radio."""
 
-from hashlib import sha256
+import json
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
 
-import voluptuous as vol
+import probatio as p
+from homeassistant.core import callback
 from homeassistant.components import websocket_api
-from zha.quirks import DEVICE_REGISTRY, QUIRK_REGISTRY_ENTRY_ATTR
+from zha.quirks import DEVICE_REGISTRY
 from zhaquirks import setup
 from zigpy.device import ZigbeeDevice
 from zigpy.types import EUI64, NWK
 from zigpy.zcl.clusters.general import Ota
 
-from custom_components.sonoff_device_hub import registry
-from custom_components.sonoff_device_hub.quirks.quirk_ha import QuirkObservation, cached_target
-from custom_components.sonoff_device_hub.quirks.quirk_lifecycle import QuirkLifecycle, ReviewedQuirk, ReviewedQuirkBinding
-from custom_components.sonoff_device_hub.runtime.runtime import active_runtime
+from custom_components.sonoff_device_hub.catalog import registry
+from custom_components.sonoff_device_hub.runtime import runtime
 
-_EXTENSION = "test-sonoff.c3-restart"
-_DEVICE = "fixture-c3"
+_EXTENSION = "fixture-c3"
 _MODEL = "HUB-C3-RESTART-FIXTURE"
 
 
@@ -36,7 +34,6 @@ async def async_setup(hass, config):
     endpoint.add_input_cluster(0)
     ota = endpoint.add_output_cluster(Ota.cluster_id)
     ota.update_attribute(Ota.AttributeDefs.current_file_version.id, 1)
-    raw_target = cached_target(bare)
     # Follow the native Zigpy startup sequence that snapshots before applying transforms.
     bare.original_signature = bare.get_signature()
     active = DEVICE_REGISTRY.resolve(bare)
@@ -44,52 +41,46 @@ async def async_setup(hass, config):
         active.original_signature = bare.original_signature
     boot = uuid4().hex
 
-    def observe(_device_id):
-        """Supply real registry selection and activation while emulating the gateway lookup."""
-        selected = DEVICE_REGISTRY.match_entry(active)
-        applied = getattr(active, QUIRK_REGISTRY_ENTRY_ATTR, None)
-        return QuirkObservation(
-            cached_target(active), str(directory),
-            selected.source.file if selected else None, applied.source.file if applied else None,
-        )
+    # Offer a newer catalog only after the installed module actually changes the native device.
+    revision = 2 if len(active.endpoints[1].in_clusters) > 1 else 1
 
-    def candidate(revision):
-        """Generate a local inert Quirk that adds a different test cluster each revision."""
-        local_bytes = (
+    async def offline_catalog(_url, **kwargs):
+        """Serve one schema 1 model through the packaged registry and matching code."""
+        catalog = {
+            "schema_version": 1, "blueprints": {}, "dashboard": {},
+            "devices": [{
+                "id": "fixture", "manufacturer": "SONOFF", "model": _MODEL,
+                "blueprints": [], "dashboard": [], "quirks": [_EXTENSION],
+                "match_rules": [{"id": "zha-fixture", "integration": "zha",
+                                 "predicates": {"manufacturer": "SONOFF", "model": _MODEL}}],
+            }],
+            "quirks": {_EXTENSION: {
+                "version": f"{revision}.0.0",
+                "download_url": f"https://example.com/quirks/{_EXTENSION}/quirk.py",
+            }},
+        }
+        return registry.Response(200, body=json.dumps(catalog).encode())
+
+    async def offline_quirk(extension_id, entry, **kwargs):
+        """Use inert local bytes while exercising the Hub's real registration checks and journal."""
+        assert extension_id == _EXTENSION
+        version = int(entry["version"].split(".")[0])
+        artifact = (
             "from zhaquirks.builder import QuirkBuilder\n"
-            f'QuirkBuilder("SONOFF", "{_MODEL}").adds({0xFC10 + revision}).add_to_registry()\n'
+            f'QuirkBuilder("SONOFF", "{_MODEL}").adds({0xFC10 + version}).add_to_registry()\n'
         ).encode()
-        pinned = sha256(local_bytes).hexdigest()
-        return ReviewedQuirk(_EXTENSION, f"{revision:x}" * 40, revision, pinned, pinned, len(local_bytes), local_bytes,
-                             raw_target)
+        return extension_id, artifact
 
-    manager = QuirkLifecycle(hass, observe, Path(hass.config.path("fixture-built-in")))
-    await manager.async_load()
-
-    async def offline_catalog(_etag):
-        """Prevent the isolated Hub entry from reading a live catalog."""
-        raise OSError("synthetic offline")
-
-    @websocket_api.websocket_command({"type": "quirk_restart_fixture/status"})
+    @websocket_api.websocket_command(p.All(p.Schema({"type": "quirk_restart_fixture/status"}, required=True)))
     @websocket_api.require_admin
+    @callback
     def fixture_status(_host, connection, msg):
         """Expose only synthetic native boot and cluster evidence."""
         connection.send_result(msg["id"], {
             "boot": boot, "clusters": sorted(active.endpoints[1].in_clusters),
         })
 
-    @websocket_api.websocket_command({"type": "quirk_restart_fixture/select", vol.Required("revision"): vol.In((1, 2))})
-    @websocket_api.require_admin
-    def fixture_select(host, connection, msg):
-        """Supply the current inert candidate without adding install actions to the fixture."""
-        runtime = active_runtime(host)
-        if runtime is None or _DEVICE in runtime.reviewed_quirks:
-            connection.send_error(msg["id"], "not_ready", "Fixture Hub entry is unavailable")
-            return
-        runtime.attach_reviewed_quirk(ReviewedQuirkBinding(manager, _DEVICE, candidate(msg["revision"])))
-        connection.send_result(msg["id"], True)
-
-    registry.fetch_catalog = offline_catalog
+    registry._fetch_json = offline_catalog
+    runtime.fetch_published_quirk = offline_quirk
     websocket_api.async_register_command(hass, fixture_status)
-    websocket_api.async_register_command(hass, fixture_select)
     return True

@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "../../frontend/node_modules/playwright/index.mjs";
 import { isolatedHA } from "./isolated-ha.mjs";
 
-const name = "sonoff-hub-c3-restart-20261203";
+const [name] = process.argv.slice(2);
+assert.match(name, /^sonoff-hub-c3-[0-9a-f]{12}$/);
+const scope = { extension_id: "fixture-c3" };
 const { origin, docker, http, socket, exchange, login, waitFor } = isolatedHA(name, "p0-c3", 18130);
 const base = origin + "/";
 const hub = (suffix) => "sonoff_device_hub/" + suffix;
@@ -40,8 +42,17 @@ async function account(user, group) {
   return socket(await login(user, password));
 }
 
-/** Restart only the verified fixture and prove it has a new boot and the same journal. */
-async function reboot(previous, operation, expected, clusters) {
+/** Check the journal immediately after approval and after a new HA process loads it. */
+async function checkInstalled(version) {
+  const { quirk } = await admin.send(hub("get_quirk"), scope);
+  assert.equal(quirk.state, "idle");
+  assert.equal(quirk.operation_id, null);
+  assert.equal(quirk.installed_version, version);
+  assert.equal(quirk.restart_required, undefined);
+}
+
+/** Restart only this fixture and inspect native cluster resolution in the new process. */
+async function reboot(previous, version, clusters) {
   admin.close();
   docker("restart", name);
   await ready();
@@ -50,35 +61,35 @@ async function reboot(previous, operation, expected, clusters) {
   await waitFor(async () => {
     observed = await admin.send("quirk_restart_fixture/status");
     return observed.boot !== previous;
-  }, "new C3 boot");
+  }, "new C3 boot", 120);
   assert.deepEqual(observed.clusters, clusters);
   await waitFor(() => admin.send(hub("get_status")), "restarted Hub entry");
-  assert.deepEqual(await admin.send(hub("get_quirk")), { quirk: null });
-  await admin.send("quirk_restart_fixture/select", { revision: 2 });
-  const mounted = (await admin.send(hub("get_quirk"))).quirk;
-  assert.equal(mounted.operation_id, operation);
-  assert.equal(mounted.state, expected);
+  await admin.send(hub("refresh_catalog"));
+  await checkInstalled(version);
 }
 
-/** Stage an operation and prove it stays pending while HA still uses the old state. */
-async function stage(change, expectedClusters) {
+/** Verify that the file changes immediately but the native device changes only on restart. */
+async function change(action, version, previousClusters, nextClusters) {
+  const plan = await admin.send(hub("prepare_quirk"), { ...scope, action });
+  const approval = await admin.send(hub("approve_quirk"), { ...scope, plan_id: plan.plan_id });
+  assert.equal(approval.restart_required, true);
+  await checkInstalled(version);
   const before = await admin.send("quirk_restart_fixture/status");
-  assert.deepEqual(before.clusters, expectedClusters);
-  const plan = await admin.send(hub("prepare_quirk"), { action: change });
-  const { quirk } = await admin.send(hub("approve_quirk"), { plan_id: plan.plan_id });
-  assert.equal(quirk.state, "restart_required");
-  const early = await admin.raw(hub("verify_quirk"), { operation_id: quirk.operation_id });
-  assert.equal(early.error.code, "verification_pending");
-  return { boot: before.boot, operation: quirk.operation_id };
+  assert.deepEqual(before.clusters, previousClusters);
+  await reboot(before.boot, version, nextClusters);
 }
 
 try {
   await waitFor(() => admin.send("quirk_restart_fixture/status"), "C3 fixture initialization");
   const entry = await http("/api/config/config_entries/flow", { method: "POST", token, body: { handler: "sonoff_device_hub" } });
-  assert.equal(entry.type, "create_entry");
+  const createdEntry = entry.type === "form"
+    ? await http("/api/config/config_entries/flow/" + entry.flow_id, { method: "POST", token, body: {} })
+    : entry;
+  assert.equal(createdEntry.type, "create_entry");
+  await waitFor(async () => (await admin.send(hub("get_quirk"), scope)).quirk?.available_version === "1.0.0",
+    "isolated model catalog");
   assert.deepEqual(await admin.send(hub("get_quirk")), { quirk: null });
   assert.equal((await admin.raw(hub("prepare_quirk"), { action: "install" })).error.code, "quirk_unavailable");
-  await admin.send("quirk_restart_fixture/select", { revision: 1 });
   assert.equal((await admin.raw(hub("prepare_quirk"), { action: "install", device_id: "another-device" })).error.code,
     "quirk_unavailable");
 
@@ -92,59 +103,60 @@ try {
     user.close();
   }
   otherAdmin = await account("c3-fixture-reviewer", "system-admin");
-  const ownerPlan = await admin.send(hub("prepare_quirk"), { action: "install" });
-  assert.equal((await otherAdmin.raw(hub("approve_quirk"), { plan_id: ownerPlan.plan_id })).error.code, "invalid_plan");
+  const ownerPlan = await admin.send(hub("prepare_quirk"), { ...scope, action: "install" });
+  assert.equal((await otherAdmin.raw(hub("approve_quirk"), { ...scope, plan_id: ownerPlan.plan_id })).error.code, "invalid_plan");
 
-  browser = await chromium.launch({ channel: "chrome" });
+  browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 760, height: 950 } });
   page.setDefaultTimeout(25000);
   await page.goto(origin + "/sonoff-device-hub");
   await page.locator('input[name="username"]').fill(username);
   await page.locator('input[name="password"]').fill(password);
   await page.locator('input[name="password"]').press("Enter");
-  await page.getByRole("button", { name: "ZHA Quirks", exact: true }).click();
-  await page.getByRole("button", { name: "Install Quirk", exact: true }).click();
-  await page.getByRole("heading", { name: "Review Quirk change" }).waitFor();
-  await page.getByText("HUB-C3-RESTART-FIXTURE · fixture-c3", { exact: true }).waitFor();
-  assert.equal((await admin.send(hub("get_quirk"))).quirk.state, "idle");
+  await page.getByRole("button", { name: "Supported", exact: true }).click();
+  await page.getByRole("button", { name: /HUB-C3-RESTART-FIXTURE/ }).click();
+  const install = page.getByRole("button", { name: "Install", exact: true });
+  await install.waitFor();
+  await checkInstalled(null);
   await page.screenshot({ path: evidence });
-  await page.getByRole("button", { name: "Confirm changes", exact: true }).click();
-  await page.getByRole("button", { name: "Verify after restart", exact: true }).click();
-  await page.getByText("ZHA has not applied the expected Quirk state yet.").waitFor();
-  const otherStatus = (await otherAdmin.send(hub("get_quirk"))).quirk;
-  assert.equal(otherStatus.state, "busy");
-  assert.equal(otherStatus.operation_id, null);
-  const initial = (await admin.send(hub("get_quirk"))).quirk;
-  assert.equal((await otherAdmin.raw(hub("rollback_quirk"), { operation_id: initial.operation_id })).error.code, "invalid_operation");
+  // Dismiss the first confirmation and ensure no module has been installed.
+  for (const approve of [false, true]) {
+    const dialogEvent = page.waitForEvent("dialog");
+    const clicked = install.click();
+    const dialog = await dialogEvent;
+    assert.match(dialog.message(), /Install the ZHA Quirk for HUB-C3-RESTART-FIXTURE 1\.0\.0/);
+    if (approve) await dialog.accept();
+    else {
+      await dialog.dismiss();
+      await checkInstalled(null);
+    }
+    await clicked;
+  }
+  const reminder = page.getByText("Restart Home Assistant to apply the changes.", { exact: true });
+  await reminder.waitFor();
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
+  await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Uninstall", exact: true }).waitFor();
+  assert.equal((await page.locator(".notice").innerText()).trim(), "");
+  assert.ok(await reminder.isVisible());
+  await checkInstalled("1.0.0");
   const firstBoot = await admin.send("quirk_restart_fixture/status");
-  let staged = { boot: firstBoot.boot, operation: initial.operation_id };
+  assert.deepEqual(firstBoot.clusters, [0]);
   await browser.close();
   browser = undefined;
   otherAdmin.close();
   otherAdmin = undefined;
-  console.log("PASS real Hub browser review, explicit approval, native admin authorization and owner isolation");
+  console.log("PASS native admin authorization, owner isolation, cancellation and explicit approval");
 
-  await reboot(staged.boot, staged.operation, "restart_required", [0, 0xfc11]);
-  assert.equal((await admin.send(hub("verify_quirk"), { operation_id: staged.operation })).quirk.installed_version, "1".repeat(40));
-  console.log("PASS install stays pending until restart, then verifies the actual ZHA-added cluster");
-
-  staged = await stage("update", [0, 0xfc11]);
-  await reboot(staged.boot, staged.operation, "restart_required", [0, 0xfc12]);
-  const v2 = await admin.send("quirk_restart_fixture/status");
-  assert.equal((await admin.send(hub("rollback_quirk"), { operation_id: staged.operation })).quirk.state, "rollback_restart_required");
-  await reboot(v2.boot, staged.operation, "rollback_restart_required", [0, 0xfc11]);
-  assert.equal((await admin.send(hub("verify_quirk"), { operation_id: staged.operation })).quirk.installed_version, "1".repeat(40));
-  console.log("PASS update loads the new cluster; rollback restores the old revision across another restart");
-
-  staged = await stage("update", [0, 0xfc11]);
-  await reboot(staged.boot, staged.operation, "restart_required", [0, 0xfc12]);
-  assert.equal((await admin.send(hub("verify_quirk"), { operation_id: staged.operation })).quirk.installed_version, "2".repeat(40));
-  staged = await stage("remove", [0, 0xfc12]);
-  await reboot(staged.boot, staged.operation, "restart_required", [0]);
-  const final = (await admin.send(hub("verify_quirk"), { operation_id: staged.operation })).quirk;
-  assert.equal(final.installed_version, null);
-  assert.equal(final.state, "idle");
-  console.log("PASS confirmed update and removal survive HA restarts and return the device to its raw topology");
+  await reboot(firstBoot.boot, "1.0.0", [0, 0xfc11]);
+  assert.equal((await admin.send(hub("get_quirk"), scope)).quirk.update_available, true);
+  console.log("PASS install loads the native ZHA cluster after restart and detects the newer catalog version");
+  await change("update", "2.0.0", [0, 0xfc11], [0, 0xfc12]);
+  assert.equal((await admin.send(hub("get_quirk"), scope)).quirk.update_available, false);
+  console.log("PASS update loads the new cluster and clears the update flag");
+  await change("remove", null, [0, 0xfc12], [0]);
+  console.log("PASS uninstall restores the raw topology after restart");
 } finally {
   admin.close();
   otherAdmin?.close();

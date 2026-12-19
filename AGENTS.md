@@ -146,7 +146,7 @@ Leave the body empty when the subject already states the outcome. Otherwise leav
 Local checks from the repository root:
 
 ```sh
-python -B -m unittest discover -s extensions/blueprints/tests
+python -B -m unittest discover -s extensions/blueprints/tests -t extensions/blueprints
 python -m tools.blueprints.run_coverage
 npm ci --prefix extensions/dashboard
 node tools/dashboard/run_coverage.mjs
@@ -154,7 +154,7 @@ python -B -m unittest discover -s tests
 npm --prefix frontend test
 ```
 
-Hub Python tests need an environment that can import Home Assistant and ZHA. Browser tests need Playwright Chromium. `pwsh -File tests/ha/run-quirk-restart.ps1` covers Quirk install across a restart and needs Docker plus the image pinned by the script. `pwsh -File tests/ha/run-dashboard-cards.ps1` still reads removed fixture paths, so do not treat either mode as a passing entry point until those fixtures are migrated.
+Hub Python tests need an environment that can import Home Assistant and ZHA. Browser tests need Playwright Chromium. Both isolated runners require Docker and the pinned local HA image. Run `pwsh -File tests/ha/run-quirk-restart.ps1` for install, update and removal across restarts. Run `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage` and repeat with `-Mode yaml` for Dashboard resources. Both accept `-HubZip` and the Dashboard runner also accepts `-ExtensionsZip` to reuse local builds.
 
 Only Hub uses a release tag. `vX.Y.Z` must point at the current master tip and publishes the package already built for that commit. Pages verifies each deployment and can restore the previous snapshot. See Catalog for resource selection. Run the local checks above when CI has not run.
 
