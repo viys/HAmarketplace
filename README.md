@@ -8,7 +8,7 @@ Sonoff Device Hub is a Home Assistant integration for finding compatible automat
 
 - Home Assistant **2026.11.0** or later, as declared in [`hacs.json`](hacs.json).
 - A Home Assistant administrator account to open and manage the Hub.
-- To see a device in **My Devices**, connect it to Home Assistant through ZHA or Zigbee2MQTT. Hub lists it when its model and integration match the active catalog.
+- Connect a device to Home Assistant through ZHA or Zigbee2MQTT. **My Devices** lists it when at least one extension in the active catalog matches its model and integration.
 
 ## Install through Marketplace
 
@@ -37,7 +37,7 @@ Open the repository in your Home Assistant using the button above. Follow the pr
 
 ## extensions
 
-[`extensions/`](extensions/) holds the device matching rules, automation blueprints, ZHA Quirk sources, and Dashboard cards. See [Contributing](CONTRIBUTING.md).
+[`extensions/`](extensions/) holds the device matching rules, product images, automation blueprints, ZHA Quirk sources, and Dashboard cards. See [Contributing](CONTRIBUTING.md).
 
 ## Use the Hub
 

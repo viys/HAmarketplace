@@ -14,6 +14,7 @@ from zipfile import ZipFile, ZipInfo
 
 from homeassistant.exceptions import Unauthorized
 
+from custom_components.sonoff_device_hub.catalog.device_images import DeviceImages, image_id
 from custom_components.sonoff_device_hub.catalog.local_package import check_static, parse_package, publish
 from custom_components.sonoff_device_hub.catalog.registry import Registry, pasted_package_paths
 from custom_components.sonoff_device_hub.panel.websocket import PackageUploadView
@@ -26,7 +27,7 @@ REG = "custom_components.sonoff_device_hub.catalog.registry."
 STATIC = "custom_components.sonoff_device_hub.catalog.local_package."
 
 
-def fixture(extra=None, change=b"", wire=None, include_payload=True):
+def fixture(extra=None, change=b"", wire=None, include_payload=True, image=None, art=None):
     """Generate a fully local source with one native blueprint."""
     # Use a real automation file with !input placeholders.
     raw = (Path("extensions") / PATH).read_bytes() + change
@@ -36,13 +37,18 @@ def fixture(extra=None, change=b"", wire=None, include_payload=True):
         "id": "demo", "manufacturer": "SONOFF", "model": "X", "blueprints": [KEY], "quirks": [],
         "match_rules": [{"id": "demo", "integration": "zha", "predicates": {"manufacturer": "SONOFF", "model": "X"}}],
     }], "dashboard": {}, "quirks": {}, "blueprints": {KEY: {"version": version, "import_url": PATH}}}
+    if image:
+        doc["devices"][0]["image"] = image
     output = BytesIO()
     with ZipFile(output, "w") as archive:
-        archive.writestr("catalog.json", wire or json.dumps(doc))
+        # Keep ZIP timestamps deterministic when comparing repeated fixture builds.
+        archive.writestr(ZipInfo("catalog.json"), wire or json.dumps(doc))
         if include_payload:
-            archive.writestr(PATH, raw)
+            archive.writestr(ZipInfo(PATH), raw)
         if extra:
             archive.writestr(extra, b"x")
+        if art:
+            archive.writestr(ZipInfo("devices/images/demo.png"), art)
     return output.getvalue()
 
 
@@ -94,6 +100,25 @@ class PackageTests(IsolatedAsyncioTestCase):
         with patch("urllib.request.urlopen", side_effect=AssertionError("network")):
             with self.assertRaises(CatalogError):
                 parse_package(b"not-a-zip")
+
+    async def test_offline_image_is_private_and_must_be_referenced(self):
+        """Only the active package may supply the exact declared binary member."""
+        path = "devices/images/demo.png"
+        raw = Path("extensions/devices/images/trv-zbl.png").read_bytes()
+        for blob in (fixture(image=path), fixture(art=raw), fixture(image=path, art=b"not a PNG"),
+                     fixture(image="devices/images/../demo.png", art=raw)):
+            with self.assertRaises(CatalogError):
+                parse_package(blob)
+        blob = fixture(image=path, art=raw)
+        package = parse_package(blob)
+        self.assertTrue(pasted_package_paths(package.wire))
+        self.registry.preview = ("admin", "token", self.registry.source_generation, monotonic()+900, package, blob)
+        await self.registry.async_activate("admin", "token")
+        with patch("custom_components.sonoff_device_hub.catalog.device_images._fetch_bytes") as fetch:
+            key = image_id(self.registry.source_key, path)
+            self.assertEqual(await DeviceImages(self.registry).async_read(key), raw)
+            fetch.assert_not_called()
+        self.assertFalse(list((self.root / "www").rglob("*.png")))
 
     async def test_non_admin_upload_is_rejected(self):
         """The upload route refuses a signed-in user who is not an administrator."""

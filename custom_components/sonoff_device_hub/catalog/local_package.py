@@ -17,7 +17,7 @@ from aiohttp import ClientError, ClientTimeout
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from jsonschema import ValidationError
 
-from .catalog_contract import validate_package_catalog
+from .catalog_contract import IMAGE_PATH, validate_package_catalog, validate_png
 from .registry_schema import CatalogError, MAX_BODY, _decode
 from ..blueprints.blueprint_artifact import blueprint_hub_version, verify_blueprint
 from ..quirks.quirk_preflight import MAX_QUIRK_BYTES, catalog_quirk_target
@@ -79,13 +79,17 @@ def parse_package(blob: bytes) -> Package:
                 total += len(raw)
                 if len(raw) != item.file_size or total > MAX_TOTAL:
                     raise CatalogError("package_invalid")
-                raw.decode("utf-8")
+                if IMAGE_PATH.fullmatch(path):
+                    validate_png(raw)
+                else:
+                    raw.decode("utf-8")
                 files[path] = raw
         wire = files.pop("catalog.json")
         doc = _decode(wire)
         data = validate_package_catalog(doc)
         expected = {entry.get("download_url") or entry.get("import_url")
                     for kind in ("blueprints", "quirks", "dashboard") for entry in doc[kind].values()}
+        expected.update(device["image"] for device in doc["devices"] if "image" in device)
         if files.keys() != expected:
             raise CatalogError("package_invalid")
         hashes = {path: sha256(raw).hexdigest() for path, raw in files.items()}

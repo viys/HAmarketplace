@@ -8,7 +8,7 @@ Sonoff Device Hub 是一个 Home Assistant 集成，帮助你为通过 ZHA 或 Z
 
 - Home Assistant **2026.11.0** 或更新版本，最低版本见 [`hacs.json`](../../hacs.json)。
 - 使用 Home Assistant 管理员账户打开和管理 Hub。
-- 请先通过 ZHA 或 Zigbee2MQTT 将设备接入 Home Assistant。型号和接入方式匹配当前目录后，设备会出现在 **My Devices**。
+- 请先通过 ZHA 或 Zigbee2MQTT 将设备接入 Home Assistant。当前目录中至少有一项扩展匹配设备的型号和接入方式时，设备才会出现在 **My Devices**。
 
 ## 通过 Marketplace 安装
 
@@ -37,7 +37,7 @@ Sonoff Device Hub 是一个 Home Assistant 集成，帮助你为通过 ZHA 或 Z
 
 ## extensions
 
-[`extensions/`](../../extensions/) 包含设备匹配规则、自动化蓝图、Quirk 来源和 Dashboard 卡片。参见[贡献指南](CONTRIBUTING.zh-CN.md)。
+[`extensions/`](../../extensions/) 包含设备匹配规则、产品图片、自动化蓝图、Quirk 来源和 Dashboard 卡片。参见[贡献指南](CONTRIBUTING.zh-CN.md)。
 
 ## 使用 Hub
 

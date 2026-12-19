@@ -129,6 +129,7 @@ class DiscoveryView:
     extensions: list[dict]
     details: dict[str, dict]
     supported_models: dict[str, str | None]
+    card_models: dict[tuple[str, str], str]
     counts: dict[str, int]
     inventory_revision: str
 
@@ -187,6 +188,7 @@ def build_view(
     catalog_devices, stem_devices, quirk_devices, rules = _index_catalog(data)
     cards = {item["id"]: item for item in data.get("dashboard", [])}
     card_rules: dict[str, list[tuple[str, dict]]] = defaultdict(list)
+    card_identities = {}
     # Derive card bindings from canonical identity and the integration that supplies its entities.
     for catalog_device in catalog_devices.values():
         for ref in catalog_device.get("dashboard", []):
@@ -194,6 +196,7 @@ def build_view(
             for integration in cards[card_id]["integrations"]:
                 manufacturer = catalog_device["manufacturer"]
                 field = "model_id" if integration == "mqtt" else "model"
+                card_identities[(integration, manufacturer, catalog_device["model"], card_id)] = catalog_device["id"]
                 card_rules[f"{integration}:{manufacturer}"].append((
                     card_id, {"manufacturer": manufacturer, field: catalog_device["model"]},
                 ))
@@ -205,8 +208,6 @@ def build_view(
     extensions = []
     details = {}
     typed = []
-    available = Counter()
-    relevant = Counter()
 
     for relative, device_ids in sorted(stem_devices.items()):
         identity = blueprint_id(relative)
@@ -215,8 +216,6 @@ def build_view(
             "id": identity, "type": "blueprint", "selection": selected,
             "device_ids": device_ids, "source_path": relative,
         })
-        relevant.update(device_ids)
-        available.update(device_ids)
         model_labels = [models[key] for key in device_ids]
         summary = {
             "id": identity,
@@ -246,22 +245,17 @@ def build_view(
             "id": extension_id, "type": "zha_quirk", "selection": selected,
             "device_ids": device_ids, "quirk_path": quirk_path,
         })
-        relevant.update(device_ids)
-        available.update(device_ids)
 
     devices = []
     model_for_device = {}
+    card_models = {}
     reasons = Counter()
     for device in source:
         rule_key = f"{device.integration}:{device.manufacturer}"
         if device.manufacturer != "SONOFF" and rule_key not in rules and rule_key not in card_rules:
             excluded += 1
             continue
-        model, match_reason = _match(device, rules.get(rule_key, []))
-        catalog_device = catalog_devices.get(model) if model else None
-        extension_count = 0
-        if catalog_device is not None:
-            extension_count = len(catalog_device.get("blueprints") or []) + len(catalog_device.get("quirks") or [])
+        model, _ = _match(device, rules.get(rule_key, []))
         # Evaluate each card independently. Different cards can match the same device.
         candidates: dict[str, list[tuple[str, dict]]] = defaultdict(list)
         for card_id, predicates in card_rules.get(rule_key, []):
@@ -270,43 +264,41 @@ def build_view(
             card_id for card_id, candidates_for_card in candidates.items()
             if card_id in cards and _match(device, candidates_for_card)[0] is not None
         }
-        extension_count += len(card_matches)
-        # My Devices lists only catalog-managed identities with at least one extension.
-        if catalog is None or extension_count == 0:
+        # Keep device counts, Updates and New tied to the same compatible extensions.
+        applicable = []
+        for item in typed:
+            matches = (
+                model in item["device_ids"]
+                and item["selection"]["state"] == "available"
+                and (item["type"] != "zha_quirk" or device.integration == "zha")
+            )
+            applicable.append({
+                "id": item["id"], "type": item["type"], "state": "compatible" if matches else "incompatible",
+            })
+        applicable.extend({"id": card_id, "type": "dashboard_card", "state": "compatible"}
+                          for card_id in card_matches)
+        compatible = {(item["type"], item["id"]) for item in applicable if item["state"] == "compatible"}
+        if not compatible:
             excluded += 1
             continue
         model_for_device[device.id] = model
-        count = available[model]
-        reason = match_reason
-        state = "compatible" if count or extension_count else "incompatible"
-        reason = "supported" if (count or extension_count) else (
-            "no_blueprint" if not relevant[model] else "release_unavailable"
-        )
-        applicable = []
-        for item in typed:
-            if model in item["device_ids"]:
-                extension_state = "compatible" if item["selection"]["state"] == "available" else "incompatible"
-            else:
-                extension_state = "incompatible"
-            applicable.append({"id": item["id"], "type": item["type"], "state": extension_state})
-        applicable.extend({"id": card_id, "type": "dashboard_card", "state": "compatible"}
-                          for card_id in card_matches)
-        reasons[reason] += 1
+        # A card can match even when no Blueprint/Quirk rule matches this integration.
+        card_model = device.model_id if device.integration == "mqtt" else device.model
+        for card_id in card_matches:
+            card_models[device.id, card_id] = card_identities[
+                device.integration, device.manufacturer, card_model, card_id
+            ]
+        reasons["supported"] += 1
         devices.append({
             "id": device.id,
             "name": device.name,
             # Z2M often puts a long product title in model and the SKU in model_id.
             "model": device.model_id or device.model,
             "integration": device.integration,
-            "state": state,
-            "reasons": [reason],
-            "compatible_count": extension_count,
-            "update_available": any(
-                item["state"] == "compatible"
-                and (item["type"] != "zha_quirk" or device.integration == "zha")
-                and (item["type"], item["id"]) in update_ids
-                for item in applicable
-            ),
+            "state": "compatible",
+            "reasons": ["supported"],
+            "compatible_count": len(compatible),
+            "update_available": not compatible.isdisjoint(update_ids),
             "applicable_extensions": sorted(applicable, key=lambda item: item["id"]),
         })
 
@@ -320,7 +312,7 @@ def build_view(
         separators=(",", ":"),
     ).encode()).hexdigest()
     return DiscoveryView(
-        devices, sorted(extensions, key=lambda item: item["id"]), details, model_for_device,
+        devices, sorted(extensions, key=lambda item: item["id"]), details, model_for_device, card_models,
         {"eligible_count": len(devices), "matched_count": reasons["supported"],
          "unknown_count": sum(device["state"] == "unknown" for device in devices),
          "excluded_count": excluded, "reason_counts": dict(reasons)},

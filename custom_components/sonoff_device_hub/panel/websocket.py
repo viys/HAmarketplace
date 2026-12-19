@@ -71,6 +71,8 @@ def _page(runtime: Runtime, items: list[dict], msg: dict, inventory: str, catalo
     """Bind paged results to the view, active runtime, filter and request size."""
     limit = msg.get("limit", DEFAULT_LIMIT)
     binding = json.dumps([msg["type"], inventory, catalog, msg.get("device_id"), limit])
+    if msg["type"] == f"{DOMAIN}/list_devices":
+        binding += f":{runtime.discovery.revision}"
     offset = 0
     if cursor := msg.get("cursor"):
         requested, signature = cursor.split(".")
@@ -89,6 +91,30 @@ def _page(runtime: Runtime, items: list[dict], msg: dict, inventory: str, catalo
         "items": items[offset:end], "next_cursor": cursor,
         "inventory_revision": inventory, "catalog_revision": catalog,
     }
+
+
+class DeviceImageView(http.HomeAssistantView):
+    """Read one private Supported image with the same access as the panel."""
+
+    url = "/api/sonoff_device_hub/images/{image_id}"
+    name = "api:sonoff_device_hub:images"
+
+    @http.require_admin
+    async def get(self, request: web.Request, image_id: str) -> web.Response:
+        """Never accept a path or a download URL from the browser."""
+        hass = request.app[http.KEY_HASS]
+        runtime = active_runtime(hass)
+        if runtime is None:
+            return web.Response(status=404)
+        try:
+            raw = await runtime.images.async_read(image_id)
+        except CatalogError:
+            raw = None
+        if not raw or active_runtime(hass) is not runtime:
+            return web.Response(status=404)
+        return web.Response(body=raw, content_type="image/png", headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        })
 
 
 class PackageUploadView(http.HomeAssistantView):
@@ -191,8 +217,14 @@ async def _handle(
             registry.schedule_package_cleanup()
         runtime.reviewed_quirks.clear()
         if registry.package:
-            await runtime.async_refresh_extension_updates()
+            await runtime.async_catalog_changed()
         reply = registry.status()
+    elif suffix == "mark_extensions_seen":
+        current = runtime.registry.catalog
+        view, _ = await runtime.async_view()
+        reply = {"seen": current is runtime.registry.catalog and await runtime.discovery.async_seen(
+            view, connection.user.id, msg,
+        )}
     elif suffix == "refresh_catalog":
         reply = await runtime.registry.async_refresh(manual=True)
         # Quirk artifacts download on Install/Update only; journal stays for display.
@@ -279,7 +311,13 @@ async def _handle(
         if suffix in {"approve_blueprint", "recover_blueprint"} and reply.get("state") in {"succeeded", "rolled_back"}:
             await runtime.async_refresh_extension_updates()
     else:
+        current = runtime.registry.catalog
         view, revision = await runtime.async_view(include_updates=suffix == "list_devices")
+        if suffix == "list_devices":
+            if current is not runtime.registry.catalog:
+                connection.send_error(message_id, "stale_cursor", "Restart the list from the first page")
+                return
+            runtime.discovery.annotate(view, connection.user.id)
         if suffix == "get_extension":
             reply = view.extension(msg["extension_id"], msg.get("device_id"))
         else:
@@ -327,12 +365,14 @@ async def _quirk(runtime: Runtime, owner: str, suffix: str, msg: dict) -> dict:
     extension_id = msg.get("extension_id")
     device_id = msg.get("device_id")
     device_model = None
-    if extension_id is None and device_id is not None:
+    # An explicit extension ID must still match the device when both are supplied.
+    if device_id is not None:
         view, _ = await runtime.async_view()
         device = next((item for item in view.devices if item["id"] == device_id), None)
         matches = [
             item["id"] for item in (device["applicable_extensions"] if device else [])
             if item["type"] == "zha_quirk" and item["state"] == "compatible"
+            and (extension_id is None or item["id"] == extension_id)
         ]
         extension_id = matches[0] if matches else None
         device_model = device.get("model") if device else None
@@ -369,13 +409,15 @@ async def _quirk(runtime: Runtime, owner: str, suffix: str, msg: dict) -> dict:
             return await lifecycle.async_prepare(
                 owner, GLOBAL_DEVICE_ID, action, extension_id, candidate, source_generation=generation,
             )
+        result = {}
         if suffix == "approve_quirk":
             # The original plan owns the approved bytes even if the catalog refreshed.
-            await lifecycle.async_approve(
+            approval = await lifecycle.async_approve(
                 owner, msg["plan_id"], extension_id=extension_id,
                 remove_only=bool(runtime.registry.catalog_file) or not runtime.registry.allow_install,
                 source_generation=runtime.registry.source_generation,
             )
+            result["restart_required"] = approval["restart_required"]
         else:
             operation_id = msg["operation_id"]
             active = lifecycle.status()
@@ -385,9 +427,10 @@ async def _quirk(runtime: Runtime, owner: str, suffix: str, msg: dict) -> dict:
                 await lifecycle.async_verify(owner, operation_id)
             else:
                 await lifecycle.async_rollback(owner, operation_id)
-        return {"quirk": await runtime.async_quirk_display_status(
+        result["quirk"] = await runtime.async_quirk_display_status(
             extension_id, owner=owner, device_id=device_id, device_model=device_model,
-        )}
+        )
+        return result
 
     binding = await runtime.async_ensure_quirk_binding(extension_id)
     lifecycle = binding.lifecycle
@@ -402,8 +445,8 @@ async def _quirk(runtime: Runtime, owner: str, suffix: str, msg: dict) -> dict:
                 candidate if action != "remove" else None,
             )
         case "approve_quirk":
-            await lifecycle.async_approve(owner, msg["plan_id"], binding=binding)
-            return {"quirk": lifecycle.describe(owner, display)}
+            approval = await lifecycle.async_approve(owner, msg["plan_id"], binding=binding)
+            return {"quirk": lifecycle.describe(owner, display), "restart_required": approval["restart_required"]}
         case "verify_quirk" | "rollback_quirk":
             operation_id = msg["operation_id"]
             if lifecycle.describe(owner, display)["operation_id"] != operation_id:
@@ -446,6 +489,17 @@ def register_commands(hass: HomeAssistant) -> None:
         "rollback_quirk": {"operation_id": _OPERATION, **device},
         "refresh_catalog": {},
         "compare_extension_updates": {},
+        "mark_extensions_seen": {
+            "device_id": _DEVICE,
+            "discovery_token": _DIGEST,
+            "extensions": probatio.All(
+                list, probatio.Length(min=1, max=201),
+                [probatio.Schema({
+                    "type": probatio.All(str, probatio.Match(r"^(blueprint|zha_quirk|dashboard_card)\Z")),
+                    "id": _EXTENSION,
+                }, required=True)],
+            ),
+        },
         "list_dashboard_cards": card_scope,
         "install_dashboard_card": {
             "card_id": _CARD,

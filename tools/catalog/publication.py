@@ -64,6 +64,10 @@ def production_devices(previous: list, current: list, plan: dict) -> list:
     for key in dict.fromkeys([*live, *sources]):
         old, new = live.get(key, {}), sources.get(key, {})
         device = dict(old or new)
+        # Artwork follows the current model independently of extension version locks.
+        device.pop("image", None)
+        if "image" in new and (not old or old.get("model") == new.get("model")):
+            device["image"] = new["image"]
         for kind in KINDS:
             # Retain the ordering of existing links, including upgraded items.
             incoming = [item for item in new.get(kind, []) if plan[kind][item] in ("add", "upgrade")]

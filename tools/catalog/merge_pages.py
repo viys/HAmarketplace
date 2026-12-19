@@ -18,6 +18,7 @@ import time
 from urllib.error import HTTPError
 
 from catalog_sources import download, pages_relative
+from catalog_contract import IMAGE_PATH, validate_png
 
 
 SKIP_FILES = {"changed.txt", "acceptance.json", "rollback.json"}
@@ -68,7 +69,7 @@ def _required(url: str) -> bytes:
 def _hosted_paths(document: dict, base: str) -> list[str]:
     """List the files one catalog serves from this Pages prefix."""
     paths = []
-    for section, field in _HOSTED_FIELDS:
+    for section, field in (*_HOSTED_FIELDS, ("devices", "image")):
         entries = document.get(section) or {}
         if isinstance(entries, dict):
             values = list(entries.values())
@@ -80,6 +81,8 @@ def _hosted_paths(document: dict, base: str) -> list[str]:
             if not isinstance(entry, dict):
                 raise ValueError(f"invalid {section} entry")
             relative = pages_relative(base, entry.get(field))
+            if relative and field == "image" and not IMAGE_PATH.fullmatch(relative):
+                raise ValueError("invalid hosted image path")
             if relative and relative not in paths:
                 paths.append(relative)
     return paths
@@ -202,6 +205,8 @@ def _check_tree(files: dict[str, bytes], catalog_url: str) -> None:
     for relative in _hosted_paths(catalog, base):
         if not files.get(relative):
             raise ValueError(f"incomplete site: missing {relative}")
+        if IMAGE_PATH.fullmatch(relative):
+            validate_png(files[relative])
     if "resource-digests.json" not in files:
         return
     digests = json.loads(files["resource-digests.json"])

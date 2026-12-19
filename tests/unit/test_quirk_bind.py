@@ -8,17 +8,55 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from custom_components.sonoff_device_hub.panel.websocket import _quirk
 from custom_components.sonoff_device_hub.quirks.quirk_file import installed_quirk_versions
 from custom_components.sonoff_device_hub.quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, QuirkLifecycle
 from custom_components.sonoff_device_hub.quirks.quirk_preflight import QuirkPreflightError
 from custom_components.sonoff_device_hub.quirks.quirk_source import QuirkSourceError, fetch_published_quirk
+from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, build_view
 from custom_components.sonoff_device_hub.runtime.runtime import Runtime
+from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
+from support.catalog_sample import sample_catalog_bytes
 
 
 _QUIRK = b'from zhaquirks.const import QuirkBuilder\nQuirkBuilder("SONOFF", "TP-WGZBA")\n'
 
 
 class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
+    async def test_restart_hint_belongs_only_to_the_approval_response(self) -> None:
+        """Report the committed result for both approval paths without changing later reads."""
+        runtime = self._runtime()
+        scope = {"extension_id": "tp-wgzba-quirk"}
+        binding = MagicMock(lifecycle=runtime.quirks)
+        binding.candidate.extension_id = scope["extension_id"]
+        runtime.quirks.describe.return_value = scope
+        runtime.quirks.async_auto_verify.return_value = scope
+        with (
+            patch.object(runtime, "async_init_quirks", AsyncMock()),
+            patch.object(runtime, "async_quirk_display_status", AsyncMock(return_value=scope)),
+            patch.object(runtime, "async_ensure_quirk_binding", AsyncMock(return_value=binding)),
+            patch.object(runtime, "binding_for", return_value=binding),
+        ):
+            for catalog_file in ("", None):
+                runtime.registry.catalog_file = catalog_file
+                for changed in (False, True):
+                    runtime.quirks.async_approve.return_value = {"state": "idle", "restart_required": changed}
+                    result = await _quirk(runtime, "admin", "approve_quirk", {**scope, "plan_id": "b"*32})
+                    self.assertEqual(result, {"quirk": scope, "restart_required": changed})
+                    self.assertEqual(await _quirk(runtime, "admin", "get_quirk", scope), {"quirk": scope})
+
+    async def test_mqtt_device_cannot_select_a_model_quirk(self) -> None:
+        """Device requests require a compatible Quirk even with an explicit catalog ID."""
+        data = validate_catalog_bundle(sample_catalog_bytes())
+        inventory = [LocalDevice("valve", "Valve", "SONOFF", "Valve", "TRV-ZBL", "mqtt")]
+        view = build_view((inventory, 0), data, "0.4.8")
+        runtime = self._runtime()
+        with patch.object(runtime, "async_view", AsyncMock(return_value=(view, None))):
+            for scope in ({"device_id": "valve"}, {"device_id": "valve", "extension_id": "trv-zbl-quirk"}):
+                self.assertEqual(await _quirk(runtime, "admin", "get_quirk", scope), {"quirk": None})
+                with self.assertRaisesRegex(QuirkPreflightError, "quirk_unavailable"):
+                    await _quirk(runtime, "admin", "prepare_quirk", {**scope, "action": "install"})
+
     async def test_published_quirk_requires_a_download_url(self) -> None:
         """A catalog quirk without a download URL is not fetched."""
         with patch("custom_components.sonoff_device_hub.quirks.quirk_source._fetch_raw", new_callable=AsyncMock) as fetch:

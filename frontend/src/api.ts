@@ -10,6 +10,7 @@ export interface Connection {
 export interface HomeAssistant {
   language?: string;
   locale?: { language?: string };
+  devices?: Record<string, unknown>;
   connection: Connection;
   callWS<T>(message: { type: string } & Record<string, unknown>): Promise<T>;
   fetchWithAuth(path: string, init?: RequestInit): Promise<Response>;
@@ -77,6 +78,7 @@ export interface Catalog {
   package_built_at?: string | null;
 }
 export type MatchState = "compatible" | "unknown" | "incompatible";
+export type NewExtension = { type: "blueprint" | "zha_quirk" | "dashboard_card"; id: string };
 export interface Device {
   id: string;
   name: string;
@@ -86,9 +88,12 @@ export interface Device {
   reasons: string[];
   compatible_count: number;
   update_available?: boolean;
+  new_extensions?: NewExtension[];
+  discovery_token?: string;
 }
 export interface SupportedDevice {
   id: string;
+  image_id?: string;
   manufacturer: string;
   model: string;
   integrations: Array<"zha" | "mqtt">;
@@ -190,6 +195,9 @@ export function isHubStatus(value: unknown): value is HubStatus {
     ["status", "catalog", "discovery", "diagnostics"].every((feature) => (value.capabilities as string[]).includes(feature));
 }
 
+// Same device ID format as the Hub WebSocket commands.
+const DEVICE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+
 /** Validate the reviewed Quirk and its restorable lifecycle state. */
 export function isQuirkStatus(value: unknown): value is { quirk: QuirkStatus | null } {
   if (!record(value)) return false;
@@ -199,13 +207,18 @@ export function isQuirkStatus(value: unknown): value is { quirk: QuirkStatus | n
     (item.available_version === null || (typeof item.available_version === "string" &&
       version.test(item.available_version))) &&
     typeof item.legacy_installed === "boolean" && typeof item.update_available === "boolean" &&
-    typeof item.device_id === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(item.device_id) &&
+    typeof item.device_id === "string" && DEVICE_ID.test(item.device_id) &&
     typeof item.device_model === "string" && item.device_model.length > 0 &&
     (item.installed_version === null || (typeof item.installed_version === "string" &&
       version.test(item.installed_version))) &&
     ["idle", "restart_required", "rollback_restart_required", "recovery_required", "busy"].includes(String(item.state)) &&
     (item.operation_id === null || (typeof item.operation_id === "string" && /^[a-f0-9]{32}$/.test(item.operation_id))) &&
     (item.pending_action === null || ["install", "update", "remove"].includes(String(item.pending_action))));
+}
+
+/** Require the outcome of the approved file operation, including unchanged ZIP reinstalls. */
+export function isQuirkApproval(value: unknown): value is { quirk: QuirkStatus | null; restart_required: boolean } {
+  return record(value) && typeof value.restart_required === "boolean" && isQuirkStatus(value);
 }
 
 /** Accept only a known action and the exact artifact displayed for approval. */
@@ -222,6 +235,11 @@ export function isQuirkPlan(value: unknown): value is QuirkPlan {
 /** Validate a local extension comparison that did not fetch the catalog. */
 export function isCompared(value: unknown): value is { compared: true } {
   return record(value) && value.compared === true;
+}
+
+/** A stale discovery snapshot is never treated as a successful acknowledgement. */
+export function isSeen(value: unknown): value is { seen: true } {
+  return record(value) && value.seen === true;
 }
 
 /** Validate the browsing state and safe timestamps. */
@@ -243,12 +261,18 @@ export function isDevice(value: unknown): value is Device {
     ["compatible", "incompatible", "unknown"].includes(String(value.state)) &&
     strings(value.reasons) && Number.isSafeInteger(value.compatible_count) &&
     Number(value.compatible_count) >= 0 &&
+    ((value.new_extensions === undefined && value.discovery_token === undefined) ||
+      (typeof value.discovery_token === "string" && /^[a-f0-9]{64}$/.test(value.discovery_token) &&
+       Array.isArray(value.new_extensions) && value.new_extensions.length <= 201 &&
+       value.new_extensions.every((item) => record(item) && typeof item.id === "string" &&
+         (item.type === "blueprint" || item.type === "zha_quirk" || item.type === "dashboard_card")))) &&
     (value.update_available === undefined || typeof value.update_available === "boolean");
 }
 
 /** Validate catalog Supported rows. */
 export function isSupportedDevice(value: unknown): value is SupportedDevice {
   return record(value) && typeof value.id === "string" && typeof value.manufacturer === "string" &&
+    (value.image_id === undefined || (typeof value.image_id === "string" && /^[a-f0-9]{32}$/.test(value.image_id))) &&
     typeof value.model === "string" && Array.isArray(value.integrations) &&
     value.integrations.every((item) => item === "zha" || item === "mqtt") &&
     ["blueprint_count", "quirk_count", "card_count", "extension_count", "matched_count"].every(
@@ -332,7 +356,7 @@ export function errorCode(value: unknown): string | undefined {
 }
 
 /** Navigate inside HA Settings using the same history + location-changed hand-off. */
-function openHaPath(path: string): void {
+export function openHaPath(path: string): void {
   window.history.pushState(null, "", path);
   window.dispatchEvent(new CustomEvent("location-changed", {
     detail: { replace: false },
@@ -344,6 +368,17 @@ function openHaPath(path: string): void {
 /** Open Settings → Blueprints import dialog with the catalog URL already filled. */
 export function openHaBlueprintImport(url: string): void {
   openHaPath(`/config/blueprint/dashboard/import?blueprint_url=${encodeURIComponent(url)}`);
+}
+
+/** Link to one device registry entry, never a catalog model. */
+export function haDevicePath(deviceId: string): string | null {
+  return deviceId && DEVICE_ID.test(deviceId) ? `/config/devices/device/${encodeURIComponent(deviceId)}` : null;
+}
+
+/** Link to HA's Blueprint list filtered by the installed file, leaving editor setup to HA. */
+export function haBlueprintsPath(path: string | null): string {
+  const file = path?.trim();
+  return "/config/blueprint/dashboard" + (file ? `?search=${encodeURIComponent(file)}` : "");
 }
 
 /** Request one operation and use only its validated response. */

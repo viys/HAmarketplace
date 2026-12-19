@@ -11,6 +11,12 @@ Include the extension definition, device references, and relevant tests in the s
 3. Reference existing extension IDs in the device's `blueprints`, `quirks`, or `dashboard` list. A device entry can omit extension references when you are only adding a model.
 4. If user-facing compatibility changes, describe the affected models, integrations, and verified prerequisites in the pull request.
 
+### Optional product artwork
+
+Place a static PNG up to 1 MiB and 2048 × 2048 pixels in `extensions/devices/images/`. Use lowercase letters, digits, underscores and hyphens in the basename, starting with a letter or digit. Set `image: images/trv-zbl.png` in `extensions/devices/catalog.yaml`. Share one path across models with the same artwork. Omit the field for a placeholder. Use a new filename for changed artwork because Hub caches URLs across restarts.
+
+The initial artwork comes from Zigbee2MQTT at `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`, for example [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png). The shared files `swv-zf.png` and `swv-zn.png` use SWV-ZFE and SWV-ZNE respectively. Only use shared artwork after checking the models.
+
 ## Add or update a Blueprint
 
 1. Put the automation YAML in [`extensions/blueprints/automation/sonoff/`](extensions/blueprints/automation/sonoff). Use the filename without `.yaml` as the Blueprint ID. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update the version when the Blueprint changes.

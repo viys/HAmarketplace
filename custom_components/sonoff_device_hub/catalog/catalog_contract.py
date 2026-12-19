@@ -5,9 +5,39 @@ from datetime import datetime
 from ipaddress import ip_address
 from pathlib import Path
 import re
+from struct import unpack_from
 from urllib.parse import unquote, urlsplit
+from zlib import crc32
 
 from jsonschema import Draft202012Validator
+
+IMAGE_PATH = re.compile(r"devices/images/[a-z0-9][a-z0-9_-]{0,95}\.png")
+MAX_IMAGE = 1024 * 1024
+
+
+def validate_png(raw: bytes) -> None:
+    """Bound static PNGs and reject truncated or damaged chunks without decoding pixels."""
+    if not 45 <= len(raw) <= MAX_IMAGE or not raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+        raise ValueError("invalid device image")
+    width, height = unpack_from(">II", raw, 16)
+    if not 0 < width <= 2048 or not 0 < height <= 2048:
+        raise ValueError("invalid image dimensions")
+    offset, pixels = 8, False
+    while offset + 12 <= len(raw):
+        size, kind = unpack_from(">I4s", raw, offset)
+        end = offset + 8 + size
+        if end + 4 > len(raw) or crc32(raw[offset + 4:end]) != unpack_from(">I", raw, end)[0]:
+            raise ValueError("damaged device image")
+        offset = end + 4
+        if kind == b"acTL":
+            raise ValueError("animated device image")
+        if kind == b"IDAT" and size:
+            pixels = True
+        if kind == b"IEND":
+            if pixels and not size and offset == len(raw):
+                return
+            break
+    raise ValueError("incomplete device image")
 
 
 def unique_json_object(pairs: list[tuple[str, object]]) -> dict:
@@ -76,6 +106,7 @@ def _validate_catalog(document: dict, *, package: bool = False) -> dict:
     if package:
         # The schema is private to this call. Check exact paths against IDs below.
         defs = schema["$defs"]
+        defs["device"]["properties"]["image"].pop("pattern")
         for kind, field in (("blueprintVersion", "import_url"), ("quirkVersion", "download_url"),
                             ("card", "download_url")):
             defs[kind]["properties"][field] = {"type": "string"}
@@ -83,6 +114,15 @@ def _validate_catalog(document: dict, *, package: bool = False) -> dict:
     if "built_at" in document:
         datetime.strptime(document["built_at"], "%Y-%m-%dT%H:%M:%SZ")
     devices = document["devices"]
+    for device in devices:
+        if "image" not in device:
+            continue
+        image = device["image"]
+        if package:
+            if not IMAGE_PATH.fullmatch(image):
+                raise ValueError("invalid package image")
+        elif not urlsplit(validate_public_url(image)).path.lower().endswith(".png"):
+            raise ValueError("invalid device image URL")
     for ids in ([device["id"] for device in devices], [rule["id"] for device in devices for rule in device["match_rules"]]):
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate catalog identity")

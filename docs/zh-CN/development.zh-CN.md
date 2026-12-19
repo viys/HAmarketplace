@@ -50,9 +50,15 @@ python -m tools.package.package_extensions --offline
 - `--offline` 禁止联网。缓存缺失或不可用时停止打包并提示资源 ID。首次使用前先联网执行一次默认打包。两个参数不能同时使用。
 - 蓝图、SONOFF Dashboard 和 `--quirk` 指定的覆盖文件始终读取本地文件。覆盖文件不会写入上游缓存。预览和正式发布都不使用此缓存。
 
-同目录的 `catalog.json` 与最后一次成功打包一致。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。正式与预览各自在目录内容变化时更新时间。先升级 Hub 读取端，再发布新字段。旧版严格校验会拒绝该字段，新版可读缺少时间的旧目录。
+ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编码和两空格缩进。输出目录中的文件始终对应最近一次成功打包。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。正式与预览各自在目录内容变化时更新时间。先升级 Hub 读取端，再发布新字段。旧版严格校验会拒绝该字段，新版可读缺少时间的旧目录。
 
 管理员在 **More actions → Catalog source → Local ZIP** 上传这个 ZIP。上传只生成预览，不会安装扩展。确认后，只有蓝图 YAML 会公开到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`，Home Assistant 以 `/local/sonoff_device_hub/blueprints/<id>.yaml` 提供该文件，访问不需要登录。Quirk 和 Dashboard 文件留在 Hub 私有目录。导入地址是实例的内部地址加上该路径，例如 `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant，再重新上传 ZIP。切换到 Official、Custom URL 或 Paste JSON 会删除这些公开副本。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。Paste JSON 会拒绝资源地址是包内相对路径的目录。
+
+### Supported 产品图片
+
+远程和粘贴的目录使用可选字符串 `devices[].image` 指向公网 HTTPS PNG。正式环境在目录旁发布 `devices/images/<name>.png`。预览使用 `master` 分支 `extensions/devices/images/` 下的原始文件，本地生成采用指定的 ref。Local ZIP 使用精确的包内路径 `devices/images/<name>.png`，离线私有读取。每张被引用的图片只打包一次，保持压缩包 32 MiB、解压后 128 MiB 的限制。参见[图片维护规则](CONTRIBUTING.zh-CN.md#可选产品图片)。
+
+我的设备列表、Supported 网格、设备详情页和型号详情页共用管理员接口 `/api/sonoff_device_hub/images/{image_id}` 请求图片。Hub 按目录来源和 URL 将校验后的 PNG 存入 `.storage/sonoff_device_hub.images/`。同时最多下载三张，10 秒超时，失败后等待五分钟再按需重试。达到 50 MiB 时优先清理不再引用的图片。换图必须使用新 URL，扩展版本和设备关联保持不变。旧版 Hub 会拒绝未知字段，线上目录启用图片前需先部署支持图片的 Hub。
 
 ## 运行测试
 

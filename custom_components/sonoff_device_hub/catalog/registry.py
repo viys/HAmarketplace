@@ -46,6 +46,12 @@ def pasted_package_paths(raw: bytes) -> bool:
         return False
     if not isinstance(document, dict):
         return False
+    devices = document.get("devices")
+    if isinstance(devices, list) and any(
+        isinstance(item, dict) and isinstance(item.get("image"), str) and "://" not in item["image"]
+        for item in devices
+    ):
+        return True
     for kind, field in (("blueprints", "import_url"), ("quirks", "download_url"), ("dashboard", "download_url")):
         entries = document.get(kind)
         if not isinstance(entries, dict):

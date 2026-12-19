@@ -22,6 +22,7 @@ from .discovery import (
     DiscoveryView, build_supported_devices, build_view, catalog_device_detail, read_inventory,
 )
 from .events import EventLog
+from .extension_discovery import ExtensionDiscovery
 from ..catalog.extensions_source import ExtensionsSource
 from ..quirks.quirk_ha import observe_quirk
 from ..quirks.quirk_file import installed_quirk_version, installed_quirk_versions
@@ -32,6 +33,7 @@ from ..quirks.quirk_source import (
 )
 from ..catalog.registry_schema import catalog_quirk_version, semver_update_available
 from ..catalog.registry import Registry
+from ..catalog.device_images import DeviceImages, image_id
 
 API_VERSION = 1
 CAPABILITIES = ["status", "catalog", "discovery", "diagnostics"]
@@ -70,13 +72,15 @@ class Runtime:
             catalog_file=catalog_file,
             mode=catalog_mode, url=catalog_url, allow_install=catalog_install,
         )
+        self.images = DeviceImages(self.registry)
         self.blueprints = BlueprintLifecycle(hass, self.registry, version)
         self.cards = DashboardCards(hass)
         self.quirks: QuirkLifecycle | None = None
         self.reviewed_quirks: dict[str, ReviewedQuirkBinding] = {}
         self.cursor_key = token_bytes(32)
         self._extension_updates: set[tuple[str, str]] = set()
-        self.registry.after_catalog = self.async_refresh_extension_updates
+        self.discovery = ExtensionDiscovery(self.registry)
+        self.registry.after_catalog = self.async_catalog_changed
         self._last_counts = None
         self._last_count_event = float("-inf")
 
@@ -277,6 +281,11 @@ class Runtime:
                 )
         return updates
 
+    async def async_catalog_changed(self) -> None:
+        """Compare catalog bindings only on activation, separate from installed file checks."""
+        await self.discovery.async_catalog_changed()
+        await self.async_refresh_extension_updates()
+
     async def async_refresh_extension_updates(self) -> None:
         """Compare installed extensions with the catalog Hub is using."""
         try:
@@ -310,9 +319,16 @@ class Runtime:
         current = self.registry.catalog
         data = current.data if current else None
         inventory = read_inventory(self.hass)
-        return await self.hass.async_add_executor_job(
+        source = self.registry.source_key
+        rows = await self.hass.async_add_executor_job(
             build_supported_devices, inventory, data, self._extension_updates,
         )
+        if data:
+            images = {item["id"]: image_id(source, item["image"]) for item in data["devices"] if "image" in item}
+            for row in rows:
+                if row["id"] in images:
+                    row["image_id"] = images[row["id"]]
+        return rows
 
     async def async_catalog_device(self, catalog_device_id: str) -> dict | None:
         """Return model-scoped extension bundles for Supported detail."""

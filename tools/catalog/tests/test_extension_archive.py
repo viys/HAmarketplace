@@ -123,7 +123,14 @@ class ExtensionArchiveTests(TestCase):
         with ZipFile(second) as archive:
             raw = archive.read("catalog.json")
             self.assertEqual(raw, (self.root / "catalog.json").read_bytes())
+            self.assertIn(b'\n  "blueprints": {\n', raw)
             doc = json.loads(raw)
+            images = [item["image"] for item in doc["devices"] if "image" in item]
+            self.assertEqual(images.count("devices/images/swv-zf.png"), 2)
+            self.assertCountEqual(set(images), [p for p in archive.namelist() if p.endswith(".png")])
+            for path in set(images):
+                self.assertEqual(archive.read(path), (pkg.gen.REPO_ROOT / path).read_bytes())
+            self.assertLessEqual(second.stat().st_size, 32 * 1024 * 1024)
             self.assertEqual(doc["built_at"], "2026-12-18T07:30:42Z")
             card = doc["dashboard"][self.card]
             self.assertEqual(card["version"], "1.2.3")

@@ -15,7 +15,7 @@ from .diagnostics import HubDiagnosticsView
 from .catalog.extensions_source import ExtensionsSource
 from .panel.panel import PANEL_PATH, async_setup_panel
 from .runtime.runtime import Runtime
-from .panel.websocket import PackageUploadView, register_commands
+from .panel.websocket import DeviceImageView, PackageUploadView, register_commands
 
 type HubEntry = ConfigEntry[Runtime]
 _LOGGER = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Register authenticated routes and commands once per HA process."""
     register_commands(hass)
     hass.http.register_view(HubDiagnosticsView)
+    hass.http.register_view(DeviceImageView)
     hass.http.register_view(PackageUploadView)
     return True
 
@@ -79,7 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
         # Read-only discovery remains available if the mutation journal is unusable.
         runtime.events.record("blueprint_failure", error="journal_unavailable")
     await runtime.async_init_quirks()
-    await runtime.async_refresh_extension_updates()
+    await runtime.async_catalog_changed()
     try:
         await async_setup_panel(hass, version)
     except ConfigEntryError as error:

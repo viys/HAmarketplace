@@ -86,11 +86,12 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         """Look up the exact managed filename for fixture assertions."""
         return QuirkFile(self.directory, EXTENSION, item.artifact_digest, version=item.commit).path
 
-    async def apply(self, action, item=None):
+    async def apply(self, action, item=None, *, changed=True):
         """Prepare and explicitly approve one operation as the same administrator."""
         plan = await self.manager.async_prepare("owner", "device", action, EXTENSION, item)
         reply = await self.manager.async_approve("owner", plan["plan_id"])
-        self.assertEqual(reply, {"state": "idle"})
+        self.assertEqual(reply, {"state": "idle", "restart_required": changed})
+        self.assertEqual(self.manager.status(), {"state": "idle"})
         return plan["plan_id"]
 
     def activate(self, item):
@@ -251,7 +252,7 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.activate(first)
         # Ownership and approval are checked before taking the no-op path.
         with patch.object(self.manager, "_change") as write, patch.object(self.manager, "_save") as save:
-            await self.apply("update", replace(first, package_digest="a"*64))
+            await self.apply("update", replace(first, package_digest="a"*64), changed=False)
             write.assert_not_called()
             save.assert_not_called()
         self.assertEqual(self.path(first).read_bytes(), first.artifact)
@@ -270,7 +271,8 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(QuirkPreflightError, "^invalid_plan$"):
             await self.manager.async_approve("owner", plan["plan_id"], source_generation=2)
         self.assertEqual(self.path(first).read_bytes(), first.artifact)
-        await self.manager.async_approve("owner", plan["plan_id"], source_generation=1)
+        result = await self.manager.async_approve("owner", plan["plan_id"], source_generation=1)
+        self.assertEqual(result, {"state": "idle", "restart_required": True})
         self.assertEqual(self.path(first).read_bytes(), changed.artifact)
 
     async def test_update_rejects_same_semver_without_bump(self):

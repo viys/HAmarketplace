@@ -55,6 +55,15 @@ class PublicationTests(TestCase):
                 with self.assertRaises(ValueError):
                     publication_plan({}, sources)
 
+    def test_artwork_changes_without_unlocking_associations(self):
+        """Allow a picture to change or disappear while the extension version is held."""
+        old = dict(id="shared", model="X", blueprints=["held"], image="https://example.org/v1.png")
+        new = dict(id="shared", model="X", image="devices/images/v2.png")
+        plan = dict(blueprints={"held": "keep"}, quirks={}, dashboard={})
+        self.assertEqual(production_devices([old], [new], plan), [dict(old, image=new["image"])])
+        del new["image"]
+        self.assertNotIn("image", production_devices([old], [new], plan)[0])
+
     def test_rename_and_device_conflicts(self):
         """Retire empty devices and reject incompatible changes to shared rules."""
         old = dict(id="shared", model="X", blueprints=["old"], quirks=["held"])

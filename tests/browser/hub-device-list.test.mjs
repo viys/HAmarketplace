@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -257,6 +258,790 @@ test("startup not_ready keeps loading until the entry can answer", async () => {
   }
 });
 
+test("My Devices combines local filters, keeps separate searches and recounts after refresh", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+    await page.setContent("<style>body { margin: 0 }</style><sonoff-device-hub></sonoff-device-hub>");
+    await page.addScriptTag({ path: panelPath, type: "module" });
+    await page.evaluate(() => {
+      const base = { model: "TRV-ZBL", integration: "zha", state: "compatible",
+        reasons: ["supported"], compatible_count: 3 };
+      const devices = [
+        { ...base, id: "a", name: "Bedroom radiator", update_available: true },
+        { ...base, id: "b", name: "Hall radiator", integration: "mqtt", update_available: true },
+        { ...base, id: "c", name: "Kitchen radiator", update_available: false },
+        { ...base, id: "d", name: "Study sensor", model: null, compatible_count: 1 },
+      ];
+      window.requests = [];
+      document.querySelector("sonoff-device-hub").hass = {
+        connection: Object.assign(new EventTarget(), { connected: true }),
+        callWS: async ({ type }) => {
+          window.requests.push(type);
+          if (type === "sonoff_device_hub/refresh_catalog") devices[0].update_available = false;
+          switch (type) {
+            case "sonoff_device_hub/get_status":
+              return { api_version: 1, app_version: "0.4.8", readiness: "ready",
+                capabilities: ["status", "catalog", "discovery", "diagnostics"] };
+            case "sonoff_device_hub/get_catalog_status":
+            case "sonoff_device_hub/refresh_catalog":
+              return { revision: 1, freshness: "fresh", outcome: "updated",
+                last_checked_at: null, generated_at: null, safe_error: null };
+            case "sonoff_device_hub/compare_extension_updates": return { compared: true };
+            default:
+              return { items: type === "sonoff_device_hub/list_devices" ? devices : [],
+                next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+          }
+        },
+      };
+    });
+    const search = page.getByRole("searchbox");
+    const integration = page.getByRole("combobox", { name: "Integration" });
+    const filters = page.getByRole("group", { name: "Device filters" });
+    const rows = page.locator(".entry-body b");
+    const clear = filters.getByRole("button", { name: "Clear filters" });
+    await filters.getByRole("button", { name: "All 4", pressed: true }).waitFor();
+    const initial = await page.evaluate(() => window.requests);
+    await filters.getByRole("button", { name: "Updates 2" }).press("Enter");
+    assert.deepEqual(await rows.allTextContents(), ["Bedroom radiator", "Hall radiator"]);
+    await search.fill("  tRv-Zbl ");
+    await filters.getByRole("button", { name: "All 3" }).waitFor();
+    await integration.selectOption("mqtt");
+    assert.deepEqual(await rows.allTextContents(), ["Hall radiator"]);
+    assert.match(await page.locator(".entry-body").innerText(), /Zigbee2MQTT/);
+    await search.fill("bedroom");
+    await page.getByText("No devices match your filters.").waitFor();
+    await clear.click();
+    assert.ok(await filters.getByRole("button", { name: "All 4", pressed: true })
+      .evaluate((button) => button.matches(":focus")));
+    assert.equal(await search.inputValue(), "");
+    assert.equal(await integration.inputValue(), "all");
+    assert.equal(await rows.count(), 4);
+    assert.equal(await page.getByText("1 extension", { exact: true }).count(), 1);
+    await integration.selectOption("zha");
+    await search.fill("Radiator");
+    await filters.getByRole("button", { name: "Updates 1" }).click();
+    await filters.getByRole("button", { name: "All 2", pressed: false }).waitFor();
+    assert.deepEqual(await rows.allTextContents(), ["Bedroom radiator"]);
+    for (const width of [320, 390, 768, 1200]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.ok(await page.locator(".device-tools, .device-tools *").evaluateAll(
+        (elements) => elements.every((el) => el.scrollWidth <= el.clientWidth || el.matches(".sr-only, input"))));
+    }
+    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    assert.equal(await search.inputValue(), "");
+    assert.equal(await filters.count(), 0);
+    assert.equal(await integration.count(), 0);
+    await search.fill("SWV");
+    await page.getByRole("button", { name: "My Devices", exact: true }).click();
+    assert.equal(await search.inputValue(), "Radiator");
+    assert.equal(await integration.inputValue(), "zha");
+    assert.deepEqual(await page.evaluate(() => window.requests), initial);
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
+    await filters.getByRole("button", { name: "Updates 0", pressed: true }).waitFor();
+    await page.getByText("No updates available.").waitFor();
+    assert.equal(await rows.count(), 0);
+    await filters.getByRole("button", { name: "All 2" }).click();
+    assert.deepEqual(await rows.allTextContents(), ["Bedroom radiator", "Kitchen radiator"]);
+    await clear.click();
+    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    assert.equal(await search.inputValue(), "SWV");
+  } finally {
+    await browser.close();
+  }
+});
+
+/** Load three independently discoverable extensions on a single device. */
+async function loadDiscoveryPanel(page, preview = false) {
+  await page.route("http://127.0.0.1:18123/**", (route) => route.fulfill({
+    contentType: "text/html", body: "<sonoff-device-hub></sonoff-device-hub>",
+  }));
+  await page.goto("http://127.0.0.1:18123/sonoff-device-hub");
+  await page.addScriptTag({ path: panelPath, type: "module" });
+  await page.evaluate((preview) => {
+    const state = window.discovery = { preview, received: [], quirkRequests: [], delay: true, failCard: true, unread: [
+      { type: "blueprint", id: "average" }, { type: "zha_quirk", id: "valve" },
+      { type: "dashboard_card", id: "schedule" },
+    ] };
+    const device = { id: "a", name: "Bedroom", model: "TRV-ZBL", integration: "zha", state: "compatible",
+      reasons: ["supported"], compatible_count: 3, update_available: true };
+    const pageInfo = { next_cursor: null, inventory_revision: "devices", catalog_revision: 1 };
+    document.querySelector("sonoff-device-hub").hass = {
+      connection: Object.assign(new EventTarget(), { connected: true }),
+      callWS: async (msg) => {
+        switch (msg.type) {
+          case "sonoff_device_hub/get_status": return { api_version: 1, app_version: "0.4.8", readiness: "ready",
+            capabilities: ["status", "catalog", "discovery", "diagnostics"] };
+          case "sonoff_device_hub/get_catalog_status": return { revision: 1, freshness: "fresh",
+            local_preview: state.preview, source_mode: "local",
+            outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null };
+          case "sonoff_device_hub/get_catalog_source":
+            return { mode: "local", url: "", pasted: "{}", allow_install: !state.preview };
+          case "sonoff_device_hub/list_blueprint_installations":
+            return { items: [{ extension_id: "average", imported: true }] };
+          case "sonoff_device_hub/compare_extension_updates": return { compared: true };
+          case "sonoff_device_hub/list_devices":
+            state.listReads = (state.listReads ?? 0) + 1;
+            return { ...pageInfo, items: [
+              { ...device, ...(state.unread.length && { new_extensions: state.unread, discovery_token: "a".repeat(64) }) },
+              { ...device, id: "b", name: "Hall", integration: "mqtt", compatible_count: 2, update_available: false },
+            ] };
+          case "sonoff_device_hub/list_extensions":
+            if (msg.device_id && state.delay) await new Promise((resolve) => { state.resume = resolve; });
+            return { ...pageInfo, items: [{ id: "average", name: "Average temperature", models: ["TRV-ZBL"],
+              publisher: "SONOFF", repository: "repo", test_only: false, selection: { version: null, state: "available" } }] };
+          case "sonoff_device_hub/get_blueprint_lifecycle":
+            if (state.pauseStatus) await new Promise(resolve => { state.resumeStatus = resolve; });
+            if (state.failBlueprint) throw Error("Unavailable");
+            return { imported: false, path: null, source_url: "https://example.test/a.yaml", remove_in_settings: false,
+              installed_version: null, available_version: "1.0.0", update_available: false };
+          case "sonoff_device_hub/get_quirk":
+            state.quirkRequests.push(msg.device_id);
+            return { quirk: {
+              extension_id: "valve", installed_version: null, available_version: "1.0.0", legacy_installed: false,
+              update_available: false, device_id: "a", device_model: "TRV-ZBL", state: "idle",
+              operation_id: null, pending_action: null,
+            } };
+          case "sonoff_device_hub/list_dashboard_cards":
+            if (state.failCard) throw Error("Unavailable");
+            return { entity: null, items: [{ id: "schedule", title: "Schedule", element: "schedule",
+              author: "Sonoff", repository: "repo", source: "extensions", state: "available", installed_tag: null,
+              candidate_tag: "1.0.0", candidate_digest: null, previous_url: null, resource_url: null,
+              owned: false, withdrawn: false }] };
+          case "sonoff_device_hub/mark_extensions_seen":
+            state.received.push(msg);
+            if (state.holdFirst && state.received.length === 1) await new Promise(resolve => { state.release = resolve; });
+            if (state.failSeen) throw Error("Unavailable");
+            if (state.stale) return { seen: false };
+            state.unread = state.unread.filter(item => !msg.extensions.some(
+              seen => seen.id === item.id && seen.type === item.type));
+            return { seen: true };
+          default: return { ...pageInfo, items: [] };
+        }
+      },
+    };
+  }, preview);
+}
+
+/** Give Chromium an opportunity to deliver intersections after a layout or visibility change. */
+async function waitForIntersections(page) {
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+test("A missing blueprint status overrides stale records and Retry restores only the visible badge", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 420 } });
+    await loadDiscoveryPanel(page);
+    await page.evaluate(() => Object.assign(window.discovery, {
+      delay: false, failCard: false, failBlueprint: true,
+    }));
+    await page.getByRole("button", { name: /Bedroom/ }).click();
+    const row = page.locator(".entries .card").filter({ hasText: "Average temperature" });
+    await row.waitFor();
+    assert.match(await row.innerText(), /Status unavailable/);
+    assert.doesNotMatch(await row.innerText(), /Imported|Not imported|NEW|Delete|Import|Update/);
+    assert.equal(await row.getByRole("link").count(), 0);
+    assert.equal(await page.getByText("Some extension details could not be loaded.").count(), 0);
+    await page.evaluate(() => {
+      const hub = document.querySelector("sonoff-device-hub");
+      const send = hub.hass.callWS;
+      window.discovery.requests = [];
+      hub.hass.callWS = msg => {
+        window.discovery.requests.push(msg.type);
+        return send(msg);
+      };
+    });
+    const retry = row.getByRole("button", { name: "Retry" });
+    await retry.click();
+    await row.getByText("Status unavailable").waitFor();
+    await page.evaluate(() => { window.discovery.pauseStatus = true; });
+    await retry.click();
+    await row.getByText("Checking status…").waitFor();
+    assert.equal(await retry.isDisabled(), true);
+    await page.evaluate(() => {
+      window.discovery.failBlueprint = false;
+      window.discovery.resumeStatus();
+    });
+    await row.getByRole("button", { name: "Import" }).waitFor();
+    assert.equal(await retry.count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.discovery.requests.filter(
+      type => !type.endsWith("/mark_extensions_seen"))), Array(2).fill("sonoff_device_hub/get_blueprint_lifecycle"));
+    const badge = row.locator(".new-badge");
+    await badge.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => !window.discovery.unread.some(item => item.id === "average"));
+    assert.equal(await badge.count(), 1);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A late blueprint retry cannot change another device using the same blueprint", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await loadDiscoveryPanel(page);
+    await page.evaluate(() => Object.assign(window.discovery, { delay: false, failBlueprint: true }));
+    await page.getByRole("button", { name: /Bedroom/ }).click();
+    const retry = page.getByRole("button", { name: "Retry" });
+    await retry.waitFor();
+    await page.evaluate(() => { window.discovery.pauseStatus = true; });
+    await retry.click();
+    await page.getByText("Checking status…").waitFor();
+    await page.getByRole("button", { name: "← My Devices" }).click();
+    await page.evaluate(() => { window.discovery.pauseStatus = false; });
+    await page.getByRole("button", { name: /Hall/ }).click();
+    await retry.waitFor();
+    await page.evaluate(() => {
+      window.discovery.failBlueprint = false;
+      window.discovery.resumeStatus();
+    });
+    await waitForIntersections(page);
+    assert.equal(await retry.count(), 1);
+    assert.equal(await page.getByRole("button", { name: "Import" }).count(), 0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Preview explains hidden installs once and opens the saved source without granting permission", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 320, height: 680 } });
+    await loadDiscoveryPanel(page, true);
+    const notice = page.getByText("Preview mode", { exact: true });
+    await page.getByRole("button", { name: /Bedroom/ }).waitFor();
+    assert.equal(await notice.count(), 0);
+    await page.evaluate(() => Object.assign(window.discovery, { delay: false, failCard: false }));
+    await page.getByRole("button", { name: /Bedroom/ }).click();
+    const groups = page.locator(".detail-groups");
+    await groups.getByText("Not imported").waitFor();
+    assert.equal(await notice.count(), 1);
+    await groups.getByText("Installation and updates are disabled for this catalog source.").waitFor();
+    assert.equal(await groups.getByRole("button", { name: /^(Install|Import|Update|Reinstall)$/ }).count(), 0);
+    assert.ok(await groups.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await groups.getByRole("button", { name: "Catalog source" }).click();
+    assert.equal(await page.getByRole("checkbox", { name: "Allow installation from this source" }).isChecked(), false);
+    assert.equal(await notice.count(), 0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("New follows the half-visible badge boundary and waits for every submitted batch", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
+    await loadDiscoveryPanel(page);
+    const panel = page.locator("sonoff-device-hub");
+    const entry = page.getByRole("button", { name: /Bedroom/ });
+    const back = page.getByRole("button", { name: "← My Devices" });
+    const badges = panel.locator(".new-badge");
+    await panel.evaluate(host => {
+      Object.assign(window.discovery, { delay: false, failCard: false, holdFirst: true });
+      // Simulate a clipped HA panel inside the browser viewport.
+      Object.assign(host.style, { height: "380px", minHeight: "0", overflow: "auto" });
+    });
+    await entry.click();
+    await page.waitForFunction(() => window.discovery.received.length > 0);
+    assert.deepEqual(await page.evaluate(() => window.discovery.received[0].extensions),
+      [{ type: "zha_quirk", id: "valve" }]);
+    assert.equal(await badges.count(), 3);
+    // Clip the Blueprint one pixel short of half and then expose exactly half.
+    for (const offset of [-1, 0]) {
+      await panel.evaluate((host, offset) => {
+        const badge = host.shadowRoot.querySelector('[data-id="average"].new-badge');
+        const box = badge.getBoundingClientRect();
+        host.style.height = (box.top - host.getBoundingClientRect().top + box.height / 2 + offset) + "px";
+      }, offset);
+      await waitForIntersections(page);
+      if (offset < 0) assert.equal(await page.evaluate(() => window.discovery.received.length), 1);
+    }
+    await page.waitForFunction(() => window.discovery.received.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.discovery.received[1].extensions),
+      [{ type: "blueprint", id: "average" }]);
+    await back.click();
+    await waitForIntersections(page);
+    assert.equal(await page.evaluate(() => window.discovery.listReads), 1);
+    await page.evaluate(() => window.discovery.release());
+    await entry.getByText("1 new", { exact: true }).waitFor();
+    await entry.click();
+    const last = panel.locator('.new-badge[data-id="schedule"]');
+    await last.waitFor();
+    await waitForIntersections(page);
+    assert.equal(await badges.count(), 1);
+    assert.equal(await page.evaluate(() => window.discovery.received.length), 2);
+    await last.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => window.discovery.received.length === 3);
+    await back.scrollIntoViewIfNeeded();
+    await last.scrollIntoViewIfNeeded();
+    assert.equal(await last.innerText(), "NEW");
+    await back.click();
+    await page.getByRole("button", { name: "New 0" }).waitFor();
+    assert.equal(await page.evaluate(() => window.discovery.received.length), 3);
+    assert.match(await entry.innerText(), /Update available/);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("New defers hidden details and stops acknowledging a rejected snapshot", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 420 } });
+    await loadDiscoveryPanel(page);
+    await page.evaluate(() => {
+      Object.assign(window.discovery, { delay: false, failCard: false, stale: true });
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const entry = page.getByRole("button", { name: /Bedroom/ });
+    await entry.click();
+    await page.locator(".new-badge").first().waitFor();
+    await waitForIntersections(page);
+    assert.equal(await page.evaluate(() => window.discovery.received.length), 0);
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(() => window.discovery.received.length === 1);
+    const first = await page.evaluate(() => window.discovery.received[0]);
+    assert.deepEqual(first.extensions.map(item => item.id), ["valve"]);
+    // Revealing two more badges must not send them against the rejected snapshot.
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await waitForIntersections(page);
+    assert.equal(await page.evaluate(() => window.discovery.received.length), 1);
+    await page.getByRole("button", { name: "← My Devices" }).click();
+    await page.waitForFunction(() => window.discovery.listReads === 2);
+    assert.match(await entry.innerText(), /3 new/);
+    await page.evaluate(() => { window.discovery.stale = false; });
+    await entry.click();
+    await page.waitForFunction(() => window.discovery.received.length === 2);
+    const second = await page.evaluate(() => window.discovery.received[1]);
+    assert.deepEqual(second.extensions.map(item => item.id).sort(), ["average", "schedule", "valve"]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("New retries a failed receipt on re-entry and ignores missing status and other routes", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 420 } });
+    await loadDiscoveryPanel(page);
+    await page.evaluate(() => Object.assign(window.discovery, {
+      delay: false, failCard: false, failBlueprint: true, failSeen: true,
+    }));
+    await page.getByRole("button", { name: /Bedroom/ }).click();
+    await page.waitForFunction(() => window.discovery.received.length === 1);
+    assert.equal(await page.locator(".new-badge").count(), 2);
+    await waitForIntersections(page);
+    assert.equal(await page.evaluate(() => window.discovery.received.length), 1);
+    await page.evaluate(() => { window.discovery.failSeen = false; });
+    await page.setViewportSize({ width: 360, height: 250 });
+    await waitForIntersections(page);
+    await page.setViewportSize({ width: 360, height: 420 });
+    await page.waitForFunction(() => window.discovery.received.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.discovery.received.map(r => r.extensions.map(e => e.id))),
+      [["valve"], ["valve"]]);
+    await page.evaluate(() => {
+      history.pushState(null, "", "/config/blueprint/dashboard");
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    });
+    await page.locator('.new-badge[data-id="schedule"]').scrollIntoViewIfNeeded();
+    await waitForIntersections(page);
+    assert.equal(await page.evaluate(() => window.discovery.received.length), 2);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("New counts devices, acknowledges only rendered extensions and leaves updates independent", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await loadDiscoveryPanel(page);
+    const filter = page.getByRole("button", { name: "New 1" });
+    const source = page.getByRole("combobox", { name: "Integration" });
+    const entry = page.getByRole("button", { name: /Bedroom/ });
+    const back = page.getByRole("button", { name: "← My Devices" });
+    await filter.click();
+    assert.match(await entry.innerText(), /3 new.*Update available/s);
+    await source.selectOption("mqtt");
+    await page.getByText("No new extensions.").waitFor();
+    await source.selectOption("zha");
+    await entry.click();
+    await page.waitForFunction(() => Boolean(window.discovery.resume));
+    await back.click();
+    await page.evaluate(() => { window.discovery.delay = false; window.discovery.resume(); });
+    assert.equal(await page.evaluate(() => window.discovery.received.length), 0);
+    await entry.click();
+    await page.waitForFunction(() => window.discovery.received.length === 1);
+    assert.equal(await page.locator(".new-badge").count(), 2);
+    const receipt = await page.evaluate(() => window.discovery.received[0]);
+    assert.equal(receipt.device_id, "a");
+    assert.equal(receipt.discovery_token, "a".repeat(64));
+    assert.deepEqual(receipt.extensions.map(item => item.id).sort(), ["average", "valve"]);
+    await back.click();
+    await page.getByText("1 new", { exact: true }).waitFor();
+    await page.evaluate(() => { window.discovery.failCard = false; });
+    await entry.click();
+    await page.waitForFunction(() => window.discovery.received.length === 2);
+    assert.equal(await page.locator(".new-badge").innerText(), "NEW");
+    await back.click();
+    await page.getByRole("button", { name: "New 0", pressed: true }).waitFor();
+    await page.getByRole("button", { name: "Updates 1" }).click();
+    assert.match(await entry.innerText(), /Update available/);
+    assert.equal(await entry.locator(".new-count").count(), 0);
+    // Switching to the same model on MQTT must clear the ZHA detail and skip its request.
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    const hall = page.getByRole("button", { name: /Hall/ });
+    assert.match(await hall.innerText(), /2 extensions/);
+    await hall.click();
+    await page.getByRole("heading", { name: "Dashboard Cards" }).waitFor();
+    assert.deepEqual(await page.locator(".detail-groups h3").allTextContents(),
+      ["Recommended Automations Blueprint", "Dashboard Cards"]);
+    assert.deepEqual(await page.evaluate(() => window.discovery.quirkRequests), ["a", "a"]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Device views share artwork, link only to individual devices and keep Supported responsive and searchable", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+    await page.route("http://127.0.0.1:18123/**", (route) => route.fulfill({
+      contentType: "text/html", body: "<style>body { margin: 0 }</style><sonoff-device-hub></sonoff-device-hub>",
+    }));
+    await page.goto("http://127.0.0.1:18123/sonoff-device-hub");
+    await page.addScriptTag({ path: panelPath, type: "module" });
+    const png = readFileSync(new URL("../../extensions/devices/images/trv-zbl.png", import.meta.url), "base64");
+    await page.evaluate((picture) => {
+      const models = ["TRV-ZBL", "SNZB-02UL", "SWV-ZF2", "X".repeat(80)].map((model, index) => ({
+        id: model.toLowerCase(), model, manufacturer: "SONOFF",
+        image_id: ["a".repeat(32), "a".repeat(32), "b".repeat(32)][index],
+        integrations: index === 0 ? ["mqtt", "zha"] : ["zha"],
+        blueprint_count: 1, quirk_count: 0, card_count: 0, extension_count: 1,
+        matched_count: index === 0 ? 2 : 0, matched_device_ids: index === 0 ? ["a", "b"] : [],
+        update_available: index === 0,
+      }));
+      const devices = ["a", "b", "unmatched"].map((id, index) => ({
+        id, name: ["Bedroom radiator", "Hall radiator", "X".repeat(90)][index],
+        model: "TRV-ZBL", integration: index === 1 ? "mqtt" : "zha",
+        state: "compatible", reasons: ["supported"], compatible_count: 2, update_available: true,
+      }));
+      window.deviceInventory = devices;
+      window.imageRequests = [];
+      document.querySelector("sonoff-device-hub").hass = {
+        connection: Object.assign(new EventTarget(), { connected: true }),
+        fetchWithAuth: async (path) => {
+          window.imageRequests.push(path);
+          if (path.endsWith("b".repeat(32))) return new Response(null, { status: 404 });
+          return new Response(Uint8Array.from(atob(picture), (c) => c.charCodeAt(0)),
+            { headers: { "Content-Type": "image/png" } });
+        },
+        callWS: async (message) => {
+          switch (message.type) {
+            case "sonoff_device_hub/get_status":
+              return { api_version: 1, app_version: "0.4.8", readiness: "ready",
+                capabilities: ["status", "catalog", "discovery", "diagnostics"] };
+            case "sonoff_device_hub/get_catalog_status":
+              return { revision: 1, freshness: "fresh", outcome: "updated",
+                last_checked_at: null, generated_at: null, safe_error: null };
+            case "sonoff_device_hub/compare_extension_updates": return { compared: true };
+            case "sonoff_device_hub/list_devices":
+              return { items: devices, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+            case "sonoff_device_hub/get_quirk": return { quirk: null };
+            case "sonoff_device_hub/get_catalog_device":
+              return { ...models.find((item) => item.id === message.catalog_device_id),
+                blueprints: [], quirks: [], dashboard: [] };
+            case "sonoff_device_hub/list_dashboard_cards": return { items: [], entity: null };
+            default:
+              return { items: message.type === "sonoff_device_hub/list_supported_devices" ? models : [],
+                next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+          }
+        },
+      };
+    }, png);
+    await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
+    const home = page.locator(".entry.card");
+    const hero = page.locator(".device-hero");
+    const deviceLink = hero.getByRole("link", { name: "View in Home Assistant", exact: true });
+    await home.nth(1).locator("img").waitFor();
+    const picture = await home.first().locator("img").getAttribute("src");
+    assert.ok(picture.startsWith("blob:"));
+    assert.equal(await home.nth(1).locator("img").getAttribute("src"), picture);
+    // A matching model string alone must not assign another device's artwork.
+    assert.equal(await home.nth(2).locator("svg").count(), 1);
+    await page.setViewportSize({ width: 320, height: 700 });
+    assert.ok(await home.evaluateAll((buttons) => buttons.every((button) => button.scrollWidth <= button.clientWidth)));
+    await home.nth(2).click();
+    await hero.locator("svg").waitFor();
+    await page.getByText("No extensions available for this device.").waitFor();
+    assert.equal(await deviceLink.getAttribute("href"), "/config/devices/device/unmatched");
+    assert.equal(await page.locator(".detail-groups section").count(), 0);
+    assert.ok(await hero.evaluate((card) => card.scrollWidth <= card.clientWidth));
+    // HA can remove the selected device before the Hub inventory is refreshed.
+    await page.locator("sonoff-device-hub").evaluate((host) => {
+      host.hass = { ...host.hass, devices: { a: {}, b: {} } };
+    });
+    await hero.getByText("This device is no longer available in Home Assistant.").waitFor();
+    assert.equal(await deviceLink.count(), 0);
+    await page.getByRole("button", { name: "← My Devices" }).click();
+    await page.getByRole("searchbox").fill("hall");
+    await home.locator("img").click();
+    await hero.getByRole("heading", { name: "Hall radiator" }).waitFor();
+    assert.equal(await hero.locator(".supported-integrations").innerText(), "Zigbee2MQTT");
+    assert.equal(await deviceLink.getAttribute("href"), "/config/devices/device/b");
+    assert.equal(await hero.locator("img").getAttribute("src"), picture);
+    await page.getByRole("button", { name: "← My Devices" }).click();
+    assert.equal(await page.getByRole("searchbox").inputValue(), "hall");
+    await page.getByRole("searchbox").fill("");
+    assert.deepEqual(await page.evaluate(() => window.imageRequests), ["/api/sonoff_device_hub/images/" + "a".repeat(32)]);
+    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    const cards = page.getByRole("listitem").getByRole("button");
+    await cards.first().waitFor();
+    await cards.nth(1).locator("img").waitFor();
+    assert.equal(await cards.locator("img").count(), 2);
+    assert.equal(await cards.nth(2).locator("svg").count(), 1);
+    assert.equal(await cards.nth(3).locator("svg").count(), 1);
+    assert.deepEqual(await page.evaluate(() => window.imageRequests),
+      ["a", "b"].map((key) => "/api/sonoff_device_hub/images/" + key.repeat(32)));
+    assert.match(await cards.first().innerText(), /In home: 2.*TRV-ZBL.*Zigbee2MQTT.*ZHA.*1 extension.*Update available/s);
+    assert.doesNotMatch(await cards.nth(1).innerText(), /In home|Zigbee2MQTT|Update available/);
+
+    // The HA sidebar can narrow the panel even on a wide screen.
+    for (const [width, columns, viewport = 1200] of [
+      [1200, 4], [800, 3], [320, 2], [280, 1], [320, 2, 320], [390, 2, 390],
+    ]) {
+      await page.setViewportSize({ width: viewport, height: 844 });
+      await page.locator("sonoff-device-hub").evaluate((host, size) => { host.style.width = size + "px"; }, width);
+      const layout = await cards.evaluateAll((buttons) => ({
+        columns: new Set(buttons.map((button) => button.getBoundingClientRect().left)).size,
+        fits: buttons.every((button) => button.scrollWidth <= button.clientWidth &&
+          button.getBoundingClientRect().right <= button.getRootNode().host.getBoundingClientRect().right),
+      }));
+      assert.deepEqual(layout, { columns, fits: true }, `panel ${width} in viewport ${viewport}`);
+    }
+
+    const search = page.getByRole("searchbox");
+    await search.fill("missing");
+    await page.getByText("No results for this search.").waitFor();
+    assert.equal(await cards.count(), 0);
+    await search.fill("sonoff");
+    assert.equal(await cards.count(), 4);
+    await search.fill("trv");
+    assert.equal(await cards.count(), 1);
+    await page.keyboard.press("Tab");
+    assert.equal(await cards.first().evaluate((button) => button.matches(":focus-visible")), true);
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "TRV-ZBL" }).waitFor();
+    await page.getByText("No extensions available for this model.").waitFor();
+    assert.match(await hero.innerText(), /SONOFF.*Zigbee2MQTT.*ZHA.*In home: 2/s);
+    assert.equal(await deviceLink.count(), 0);
+    assert.equal(await hero.locator("img").getAttribute("src"), picture);
+    await page.getByRole("button", { name: "← Supported" }).click();
+    assert.equal(await search.inputValue(), "trv");
+    assert.equal(await cards.count(), 1);
+    assert.equal(await cards.locator("img").getAttribute("src"), picture);
+    assert.equal(await page.evaluate(() => window.imageRequests.length), 2);
+
+    // Both a failed download and a missing reference keep the model detail usable.
+    for (const term of ["swv", "xxx"]) {
+      await search.fill(term);
+      await cards.locator("svg").click();
+      await hero.locator("svg").waitFor();
+      assert.equal(await hero.locator("img").count(), 0);
+      assert.equal(await hero.locator(".supported-owned").count(), 0);
+      assert.equal(await deviceLink.count(), 0);
+      assert.ok(await hero.evaluate((card) => card.scrollWidth <= card.clientWidth));
+      await page.getByRole("button", { name: "← Supported" }).click();
+      assert.equal(await search.inputValue(), term);
+    }
+
+    // Two instances share a model and image. HA must receive the selected registry ID.
+    await page.getByRole("button", { name: "My Devices", exact: true }).click();
+    const beforeFiltering = await page.evaluate(() => window.imageRequests);
+    await page.getByRole("button", { name: "Updates 3" }).click();
+    // Filtering within this mounted panel must reuse the same decoded product image.
+    await page.getByRole("combobox", { name: "Integration" }).selectOption("mqtt");
+    assert.equal(await home.locator("img").getAttribute("src"), picture);
+    await page.getByRole("combobox", { name: "Integration" }).selectOption("all");
+    assert.equal(await home.first().locator("img").getAttribute("src"), picture);
+    assert.deepEqual(await page.evaluate(() => window.imageRequests), beforeFiltering);
+    for (const [term, id] of [["bedroom", "a"], ["hall", "b"]]) {
+      const integration = page.getByRole("combobox", { name: "Integration" });
+      const selected = id === "a" ? "zha" : "mqtt";
+      await integration.selectOption(selected);
+      await search.fill(term);
+      await home.click();
+      await deviceLink.press("Enter");
+      assert.equal(new URL(page.url()).pathname, "/config/devices/device/" + id);
+      await page.goBack();
+      // HA may rebuild the custom panel on the same connection.
+      await page.evaluate((remove) => {
+        const previous = document.querySelector("sonoff-device-hub");
+        const next = document.createElement("sonoff-device-hub");
+        if (remove) window.deviceInventory.splice(1, 1);
+        next.hass = previous.hass;
+        previous.replaceWith(next);
+      }, id === "b");
+      if (id === "a") {
+        await hero.getByRole("heading", { name: "Bedroom radiator" }).waitFor();
+        await page.getByRole("button", { name: "← My Devices" }).click();
+      } else {
+        await page.getByText("This device is no longer available in Home Assistant.").waitFor();
+        assert.equal(await deviceLink.count(), 0);
+      }
+      assert.equal(await search.inputValue(), term);
+      assert.equal(await integration.inputValue(), selected);
+      await page.getByRole("button", { name: /^Updates /, pressed: true }).waitFor();
+    }
+    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    assert.equal(await search.inputValue(), "xxx");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Supported groups extensions in English and adapts to the space left by the HA sidebar", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.route("http://127.0.0.1:18123/**", (route) => route.fulfill({
+      contentType: "text/html", body: "<style>body { margin: 0 }</style><sonoff-device-hub></sonoff-device-hub>",
+    }));
+    await page.goto("http://127.0.0.1:18123/sonoff-device-hub");
+    await page.addScriptTag({ path: panelPath, type: "module" });
+    await page.evaluate(() => {
+      const model = {
+        id: "trv-zbl", manufacturer: "SONOFF", model: "TRV-ZBL", integrations: ["zha", "mqtt"],
+        blueprint_count: 2, quirk_count: 1, card_count: 1, extension_count: 4,
+        matched_count: 0, matched_device_ids: [],
+      };
+      const card = {
+        id: "schedule", title: "Weekly schedule", integrations: ["mqtt"], element: "schedule",
+        author: "Author", repository: "author/" + "a".repeat(90), source: "github_release", state: "available",
+        installed_tag: null, candidate_tag: "v1.0.0", candidate_digest: null, available_version: "1.0.0",
+        previous_url: null, resource_url: null, owned: false, withdrawn: false,
+      };
+      document.querySelector("sonoff-device-hub").hass = {
+        locale: { language: "zh-Hans" }, connection: Object.assign(new EventTarget(), { connected: true }),
+        callWS: async (msg) => {
+          switch (msg.type) {
+            case "sonoff_device_hub/get_status": return {
+              api_version: 1, app_version: "0.4.8", readiness: "ready",
+              capabilities: ["status", "catalog", "discovery", "diagnostics"],
+            };
+            case "sonoff_device_hub/get_catalog_status": return {
+              freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null,
+              local_preview: !!window.preview, source_mode: "custom",
+            };
+            case "sonoff_device_hub/compare_extension_updates": return { compared: true };
+            case "sonoff_device_hub/get_catalog_device": return {
+              ...model, dashboard: [card], quirks: [{ id: "valve", quirk_path: "valve" }],
+              blueprints: ["link", "schedule"].map((id) => ({
+                id, name: id + "X".repeat(90), test_only: false, source_path: id + ".yaml",
+              })),
+            };
+            case "sonoff_device_hub/get_blueprint_lifecycle":
+              if (window.failLink && msg.extension_id === "link") return { imported: false };
+              return {
+                imported: true, path: msg.extension_id === "link" ? "test/door & window.yaml" : null,
+                source_url: "https://example.test/" + msg.extension_id + ".yaml",
+                installed_version: "1.0.0", available_version: "1.0.1", update_available: true,
+                remove_in_settings: false,
+              };
+            case "sonoff_device_hub/get_quirk": return { quirk: {
+              extension_id: msg.extension_id, device_id: "catalog", device_model: model.model, state: "idle",
+              available_version: "1.0.0", installed_version: null, legacy_installed: false, update_available: false,
+              operation_id: null, pending_action: null,
+            } };
+            case "sonoff_device_hub/list_dashboard_cards":
+              if (window.failCards) throw Error("Card status unavailable");
+              return { items: [card], entity: null };
+            default: return { items: msg.type === "sonoff_device_hub/list_supported_devices" ? [model] : [],
+              next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+          }
+        },
+      };
+    });
+    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    const product = page.getByRole("button", { name: /TRV-ZBL/ });
+    await product.click();
+    const groups = page.locator(".detail-groups");
+    await groups.getByRole("heading", { name: "Dashboard Cards" }).waitFor();
+    assert.deepEqual(await groups.locator("h3").allTextContents(),
+      ["Device Enhancements ZHA Quirk", "Recommended Automations Blueprint", "Dashboard Cards"]);
+    assert.equal(await groups.locator(".entries .card").count(), 2);
+    assert.equal(await groups.locator(".blueprint-guide").count(), 1);
+    assert.equal(await groups.getByText("1.0.0 → 1.0.1").count(), 2);
+    assert.equal(await groups.getByText("Zigbee2MQTT").count(), 1);
+    assert.equal(await groups.getByText("v1.0.0", { exact: true }).count(), 0);
+    for (const [viewport, width, split] of [[1440, 1440, true], [1200, 790, false], [1200, 560, false],
+      [768, 768, false], [390, 390, false], [320, 320, false]]) {
+      await page.setViewportSize({ width: viewport, height: 844 });
+      const layout = await page.locator("sonoff-device-hub").evaluate((host, size) => {
+        host.style.width = size + "px";
+        const root = host.shadowRoot;
+        const hero = root.querySelector(".device-hero").getBoundingClientRect();
+        const extensions = root.querySelector(".detail-groups").getBoundingClientRect();
+        return {
+          split: hero.right < extensions.left, stacked: hero.bottom < extensions.top,
+          fits: [...root.querySelectorAll(".detail-layout, .card, .actions, .card-meta")].every(
+            (item) => item.scrollWidth <= item.clientWidth && item.getBoundingClientRect().right <= size),
+        };
+      }, width);
+      assert.deepEqual(layout, { split, stacked: !split, fits: true }, "Available panel width " + width);
+    }
+    const open = groups.locator(".entries").getByRole("link");
+    assert.equal(await open.count(), 2);
+    assert.equal(await open.first().getAttribute("href"), "/config/blueprint/dashboard?search=test%2Fdoor%20%26%20window.yaml");
+    await groups.getByText("Search for schedule.yaml", { exact: true }).waitFor();
+    // Return via the HA router and check that it restores the same model.
+    for (const [action, expected] of [
+      [open.first(), "/config/blueprint/dashboard?search=test%2Fdoor%20%26%20window.yaml"],
+      [open.last(), "/config/blueprint/dashboard"],
+      [groups.getByRole("button", { name: "Update", exact: true }).last(),
+        "/config/blueprint/dashboard/import?blueprint_url=https%3A%2F%2Fexample.test%2Fschedule.yaml"],
+    ]) {
+      await action.click();
+      assert.equal(page.url(), "http://127.0.0.1:18123" + expected);
+      await page.goBack();
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("location-changed")));
+      await page.getByRole("button", { name: "← Supported" }).waitFor();
+      await open.last().waitFor();
+    }
+    await page.getByRole("button", { name: "← Supported" }).click();
+    await page.evaluate(() => { window.failCards = true; });
+    await product.click();
+    await page.getByText("Some extension details could not be loaded.").waitFor();
+    assert.equal(await groups.locator("section").count(), 2);
+    assert.equal(await groups.getByRole("button", { name: "Update", exact: true }).count(), 2);
+    // A validated source can still be in preview while an individual status is malformed.
+    await page.evaluate(() => {
+      window.preview = window.failLink = true;
+      document.querySelector("sonoff-device-hub").hass.connection.dispatchEvent(new Event("ready"));
+    });
+    await product.click();
+    await groups.getByText("Status unavailable").waitFor();
+    assert.equal(await groups.getByText("Preview mode", { exact: true }).count(), 1);
+    assert.equal(await groups.getByRole("button", { name: /^(Install|Update)$/ }).count(), 0);
+    assert.equal(await groups.getByRole("button", { name: "Delete" }).count(), 1);
+    assert.equal(await groups.getByRole("link").count(), 1);
+    await page.evaluate(() => { window.failLink = false; });
+    await groups.getByRole("button", { name: "Retry" }).click();
+    await groups.getByRole("link").nth(1).waitFor();
+    assert.equal(await groups.getByRole("button", { name: "Delete" }).count(), 2);
+    assert.equal(await groups.getByRole("button", { name: "Update" }).count(), 0);
+    await page.getByText("Some extension details could not be loaded.").waitFor();
+  } finally {
+    await browser.close();
+  }
+});
+
 test("device-first home opens a managed device detail without top-level extension tabs", async () => {
   const browser = await launchBrowser();
   try {
@@ -269,7 +1054,10 @@ test("device-first home opens a managed device detail without top-level extensio
       const accepted = dialog.message().startsWith("Back up") ? confirmBackup : confirmDelete;
       return accepted ? dialog.accept() : dialog.dismiss();
     });
-    await page.setContent("<sonoff-device-hub></sonoff-device-hub>");
+    await page.route("http://127.0.0.1:18123/**", (route) => route.fulfill({
+      contentType: "text/html", body: "<sonoff-device-hub></sonoff-device-hub>",
+    }));
+    await page.goto("http://127.0.0.1:18123/sonoff-device-hub");
     await page.addScriptTag({ path: panelPath, type: "module" });
     await page.evaluate(() => {
       const host = document.querySelector("sonoff-device-hub");
@@ -318,7 +1106,9 @@ test("device-first home opens a managed device detail without top-level extensio
               return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
             case "sonoff_device_hub/list_blueprint_installations":
               return { items: fixture.imported ? [{ extension_id: "sonoff.average-temperature" }] : [] };
+            case "sonoff_device_hub/list_dashboard_cards": return { items: [], entity: null };
             case "sonoff_device_hub/get_blueprint_lifecycle":
+              if (fixture.failReadback && !fixture.imported) throw Error("Unavailable");
               return {
                 imported: fixture.imported, path: fixture.imported ? "sonoff/average.yaml" : null,
                 source_url: "https://example.test/blueprint.yaml", remove_in_settings: false,
@@ -337,6 +1127,7 @@ test("device-first home opens a managed device detail without top-level extensio
               return { quirk: fixture.quirk };
             case "sonoff_device_hub/prepare_quirk":
               fixture.quirkRequests.push(message);
+              if (fixture.quirkError) throw { code: fixture.quirkError };
               fixture.quirkAction = message.action;
               return {
                 plan_id: "b".repeat(32), action: message.action, version: fixture.quirkPlanVersion,
@@ -347,7 +1138,7 @@ test("device-first home opens a managed device detail without top-level extensio
               fixture.quirkRequests.push(message);
               fixture.quirk.installed_version = fixture.quirkAction === "remove" ? null : fixture.quirkPlanVersion;
               if (fixture.quirkAction === "update") fixture.quirk.update_available = false;
-              return { quirk: fixture.quirk };
+              return { quirk: fixture.quirk, restart_required: true };
             default:
               return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
           }
@@ -355,14 +1146,19 @@ test("device-first home opens a managed device detail without top-level extensio
       };
     });
     await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
-    await page.getByText("1 devices · 1 updates available", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "All 1", pressed: true }).waitFor();
+    await page.getByRole("button", { name: "Updates 1" }).waitFor();
     await page.getByRole("button", { name: "Supported", exact: true }).click();
     await page.getByText("1 models · 1 updates available", { exact: true }).waitFor();
     await page.getByRole("button", { name: /TP-WGZBA.*Update available/ }).waitFor();
     await page.getByRole("button", { name: "My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TP-WGZBA/ }).click();
     await page.getByRole("button", { name: "← My Devices", exact: true }).waitFor();
-    await page.getByRole("heading", { name: "Blueprints", exact: true }).waitFor();
+    await page.getByRole("heading", { name: /Recommended Automations.*Blueprint/ }).waitFor();
+    assert.deepEqual(await page.locator(".detail-groups section").evaluateAll(
+      (groups) => groups.map((group) => group.getAttribute("aria-label"))),
+      ["Device Enhancements", "Recommended Automations"]);
+    await page.getByText("✓ Imported", { exact: true }).waitFor();
     const deleteButton = page.getByRole("button", { name: "Delete", exact: true });
     await deleteButton.click();
     assert.equal(await page.evaluate(() => window.blueprintFixture.prepareCount), 0);
@@ -374,24 +1170,55 @@ test("device-first home opens a managed device detail without top-level extensio
     await deleteButton.click();
     await page.getByRole("button", { name: "Import", exact: true }).waitFor();
     assert.equal(await deleteButton.count(), 0);
+    const open = page.getByRole("link", { name: "Remote temperature average", exact: true });
+    assert.equal(await open.count(), 0);
+    await page.getByText("Remote temperature average", { exact: true }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.blueprintFixture.approvals), [{
       type: "sonoff_device_hub/approve_blueprint", plan_id: "a".repeat(32), idempotency_key: "a".repeat(32),
     }]);
-    await page.getByRole("heading", { name: "ZHA Quirks", exact: true }).waitFor();
+    // HA can recreate the panel after either cancelling or confirming its import dialog.
+    const importButton = page.getByRole("button", { name: "Import", exact: true });
+    for (const confirmed of [false, true]) {
+      await importButton.click();
+      assert.equal(new URL(page.url()).searchParams.get("blueprint_url"), "https://example.test/blueprint.yaml");
+      await page.goBack();
+      await page.evaluate((imported) => {
+        window.blueprintFixture.imported = imported;
+        const previous = document.querySelector("sonoff-device-hub");
+        const next = document.createElement("sonoff-device-hub");
+        next.hass = previous.hass;
+        previous.replaceWith(next);
+      }, confirmed);
+      await (confirmed ? open : importButton).waitFor();
+      assert.equal(await open.count(), Number(confirmed));
+    }
+    await open.press("Enter");
+    assert.equal(new URL(page.url()).searchParams.get("search"), "sonoff/average.yaml");
+    await page.goBack();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("location-changed")));
+    await open.waitFor();
+    await page.getByRole("heading", { name: /Device Enhancements.*ZHA Quirk/ }).waitFor();
+    const restart = page.getByText("Restart Home Assistant to apply the changes.", { exact: true });
     const uninstall = page.getByRole("button", { name: "Uninstall", exact: true });
     confirmDelete = false;
     await uninstall.click();
     assert.equal(dialogMessages.at(-1), "Uninstall the ZHA Quirk for TP-WGZBA?");
+    assert.equal(await restart.count(), 0);
     assert.deepEqual(await page.evaluate(() => window.blueprintFixture.quirkRequests), []);
     confirmDelete = true;
     await uninstall.click();
     await page.getByRole("button", { name: "Install", exact: true }).waitFor();
+    await restart.waitFor();
     assert.equal(await uninstall.count(), 0);
     assert.deepEqual(await page.evaluate(() => window.blueprintFixture.quirkRequests), [
       { type: "sonoff_device_hub/prepare_quirk", action: "remove", device_id: "dev-1" },
       { type: "sonoff_device_hub/approve_quirk", plan_id: "b".repeat(32), device_id: "dev-1" },
     ]);
+    await page.getByRole("button", { name: "← My Devices", exact: true }).click();
+    await page.getByRole("button", { name: /TP-WGZBA/ }).click();
     const install = page.getByRole("button", { name: "Install", exact: true });
+    await install.waitFor();
+    assert.equal(await restart.count(), 0);
     confirmDelete = false;
     await install.click();
     assert.equal(dialogMessages.at(-1), "Install the ZHA Quirk for TP-WGZBA 1.0.0?");
@@ -400,15 +1227,18 @@ test("device-first home opens a managed device detail without top-level extensio
     await page.evaluate(() => { window.blueprintFixture.quirkPlanVersion = "1.0.1"; });
     await install.click();
     await page.getByText("The Quirk operation could not be completed.").waitFor();
+    assert.equal(await restart.count(), 0);
     assert.equal(await page.evaluate(() => window.blueprintFixture.quirkRequests.length), 3);
     await page.evaluate(() => { window.blueprintFixture.quirkPlanVersion = "1.0.0"; });
     await install.click();
     await install.click({ trial: true });
     assert.equal(dialogMessages.at(-1), "Back up local.py → local.back?");
+    assert.equal(await restart.count(), 0);
     assert.equal(await page.evaluate(() => window.blueprintFixture.quirkRequests.length), 4);
     confirmBackup = true;
     await install.click();
     await uninstall.waitFor();
+    await restart.waitFor();
     assert.deepEqual(await page.evaluate(() => window.blueprintFixture.quirkRequests.slice(-2)), [
       { type: "sonoff_device_hub/prepare_quirk", action: "install", device_id: "dev-1" },
       { type: "sonoff_device_hub/approve_quirk", plan_id: "b".repeat(32), device_id: "dev-1" },
@@ -424,6 +1254,8 @@ test("device-first home opens a managed device detail without top-level extensio
     await page.getByRole("button", { name: "← My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TP-WGZBA/ }).click();
     const update = page.getByRole("button", { name: "Update", exact: true });
+    await page.locator(".detail-groups .update").filter({ hasText: "Update available" }).waitFor();
+    assert.equal(await restart.count(), 0);
     confirmDelete = false;
     await update.click();
     assert.equal(dialogMessages.at(-1), "Update the ZHA Quirk for TP-WGZBA 1.0.1?");
@@ -432,10 +1264,32 @@ test("device-first home opens a managed device detail without top-level extensio
     await update.click();
     await page.getByRole("button", { name: "Uninstall", exact: true }).waitFor();
     assert.equal(await update.count(), 0);
+    await restart.waitFor();
     assert.deepEqual(await page.evaluate(() => window.blueprintFixture.quirkRequests.slice(-2)), [
       { type: "sonoff_device_hub/prepare_quirk", action: "update", device_id: "dev-1" },
       { type: "sonoff_device_hub/approve_quirk", plan_id: "b".repeat(32), device_id: "dev-1" },
     ]);
+    await page.getByRole("button", { name: "← My Devices", exact: true }).click();
+    await page.evaluate(() => {
+      window.blueprintFixture.quirk.installed_version = null;
+      window.blueprintFixture.quirkError = "quirks_restart_required";
+    });
+    await page.getByRole("button", { name: /TP-WGZBA/ }).click();
+    await install.click();
+    await page.getByText(/Restart Home Assistant, then Install again/).waitFor();
+    assert.equal(await restart.count(), 0);
+    // A confirmed deletion must never be repeated when only the follow-up read failed.
+    await page.evaluate(() => { window.blueprintFixture.failReadback = true; });
+    confirmDelete = true;
+    await deleteButton.click();
+    await page.getByText("Status unavailable").waitFor();
+    assert.equal(await deleteButton.count(), 0);
+    assert.equal(await open.count(), 0);
+    assert.equal(await page.getByText("The blueprint operation could not be completed.").count(), 0);
+    await page.evaluate(() => { window.blueprintFixture.failReadback = false; });
+    await page.getByRole("button", { name: "Retry" }).click();
+    await importButton.waitFor();
+    assert.equal(await page.evaluate(() => window.blueprintFixture.approvals.length), 2);
     await page.getByRole("button", { name: "← My Devices", exact: true }).click();
     await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
   } finally {
@@ -519,7 +1373,7 @@ test("Dashboard card lifecycle stays on the device and handles external, failed 
   }
 });
 
-test("local ZIP keeps UTC text across time zones and encodes the official import URL", async () => {
+test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the import URL", async () => {
   const built = "2026-12-18 07:30:42 UTC";
   for (const [zone, language] of [["America/Los_Angeles", "en"], ["Asia/Shanghai", "zh-CN"]]) {
     const browser = await launchBrowser();
@@ -581,6 +1435,15 @@ test("local ZIP keeps UTC text across time zones and encodes the official import
             if (message.type === "sonoff_device_hub/package_blueprint") {
               if (message.digest !== "d".repeat(64)) throw { code: "package_expired" };
               return { url: "http://127.0.0.1:18123/local/sonoff_device_hub/blueprints/door window.yaml" };
+            }
+            if (message.type === "sonoff_device_hub/prepare_quirk") return {
+              plan_id: "a".repeat(32), action: "update", version: state.quirk.available_version,
+              restart_required: true, backup: null,
+            };
+            if (message.type === "sonoff_device_hub/approve_quirk") {
+              state.approvals = (state.approvals ?? 0) + 1;
+              state.quirk = { ...state.quirk, installed_version: state.quirk.available_version, update_available: false };
+              return { quirk: state.quirk, restart_required: state.approvals === 2 };
             }
             return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
           },
@@ -649,16 +1512,56 @@ test("local ZIP keeps UTC text across time zones and encodes the official import
           update_available: false, legacy_installed: false, state: "idle", device_id: "global",
           device_model: "X", operation_id: null, pending_action: null,
         };
-        element.quirkPlan = undefined;
+        window.packageSourceTest.quirk = element.quirk;
+        element.cards = [{
+          id: "schedule", title: "Schedule", source: "extensions", owned: true, state: "installed",
+          installed_version: "1.0.0", available_version: "1.0.0", update_available: false,
+          installed_tag: "1.0.0", candidate_tag: "1.0.0", candidate_digest: null,
+        }];
       });
-      await page.getByRole("button", { name: "Reinstall", exact: true }).waitFor();
+      const groups = panel.locator(".detail-groups");
+      const upgrades = groups.getByRole("button", { name: /^(Update|Reinstall)$/ });
+      await groups.getByRole("button", { name: "Delete" }).waitFor();
+      assert.equal(await groups.getByRole("button", { name: "Uninstall" }).count(), 2);
+      assert.equal(await upgrades.count(), 0);
+      assert.doesNotMatch(await groups.innerText(), /Update available/);
+      // A different package or card digest alone cannot turn a matching version into an update.
+      await panel.evaluate(element => {
+        element.cards = [{ ...element.cards[0], candidate_digest: "b".repeat(64) }];
+      });
+      assert.equal(await upgrades.count(), 0);
+      const quirk = panel.getByRole("region", { name: "Device Enhancements" });
+      const restart = panel.getByText("Restart Home Assistant to apply the changes.", { exact: true });
+      // Keep the restart notice tied to actual changes across consecutive approvals.
+      for (const approvals of [1, 2, 3]) {
+        await panel.evaluate((element, version) => {
+          element.quirk = { ...element.quirk, available_version: version, update_available: true };
+          window.packageSourceTest.quirk = element.quirk;
+        }, "1.0." + approvals);
+        page.once("dialog", dialog => dialog.accept());
+        await quirk.getByRole("button", { name: "Update", exact: true }).click();
+        await page.waitForFunction(count => window.packageSourceTest.approvals === count, approvals);
+        await quirk.getByRole("button", { name: "Update" }).waitFor({ state: "hidden" });
+        assert.equal(await upgrades.count(), 0);
+        assert.equal(await restart.count(), approvals === 1 ? 0 : 1);
+      }
+      // Local ZIP uses the same Blueprint version gate as every other source.
+      const blueprint = panel.getByRole("region", { name: /Recommended Automations/ });
+      const update = blueprint.getByRole("button", { name: "Update", exact: true });
+      await blueprint.getByRole("button", { name: "Delete", exact: true }).waitFor();
+      assert.equal(await update.count(), 0);
+      assert.doesNotMatch(await blueprint.innerText(), /Update available/);
       await panel.evaluate((element) => {
-        element.quirkPlan = {
-          plan_id: "a".repeat(32), action: "update", version: "1.0.0", restart_required: true, backup: null,
+        element.blueprintStatuses = {
+          door: { ...element.blueprintStatuses.door, available_version: "1.0.1", update_available: true },
         };
+        element.cards = [{ ...element.cards[0], available_version: "1.0.1", candidate_tag: "1.0.1",
+          candidate_digest: null, update_available: true }];
       });
-      await page.getByText("Restart Home Assistant after confirming so ZHA loads this Quirk.").waitFor();
-      await page.getByRole("button", { name: "Update", exact: true }).click();
+      await panel.getByRole("region", { name: "Dashboard Cards" })
+        .getByRole("button", { name: "Update", exact: true }).waitFor();
+      await blueprint.getByText("Update available", { exact: false }).waitFor();
+      await update.click();
       await page.waitForFunction(() => window.location.search.includes("blueprint_url="));
       const imported = await page.evaluate(() => new URL(window.location.href).searchParams.get("blueprint_url"));
       assert.equal(imported, "http://127.0.0.1:18123/local/sonoff_device_hub/blueprints/door window.yaml");

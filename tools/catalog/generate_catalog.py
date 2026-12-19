@@ -23,6 +23,7 @@ from catalog_sources import (
     check_quirk_overlaps, resolve_card, resolve_quirk,
 )
 from merge_pages import preserve_prefix
+from catalog_contract import IMAGE_PATH, MAX_IMAGE, validate_png
 from publication import KINDS, production_devices, publication_plan
 
 SCHEMA_VERSION = 1
@@ -99,8 +100,13 @@ def load_devices(path: Path) -> list[dict]:
         if not isinstance(entry, dict):
             raise ValueError(f"{path}: device {device_id} must be a mapping")
         source = dict(entry)
-        if source.keys() - {"model", "integrations", "match_rules", "blueprints", "quirks", "dashboard"}:
+        if source.keys() - {"model", "image", "integrations", "match_rules", "blueprints", "quirks", "dashboard"}:
             raise ValueError(f"{path}: unknown fields for {device_id}")
+        if "image" in source:
+            relative = f"devices/{source['image']}"
+            if not IMAGE_PATH.fullmatch(relative):
+                raise ValueError(f"{path}: invalid image for {device_id}")
+            source["image"] = relative
         integrations = source.pop("integrations", ["zha"])
         if not isinstance(integrations, list) or any(kind not in ("zha", "mqtt") for kind in integrations):
             raise ValueError(f"{path}: invalid integrations")
@@ -115,6 +121,20 @@ def load_devices(path: Path) -> list[dict]:
             ]
         devices.append({"id": device_id, "manufacturer": "SONOFF", "blueprints": [], "quirks": [], **source})
     return devices
+
+
+def device_images(devices: list[dict]) -> dict[str, bytes]:
+    """Read only declared artwork once for both Pages and offline packages."""
+    files = {}
+    for relative in sorted({d["image"] for d in devices if "image" in d}):
+        path = REPO_ROOT / relative
+        if path.resolve() != REPO_ROOT.resolve() / relative:
+            raise ValueError(f"invalid image path: {relative}")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_IMAGE + 1)
+        validate_png(raw)
+        files[relative] = raw
+    return files
 
 
 def build_catalog(
@@ -162,10 +182,10 @@ def read_baseline(path: Path | None, url: str | None, initialize: bool) -> tuple
     return baseline, legacy_revision
 
 
-def write_catalog(path: Path, document: dict) -> None:
+def write_catalog(path: Path, document: dict, *, indent: int | None = None) -> None:
     """Atomically replace a local catalog so HA never reads a partial rebuild."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = json.dumps(document, sort_keys=True, ensure_ascii=False) + "\n"
+    data = json.dumps(document, sort_keys=True, ensure_ascii=False, indent=indent) + "\n"
     with NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as temporary:
         temp_path = Path(temporary.name)
         temporary.write(data.encode("utf-8"))
@@ -255,7 +275,10 @@ def verify_remote_file(url: str, path: Path) -> None:
     except OSError as error:
         raise ValueError(f"could not read published file {path}: {error}") from error
     # Git for Windows can check out the same text file with CRLF line endings.
-    if remote.replace(b"\r\n", b"\n") != path.read_bytes().replace(b"\r\n", b"\n"):
+    local = path.read_bytes()
+    if path.suffix != ".png":
+        remote, local = remote.replace(b"\r\n", b"\n"), local.replace(b"\r\n", b"\n")
+    if remote != local:
         raise ValueError(f"published file differs from the working copy: {path}")
 
 
@@ -338,6 +361,17 @@ def build_from_sources(
     raw_root = f"https://raw.githubusercontent.com/{repository}/{pinned}/{source_root}"
     link_raw = f"https://raw.githubusercontent.com/{repository}/{link}/{source_root}"
     link_blob = f"https://github.com/{repository}/blob/{link}/{source_root}"
+    for relative, raw in device_images(base["devices"]).items():
+        if publish:
+            verify_remote_file(f"{raw_root}/{relative}", REPO_ROOT / relative)
+        if host_on_pages:
+            # Clients keep each URL indefinitely. Replacing artwork requires a new filename.
+            if live and relative in live and live[relative] != raw:
+                raise ValueError(f"rename changed device image: {relative}")
+            blobs[relative] = raw
+    for device in base["devices"]:
+        if "image" in device:
+            device["image"] = f"{pages if host_on_pages else link_raw}/{device['image']}"
     for key, entry in base["blueprints"].items():
         if "import_url" in entry:
             continue

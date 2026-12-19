@@ -127,6 +127,7 @@ def build(overrides: list[str], *, mode: str = "auto") -> tuple[dict, dict[str, 
         if not 0 < len(raw) <= sources.MAX_DOWNLOAD:
             raise ValueError(f"invalid size: {path}")
         raw.decode("utf-8")
+    files.update(gen.device_images(doc["devices"]))
     doc["built_at"] = gen.utc_second()
     validate_package_catalog(doc)
     return doc, files
@@ -139,7 +140,7 @@ def export(directory: Path, overrides: list[str], *, mode: str = "auto") -> Path
     directory.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=directory) as folder:
         catalog = Path(folder) / "catalog.json"
-        gen.write_catalog(catalog, doc)
+        gen.write_catalog(catalog, doc, indent=2)
         files["catalog.json"] = catalog.read_bytes()
         archive = Path(folder) / "source.zip"
         with ZipFile(archive, "w", ZIP_DEFLATED) as output:

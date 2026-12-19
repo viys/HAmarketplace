@@ -24,6 +24,7 @@ custom_components/sonoff_device_hub/    集成与共享目录契约
 frontend/                               面板源码
 tests/                                  Hub 单元、浏览器和隔离 HA 测试
 extensions/devices/catalog.yaml
+extensions/devices/images/*.png
 extensions/blueprints/automation/sonoff/*.yaml
 extensions/blueprints/tests/test_<stem>.py
 extensions/quirks/catalog.yaml
@@ -38,6 +39,8 @@ tools/package/package_local.py
 ```
 
 设备的 `blueprints`、`quirks` 和 `dashboard` 列表使用稳定 ID。卡片声明 `integrations`。Zigbee2MQTT 匹配 `model_id`。ZHA 匹配 `model`。
+
+我的设备列表、Supported 网格、设备详情页和型号详情页使用设备可选字段 `image: images/<name>.png`。多个型号可共用同一路径，换图时使用新文件名。正式环境托管 `devices/images/<name>.png`，预览环境链接到 master 的原始文件，Local ZIP 只包含被引用的图片。Hub 按来源和 URL 私有缓存，换图不需要提升扩展版本。
 
 ## Dashboard 卡片
 

@@ -34,7 +34,14 @@ class PackageContractTest(TestCase):
             entry["download_url"] = f"quirks/{key}/quirk.py"
         for key, entry in self.doc["dashboard"].items():
             entry.update(version="1.0.0", download_url=f"dashboard/upstream/{key}.js")
+        for device in self.doc["devices"]:
+            if "image" in device:
+                device["image"] = device["image"].split("/extensions/")[1]
         validate_package_catalog(self.doc)
+        for bad in ("../devices/images/a.png", "devices/images/x.svg", "https://example.org/device.png"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                validate_package_catalog({**self.doc, "devices": [dict(self.doc["devices"][0], image=bad),
+                                                                   *self.doc["devices"][1:]]})
         with self.assertRaises(ValidationError):
             validate_catalog(self.doc)
         entry["download_url"] = "../other.js"

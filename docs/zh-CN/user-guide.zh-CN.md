@@ -6,10 +6,12 @@
 
 ## 查找设备和扩展
 
-- **My Devices** 显示 Home Assistant 中已匹配的 SONOFF 设备。搜索并打开设备，查看适用的 **Blueprints**、**ZHA Quirks** 和 **Dashboard cards**。
+- **My Devices** 显示 Home Assistant 中至少有一项匹配扩展的 SONOFF 设备。打开设备可查看适用的 **Blueprints**、**ZHA Quirks** 和 **Dashboard cards**。只有 ZHA 设备会显示 Quirk，并将其计入扩展数量、**Updates** 和 **New**。
 - **Supported** 按当前目录列出设备型号。打开型号可查看目录中的扩展，部分操作可从型号详情发起，具体以页面按钮和状态为准。**In home** 表示本地设备已匹配该型号。
 
-如果设备只出现在 **Supported**，在 Home Assistant 中核对设备型号、厂商和接入方式，随后在 Hub 菜单选择 **Refresh catalog**。设备匹配只表示目录中有该型号记录，各扩展还可能要求特定接入方式、实体或设备功能。
+如果 Zigbee2MQTT 设备的型号只有 ZHA Quirk，**Supported** 仍会标记该型号为 **In home**。如果预期还有其他扩展，请在 Home Assistant 中核对设备型号、厂商和接入方式，随后在 Hub 菜单选择 **Refresh catalog**。各扩展还可能要求特定实体或设备功能。
+
+**My Devices** 列表、**Supported** 网格、设备详情页和型号详情页共用产品图片。Hub 按当前目录提供的地址获取产品图片并缓存在 Home Assistant 中，重启后仍可复用。多个型号共用的图片只需下载一次。Local ZIP 中的图片可以离线使用。图片加载中或不可用时显示方块占位图，仍可打开型号并管理扩展。
 
 ## 导入蓝图并创建自动化
 
@@ -57,7 +59,9 @@ Official、Custom URL 和 Paste JSON 用 **Validate and save** 保存。要从�
 
 使用 **Local ZIP** 时，先选择 ZIP 并阅读预览。预览包含 UTC 构建时间、资源数量，以及蓝图 YAML 会公开、安装后的 Python 和 JavaScript 会执行的提示。**Activate package** 只切换目录，不会安装扩展。启用后，面板同时显示该构建时间和单独的 UTC 导入时间。这两个时间不决定当前是哪一个包。
 
-在设备或型号页面分别安装或重装 Quirk 和 Dashboard 卡片。包内同版本内容变化时可以再次安装，Hub 不会把它显示成更高版本。Quirk 安装会提示重启 Home Assistant，以便 ZHA 加载文件。蓝图导入打开的是 Home Assistant 自己的导入弹窗。如果弹窗已经打开，替换包之后先关闭它，再从 Hub 重新打开，预览才会是当前 YAML。
+蓝图、Quirk 和 Dashboard 卡片仅在 ZIP 中的扩展版本更高时才会显示 **Update**。替换 ZIP 后，版本相同的扩展不会出现 **Update** 或 **Reinstall** 按钮。如需重新导入同版本蓝图，请保持目标 ZIP 为当前来源，在 Home Assistant 的蓝图设置中选择 **Re-import**。
+
+Quirk 安装会提示重启 Home Assistant，以便 ZHA 加载文件。蓝图导入打开的是 Home Assistant 自己的导入弹窗。如果弹窗已经打开，替换包之后先关闭它，再从 Hub 重新打开，预览才会是当前 YAML。
 
 如果启用时提示读不到静态文件，在创建 `www` 后重启 Home Assistant，再重新上传 ZIP。上传失败或替换失败时，上一份可用的包保持不变。重启后如果已保存的包丢失，面板会说明包不可用，并仍允许重新上传或改选其他来源。离开 **Local ZIP** 会删除公开的蓝图副本。已经安装到 Home Assistant 的文件会保留，原来的本地导入链接会失效。
 

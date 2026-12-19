@@ -24,6 +24,7 @@ custom_components/sonoff_device_hub/    integration and shared catalog contract
 frontend/                               panel source
 tests/                                  Hub unit, browser, and isolated HA tests
 extensions/devices/catalog.yaml
+extensions/devices/images/*.png
 extensions/blueprints/automation/sonoff/*.yaml
 extensions/blueprints/tests/test_<stem>.py
 extensions/quirks/catalog.yaml
@@ -38,6 +39,8 @@ tools/package/package_local.py
 ```
 
 A device's `blueprints`, `quirks`, and `dashboard` lists use stable ids. Cards declare `integrations`. Zigbee2MQTT matches `model_id`. ZHA matches `model`.
+
+My Devices, Supported and their detail pages use the optional device field `image: images/<name>.png`. Share a path across models and rename the file when replacing artwork. Production serves `devices/images/<name>.png`, preview links to raw master, and Local ZIP includes only referenced images. Hub caches by source and URL in private storage. Image changes do not bump extension versions.
 
 ## Dashboard cards
 

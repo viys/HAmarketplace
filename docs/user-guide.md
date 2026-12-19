@@ -6,10 +6,12 @@ Install the integration from the [README](../README.md), then open **Sonoff Devi
 
 ## Find devices and extensions
 
-- **My Devices** shows SONOFF devices already matched in Home Assistant. Search for and open a device to see its **Blueprints**, **ZHA Quirks**, and **Dashboard cards**.
+- **My Devices** shows SONOFF devices in Home Assistant with at least one matching extension. Open a device to see its **Blueprints**, **ZHA Quirks**, and **Dashboard cards**. Only ZHA devices show Quirks or include them in the extension count, **Updates**, and **New**.
 - **Supported** lists device models from the active catalog. Open a model to see the extensions in the catalog. Some actions start from the model details; use the buttons and status on the page. **In home** means a local device matches that model.
 
-If a device appears only under **Supported**, check its model, manufacturer, and integration in Home Assistant, then choose **Refresh catalog** in the Hub menu. A match only means the catalog has a record for that model. Each extension may also require a specific integration, entity, or device capability.
+A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home** under **Supported**. If you expected other extensions, check the model, manufacturer, and integration in Home Assistant, then choose **Refresh catalog** in the Hub menu. Each extension may also require a specific entity or device capability.
+
+**My Devices** and **Supported** show the same product images in their lists and detail pages. Hub fetches available pictures from the selected catalog and caches them in Home Assistant across restarts. Models sharing an image reuse the same download. Local ZIP images work offline. The cube icon appears while a picture is loading or unavailable. You can still open the model and manage its extensions.
 
 ## Import a Blueprint and create an automation
 
@@ -57,7 +59,9 @@ Hub keeps the last activated ZIP when switching away. After a replacement, it cl
 
 For **Local ZIP**, choose the ZIP and read the preview. It shows the package build time in UTC, the resource counts, and the warning that blueprint YAML becomes public and that Python and JavaScript can run after installation. **Activate package** only switches the catalog. It does not install extensions. The panel then shows that build time and a separate import time, also in UTC. Times are not used to decide which package is active.
 
-Install or reinstall each Quirk and Dashboard card from the device or model page. The same version can be installed again when the package contents changed; Hub does not treat that as a newer version. Quirk installation asks you to restart Home Assistant so ZHA loads the file. Blueprint import opens Home Assistant’s own import dialog. If the dialog was already open, close it and open it again after a package replacement so the preview matches the current YAML.
+For Blueprints, Quirks and Dashboard cards, **Update** appears only when the ZIP offers a newer version. Replacing a ZIP with the same extension versions does not add **Update** or **Reinstall** buttons. To reload a same-version Blueprint, use **Re-import** in Home Assistant’s Blueprint settings while the intended ZIP is active.
+
+Quirk installation asks you to restart Home Assistant so ZHA loads the file. Blueprint import opens Home Assistant’s own import dialog. If the dialog was already open, close it and open it again after a package replacement so the preview matches the current YAML.
 
 If activation says the static files cannot be read, restart Home Assistant after `www` is created and upload the ZIP again. A failed upload or a failed replacement leaves the previous usable package in place. If the saved package is missing after a restart, the panel says so and still lets you upload again or choose another source. Switching away from **Local ZIP** removes the public blueprint copies. Files already installed in Home Assistant stay. The old local import links stop working.
 

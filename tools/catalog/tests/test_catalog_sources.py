@@ -63,7 +63,8 @@ class TestCatalogSources(TestCase):
             )
         quirks, local, upstream = catalog_groups()
         authored = list((REPO_ROOT / "blueprints").rglob("*.yaml"))
-        self.assertEqual(verify.call_count, len(authored) + len(local))
+        images = {item["image"] for item in doc["devices"] if "image" in item}
+        self.assertEqual(verify.call_count, len(authored) + len(local) + len(images))
         for key, entry in doc["blueprints"].items():
             self.assertTrue(entry["import_url"].startswith(
                 "https://github.com/example/fork/blob/feature/test/extensions/blueprints/",
@@ -102,6 +103,13 @@ class TestCatalogSources(TestCase):
                 {}, repository="example/fork", ref=sha, pages=pages, publish=True, host_on_pages=True,
             )
         checked = [call.args[0] for call in verify.call_args_list]
+        images = {item["id"]: item.get("image") for item in hosted["devices"]}
+        self.assertEqual(images["swv-zfe"], f"{pages}/devices/images/swv-zf.png")
+        self.assertEqual(images["swv-zfe"], images["swv-zfu"])
+        self.assertEqual(hosted_blobs["devices/images/swv-zf.png"], (REPO_ROOT / "devices/images/swv-zf.png").read_bytes())
+        self.assertFalse(any(path.startswith("devices/") for path in preview_blobs))
+        self.assertIn("https://raw.githubusercontent.com/example/fork/master/extensions/devices/images/swv-zf.png",
+                      [item.get("image") for item in preview["devices"]])
         self.assertTrue(any(f"/{sha}/extensions/blueprints/" in url for url in checked))
         self.assertTrue(any(f"/{sha}/extensions/dashboard/" in url for url in checked))
         self.assertFalse(any(path.startswith(("blueprints/", "dashboard/")) for path in preview_blobs))
@@ -147,6 +155,8 @@ class TestCatalogSources(TestCase):
             path.relative_to(REPO_ROOT).as_posix(): path.read_bytes()
             for path in (REPO_ROOT / "blueprints").rglob("*.yaml")
         }
+        for path in (REPO_ROOT / "devices/images").glob("*.png"):
+            files[path.relative_to(REPO_ROOT).as_posix()] = path.read_bytes()
         for key, source in local.items():
             relative = f"dashboard/sonoff/{card_asset(key, source)}"
             files[relative] = (REPO_ROOT / relative).read_bytes()

@@ -48,6 +48,19 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows["tp-wgzba"]["matched_device_ids"], ["zha-tp"])
         self.assertEqual(rows["trv-zbl"]["matched_count"], 0)
 
+    def test_quirk_only_model_keeps_mqtt_in_home_and_model_updates(self):
+        """Supported retains the full model even when My Devices has no applicable extension."""
+        data = validate_catalog_bundle(sample_catalog_bytes())
+        valve = next(item for item in data["devices"] if item["id"] == "trv-zbl")
+        valve.update(blueprints=[], dashboard=[])
+        inventory = ([LocalDevice("valve", "Valve", "SONOFF", "Valve", "TRV-ZBL", "mqtt")], 0)
+        rows = build_supported_devices(inventory, data, {("zha_quirk", "trv-zbl-quirk")})
+        row = next(item for item in rows if item["id"] == "trv-zbl")
+        self.assertEqual(row["matched_device_ids"], ["valve"])
+        self.assertEqual(row["extension_count"], 1)
+        self.assertTrue(row["update_available"])
+        self.assertEqual(catalog_device_detail(data, "trv-zbl")["quirks"][0]["id"], "trv-zbl-quirk")
+
     def test_catalog_detail_labels_card_integrations(self):
         """Model detail keeps zha/mqtt labels on dashboard cards."""
         detail = catalog_device_detail(self.data, "trv-zbl")

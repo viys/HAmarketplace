@@ -51,8 +51,11 @@ class MergePagesTests(TestCase):
             root = Path(directory)
             source, public = root / "snapshot", root / "public"
             write_snapshot(source, b"from-preview")
+            artwork = "devices/images/trv-zbl.png"
+            png = (generator.REPO_ROOT / artwork).read_bytes()
             live_catalog = json.dumps({
                 "schema_version": 1,
+                "devices": [{"image": "https://pages.example/" + artwork}] * 2,
                 "quirks": {"swv2c-quirk": {
                     "version": "1.0.0",
                     "download_url": "https://pages.example/" + RELATIVE,
@@ -60,6 +63,7 @@ class MergePagesTests(TestCase):
             }).encode()
             pages = {
                 PRODUCTION: live_catalog,
+                "https://pages.example/" + artwork: png,
                 "https://pages.example/" + RELATIVE: b"live-production",
             }
 
@@ -73,6 +77,8 @@ class MergePagesTests(TestCase):
                                 preview_url=PREVIEW, destination=public)
             self.assertTrue(changed)
             self.assertEqual((public / "catalog.json").read_bytes(), live_catalog)
+            self.assertEqual((public / artwork).read_bytes(), png)
+            self.assertFalse((public / "preview" / artwork).exists())
             self.assertEqual((public / RELATIVE).read_bytes(), b"live-production")
             self.assertEqual((public / "preview" / RELATIVE).read_bytes(), b"from-preview")
             self.assertFalse((public / "acceptance.json").exists())

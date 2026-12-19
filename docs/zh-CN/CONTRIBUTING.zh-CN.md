@@ -11,6 +11,12 @@
 3. 在设备的 `blueprints`、`quirks` 或 `dashboard` 列表中引用已有扩展 ID。仅新增型号时可省略扩展引用。
 4. 若影响用户兼容性，请在 PR 中说明受影响型号、集成与已验证前提。
 
+### 可选产品图片
+
+将不超过 1 MiB、尺寸不超过 2048 × 2048 像素的静态 PNG 放入 `extensions/devices/images/`。文件名主体使用小写字母、数字、下划线和连字符，以字母或数字开头。在 `extensions/devices/catalog.yaml` 中填写 `image: images/trv-zbl.png`。相同图片的多个型号共用一个路径。省略该字段时显示占位图。Hub 重启后仍按 URL 复用缓存，替换图片时请使用新文件名。
+
+首批图片来自 Zigbee2MQTT 的 `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`，例如 [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png)。共用文件 `swv-zf.png` 和 `swv-zn.png` 分别取自 SWV-ZFE 和 SWV-ZNE。请先核对型号再共用图片。
+
 ## 添加或更新 Blueprint
 
 1. 将自动化 YAML 放在 [`extensions/blueprints/automation/sonoff/`](../../extensions/blueprints/automation/sonoff)。以不含 `.yaml` 的文件名作为 Blueprint ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，变更时更新版本。

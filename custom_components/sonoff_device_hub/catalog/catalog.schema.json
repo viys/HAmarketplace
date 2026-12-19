@@ -179,6 +179,12 @@
           "const": "SONOFF",
           "type": "string"
         },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://"
+        },
         "model": {
           "type": "string",
           "minLength": 1,

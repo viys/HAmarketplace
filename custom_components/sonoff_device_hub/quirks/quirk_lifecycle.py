@@ -448,7 +448,7 @@ class QuirkLifecycle:
             # A verified same-byte reinstall has no transition to journal or publish.
             if (plan.candidate and plan.candidate.package_digest and before and after
                     and before["version"] == after["version"] and before["digest"] == after["digest"]):
-                return self.status()
+                return {**self.status(), "restart_required": False}
             pending = {"id": plan_id, "owner": owner, "extension_id": plan.extension_id, "action": plan.action,
                        "before": before, "after": after, "state": "applying"}
             if backup:
@@ -468,7 +468,8 @@ class QuirkLifecycle:
                 state["installed"][plan.extension_id] = after
             state["pending"] = None
             await self._save(state)
-            return self.status()
+            # Only this approval reports a file change. Later status reads stay idle.
+            return {**self.status(), "restart_required": True}
 
     @staticmethod
     def _change(before: dict | None, after: dict | None, extension_id: str, backup: QuirkBackup | None) -> None:
