@@ -268,7 +268,10 @@ test("My Devices combines local filters, keeps separate searches and recounts af
       const base = { model: "TRV-ZBL", integration: "zha", state: "compatible",
         reasons: ["supported"], compatible_count: 3 };
       const devices = [
-        { ...base, id: "a", name: "Bedroom radiator", update_available: true },
+        { ...base, id: "a", name: "Bedroom radiator", update_available: true, compatible_count: 4,
+          discovery_token: "a".repeat(64), new_extensions: [
+            { type: "blueprint", id: "door" }, { type: "zha_quirk", id: "valve" },
+          ] },
         { ...base, id: "b", name: "Hall radiator", integration: "mqtt", update_available: true },
         { ...base, id: "c", name: "Kitchen radiator", update_available: false },
         { ...base, id: "d", name: "Study sensor", model: null, compatible_count: 1 },
@@ -302,6 +305,17 @@ test("My Devices combines local filters, keeps separate searches and recounts af
     const clear = filters.getByRole("button", { name: "Clear filters" });
     await filters.getByRole("button", { name: "All 4", pressed: true }).waitFor();
     const initial = await page.evaluate(() => window.requests);
+    // Each label should wrap as a whole, including when a sidebar narrows the panel.
+    for (const width of [320, 360, 390, 414, 768, 1200, 1440]) {
+      await page.setViewportSize({ width, height: 850 });
+      const layout = await page.locator(".entry-body").first().evaluate(body => {
+        const status = body.querySelector(".update");
+        const range = document.createRange();
+        range.selectNodeContents(status);
+        return { lines: range.getClientRects().length, fits: body.scrollWidth <= body.clientWidth };
+      });
+      assert.deepEqual(layout, { lines: 1, fits: true }, "Status layout at " + width);
+    }
     await filters.getByRole("button", { name: "Updates 2" }).press("Enter");
     assert.deepEqual(await rows.allTextContents(), ["Bedroom radiator", "Hall radiator"]);
     await search.fill("  tRv-Zbl ");
@@ -733,6 +747,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
         state: "compatible", reasons: ["supported"], compatible_count: 2, update_available: true,
       }));
       window.deviceInventory = devices;
+      window.modelFixture = { models, reads: 0, outcome: "updated" };
       window.imageRequests = [];
       document.querySelector("sonoff-device-hub").hass = {
         connection: Object.assign(new EventTarget(), { connected: true }),
@@ -744,6 +759,10 @@ test("Device views share artwork, link only to individual devices and keep Suppo
         },
         callWS: async (message) => {
           switch (message.type) {
+            case "sonoff_device_hub/refresh_catalog":
+              if (window.modelFixture.hold) await new Promise(resolve => { window.modelFixture.finish = resolve; });
+              return { freshness: "fresh", outcome: window.modelFixture.outcome, last_checked_at: null,
+                generated_at: null, safe_error: window.modelFixture.outcome === "updated" ? null : window.modelFixture.outcome };
             case "sonoff_device_hub/get_status":
               return { api_version: 1, app_version: "0.4.8", readiness: "ready",
                 capabilities: ["status", "catalog", "discovery", "diagnostics"] };
@@ -755,6 +774,8 @@ test("Device views share artwork, link only to individual devices and keep Suppo
               return { items: devices, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
             case "sonoff_device_hub/get_quirk": return { quirk: null };
             case "sonoff_device_hub/get_catalog_device":
+              window.modelFixture.reads++;
+              if (window.modelFixture.missing) throw { code: "not_found" };
               return { ...models.find((item) => item.id === message.catalog_device_id),
                 blueprints: [], quirks: [], dashboard: [] };
             case "sonoff_device_hub/list_dashboard_cards": return { items: [], entity: null };
@@ -830,10 +851,16 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await search.fill("missing");
     await page.getByText("No results for this search.").waitFor();
     assert.equal(await cards.count(), 0);
+    const summary = page.locator(".supported-tools .summary");
+    assert.equal(await summary.innerText(), "0 models");
+    await search.fill(" snzb ");
+    assert.equal(await summary.innerText(), "1 model");
     await search.fill("sonoff");
     assert.equal(await cards.count(), 4);
+    assert.equal(await summary.innerText(), "4 models · 1 update available");
     await search.fill("trv");
     assert.equal(await cards.count(), 1);
+    assert.equal(await summary.innerText(), "1 model · 1 update available");
     await page.keyboard.press("Tab");
     assert.equal(await cards.first().evaluate((button) => button.matches(":focus-visible")), true);
     await page.keyboard.press("Enter");
@@ -860,6 +887,54 @@ test("Device views share artwork, link only to individual devices and keep Suppo
       await page.getByRole("button", { name: "← Supported" }).click();
       assert.equal(await search.inputValue(), term);
     }
+
+    // Refresh the selected model by ID, even when the label and search results change.
+    const refresh = async () => {
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
+    };
+    await search.fill("snzb");
+    await cards.click();
+    await hero.getByText("SNZB-02UL").waitFor();
+    await page.evaluate(() => { window.modelFixture.models[1].model = "SNZB revised"; });
+    await refresh();
+    await hero.getByText("SNZB revised").waitFor();
+    for (const [outcome, warning] of [["rate_limited", /Wait a moment/], ["error", /Catalog refresh failed/]]) {
+      await page.evaluate(value => { window.modelFixture.outcome = value; }, outcome);
+      await refresh();
+      await page.getByText(warning).waitFor();
+      assert.equal(await hero.getByText("SNZB revised").count(), 1);
+      assert.equal((await page.locator(".catalog-foot").innerText()).includes("could not be refreshed"), outcome === "error");
+    }
+    await page.evaluate(() => Object.assign(window.modelFixture, { hold: true, outcome: "updated" }));
+    await refresh();
+    await page.waitForFunction(() => window.modelFixture.finish);
+    await page.getByRole("button", { name: "← Supported" }).click();
+    await page.evaluate(() => {
+      window.modelFixture.hold = false;
+      window.modelFixture.finish();
+    });
+    await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
+    assert.equal(await search.inputValue(), "snzb");
+    await cards.click();
+    await hero.waitFor();
+    const reads = await page.evaluate(() => {
+      window.modelFixture.missing = true;
+      return window.modelFixture.reads;
+    });
+    await refresh();
+    const retired = page.getByText("This model is no longer available in the current catalog.");
+    await retired.waitFor();
+    assert.equal(await page.evaluate(() => window.modelFixture.reads), reads + 1);
+    await page.evaluate(() => { window.modelFixture.missing = false; });
+    await cards.click();
+    await hero.waitFor();
+    await page.evaluate(() => { window.modelFixture.models.splice(1, 1); });
+    await refresh();
+    await retired.waitFor();
+    assert.equal(await search.inputValue(), "snzb");
+    assert.equal(await summary.innerText(), "0 models");
+    await search.fill("xxx");
 
     // Two instances share a model and image. HA must receive the selected registry ID.
     await page.getByRole("button", { name: "My Devices", exact: true }).click();
@@ -1025,8 +1100,9 @@ test("Supported groups extensions in English and adapts to the space left by the
       window.preview = window.failLink = true;
       document.querySelector("sonoff-device-hub").hass.connection.dispatchEvent(new Event("ready"));
     });
-    await product.click();
+    // Reconnection reloads the open model directly, including its new permissions.
     await groups.getByText("Status unavailable").waitFor();
+    assert.equal(await product.count(), 0);
     assert.equal(await groups.getByText("Preview mode", { exact: true }).count(), 1);
     assert.equal(await groups.getByRole("button", { name: /^(Install|Update)$/ }).count(), 0);
     assert.equal(await groups.getByRole("button", { name: "Delete" }).count(), 1);
@@ -1084,6 +1160,10 @@ test("device-first home opens a managed device detail without top-level extensio
             case "sonoff_device_hub/get_catalog_status":
               return { revision: 3, freshness: "fresh", outcome: "updated",
                 last_checked_at: null, generated_at: null, safe_error: null };
+            case "sonoff_device_hub/refresh_catalog":
+              if (fixture.holdRefresh) await new Promise(resolve => { fixture.finishRefresh = resolve; });
+              return { revision: 3, freshness: "fresh", outcome: fixture.refreshError ?? "updated",
+                last_checked_at: null, generated_at: null, safe_error: fixture.refreshError ?? null };
             case "sonoff_device_hub/list_devices":
               return { items: [{
                 id: "dev-1", name: "TP-WGZBA", model: "TP-WGZBA", integration: "zha",
@@ -1136,6 +1216,7 @@ test("device-first home opens a managed device detail without top-level extensio
               };
             case "sonoff_device_hub/approve_quirk":
               fixture.quirkRequests.push(message);
+              if (fixture.holdApproval) await new Promise(resolve => { fixture.finishApproval = resolve; });
               fixture.quirk.installed_version = fixture.quirkAction === "remove" ? null : fixture.quirkPlanVersion;
               if (fixture.quirkAction === "update") fixture.quirk.update_available = false;
               return { quirk: fixture.quirk, restart_required: true };
@@ -1149,7 +1230,7 @@ test("device-first home opens a managed device detail without top-level extensio
     await page.getByRole("button", { name: "All 1", pressed: true }).waitFor();
     await page.getByRole("button", { name: "Updates 1" }).waitFor();
     await page.getByRole("button", { name: "Supported", exact: true }).click();
-    await page.getByText("1 models · 1 updates available", { exact: true }).waitFor();
+    await page.getByText("1 model · 1 update available", { exact: true }).waitFor();
     await page.getByRole("button", { name: /TP-WGZBA.*Update available/ }).waitFor();
     await page.getByRole("button", { name: "My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TP-WGZBA/ }).click();
@@ -1206,7 +1287,19 @@ test("device-first home opens a managed device detail without top-level extensio
     assert.equal(await restart.count(), 0);
     assert.deepEqual(await page.evaluate(() => window.blueprintFixture.quirkRequests), []);
     confirmDelete = true;
+    // A refresh must not invalidate an approval already executing in HA.
+    const more = page.getByRole("button", { name: "More actions" });
+    const refresh = page.getByRole("menuitem", { name: "Refresh catalog" });
+    await page.evaluate(() => { window.blueprintFixture.holdApproval = true; });
     await uninstall.click();
+    await page.waitForFunction(() => !!window.blueprintFixture.finishApproval);
+    await more.click();
+    assert.ok(await refresh.isDisabled());
+    await more.click();
+    await page.evaluate(() => {
+      window.blueprintFixture.holdApproval = false;
+      window.blueprintFixture.finishApproval();
+    });
     await page.getByRole("button", { name: "Install", exact: true }).waitFor();
     await restart.waitFor();
     assert.equal(await uninstall.count(), 0);
@@ -1214,6 +1307,29 @@ test("device-first home opens a managed device detail without top-level extensio
       { type: "sonoff_device_hub/prepare_quirk", action: "remove", device_id: "dev-1" },
       { type: "sonoff_device_hub/approve_quirk", plan_id: "b".repeat(32), device_id: "dev-1" },
     ]);
+    // While refreshing, prevent new writes and retain the reminder on this detail only.
+    await page.evaluate(() => { window.blueprintFixture.holdRefresh = true; });
+    await more.click();
+    await refresh.click();
+    await page.waitForFunction(() => !!window.blueprintFixture.finishRefresh);
+    assert.ok(await page.getByRole("button", { name: "Install", exact: true }).isDisabled());
+    assert.ok(await deleteButton.isDisabled());
+    await page.evaluate(() => {
+      window.blueprintFixture.holdRefresh = false;
+      window.blueprintFixture.finishRefresh();
+    });
+    await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
+    await deleteButton.waitFor();
+    assert.equal(await restart.count(), 1);
+    for (const [outcome, warning] of [["rate_limited", /Wait a moment/], ["error", /Catalog refresh failed/]]) {
+      await page.evaluate(value => { window.blueprintFixture.refreshError = value; }, outcome);
+      await more.click();
+      await refresh.click();
+      await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
+      assert.match(await page.locator(".notice").innerText(), warning);
+      assert.equal((await page.locator(".catalog-foot").innerText()).includes("could not be refreshed"), outcome === "error");
+      assert.equal(await restart.count(), 1);
+    }
     await page.getByRole("button", { name: "← My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TP-WGZBA/ }).click();
     const install = page.getByRole("button", { name: "Install", exact: true });
@@ -1413,6 +1529,7 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
               capabilities: ["status", "catalog", "discovery", "diagnostics"],
             };
             if (message.type === "sonoff_device_hub/get_catalog_status") return snapshot();
+            if (message.type === "sonoff_device_hub/refresh_catalog") return { ...snapshot(), safe_error: "local_catalog" };
             if (message.type === "sonoff_device_hub/get_catalog_source") return {
               mode: state.mode, url: "", pasted: "", allow_install: state.mode !== "custom",
             };
@@ -1496,6 +1613,12 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
       await page.getByRole("button", { name: "Use Local ZIP" }).click();
       await page.waitForFunction(() => window.packageSourceTest.mode === "package" && !window.packageSourceTest.saved.token);
+      await page.getByRole("button", { name: /My Devices/ }).click();
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
+      await page.getByText(/upload a new ZIP in Catalog source/).waitFor();
+      await page.getByRole("button", { name: "Catalog source" }).click();
+      await page.getByRole("radio", { name: "Local ZIP", checked: true }).waitFor();
       const panel = page.locator("sonoff-device-hub");
       await panel.evaluate((element) => {
         element.page = "detail";

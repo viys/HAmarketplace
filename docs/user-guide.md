@@ -6,8 +6,14 @@ Install the integration from the [README](../README.md), then open **Sonoff Devi
 
 ## Find devices and extensions
 
-- **My Devices** shows SONOFF devices in Home Assistant with at least one matching extension. Open a device to see its **Blueprints**, **ZHA Quirks**, and **Dashboard cards**. Only ZHA devices show Quirks or include them in the extension count, **Updates**, and **New**.
-- **Supported** lists device models from the active catalog. Open a model to see the extensions in the catalog. Some actions start from the model details; use the buttons and status on the page. **In home** means a local device matches that model.
+- **My Devices** shows SONOFF devices with at least one matching extension. Combine search with **All**, **Updates** or **New** and an integration filter. Counts refer to devices. A device can appear in both **Updates** and **New**. Only ZHA devices include Quirks in their details and counts. Select **View in Home Assistant** on a device to open its native settings.
+- **Supported** has its own search. The summary counts matching models and models with updates. **In home** counts local matches. Refreshing a model keeps its details open if the same model ID is still available. If it disappears, the Hub returns to the filtered grid.
+
+Details group applicable extensions under **Recommended Automations**, **Device Enhancements** and **Dashboard Cards**. In **Preview mode**, installation and updates are disabled. Review the source in **Catalog source** before allowing installation.
+
+**New** tracks newly available extensions by model and integration. The first catalog sets a baseline. A first switch to another source compares it with the previous catalog. Returning to a known source uses that source's history. Version changes alone do not create a **NEW** badge.
+
+On a device detail page, a badge counts as read when at least half of it is visible. The badge stays on that page until you leave. The list updates on return. Devices of the same model and integration share read status for that extension. Each administrator has separate read status, saved across Home Assistant restarts. Browsing **Supported** does not mark anything as read.
 
 A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home** under **Supported**. If you expected other extensions, check the model, manufacturer, and integration in Home Assistant, then choose **Refresh catalog** in the Hub menu. Each extension may also require a specific entity or device capability.
 
@@ -15,8 +21,8 @@ A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home**
 
 ## Import a Blueprint and create an automation
 
-1. In **Blueprints** on the device or model details, find the template and select **Import**. The Hub opens Home Assistant's Blueprint import page and fills in the source address.
-2. Confirm the import, then create an automation from that Blueprint under **Settings → Automations & Scenes → Blueprints**.
+1. In **Recommended Automations** on the device or model details, find the template and select **Import**. The Hub opens Home Assistant's Blueprint import page and fills in the source address.
+2. After import, select the linked Blueprint name in the Hub. Home Assistant opens **Settings → Automations & Scenes → Blueprints**. Choose the matching Blueprint to create an automation. If the list is unfiltered, use the search hint. If the Hub shows **Status unavailable**, use **Retry** on that row.
 3. Select the devices and entities described by the template and save the automation. Confirm the required roles and prerequisites first. For example, the TP-WGZBA door and window link needs ZHA and a Quirk that supports an external contact.
 
 When **Update** appears, the Hub opens Home Assistant's import page again and you confirm the overwrite. If you select **Delete** in the Hub while an automation still references the Blueprint, the Hub blocks the deletion. Remove or update those automations in Home Assistant before deleting the Blueprint.
@@ -24,13 +30,13 @@ When **Update** appears, the Hub opens Home Assistant's import page again and yo
 ## Manage a ZHA Quirk
 
 1. Open a matched ZHA device, or open a model under **Supported** that has the Quirk.
-2. Under **ZHA Quirks**, select **Install**, **Update**, or **Uninstall**, and confirm the prompt. A Quirk applies by matched model, so devices of the same model may share it.
+2. Under **Device Enhancements**, select **Install**, **Update**, or **Uninstall**, and confirm the prompt. A Quirk applies by matched model, so devices of the same model may share it.
 3. If the Hub says it wrote the custom Quirk path into `configuration.yaml`, restart Home Assistant, then return to the Hub and select **Install**. If it cannot write the configuration, check the existing `zha:` configuration and `custom_quirks_path`, add the path for the current Home Assistant configuration layout, and restart.
-4. After the Quirk file state changes, finish the current action as the page directs, and check the expected entities and behavior in the ZHA device details. If a Quirk for the same model is already present, follow the Hub prompt for the backup or conflict.
+4. Restart Home Assistant after an installation, update or removal changes the Quirk file. Refreshing the catalog keeps the reminder visible until you leave this detail view. Check the resulting entities in ZHA. Follow any backup or conflict prompt for an existing Quirk.
 
 ## Install a Dashboard card
 
-1. Under **Dashboard cards** on the device or model details, select a card and select **Install**. Whether the button is available depends on the current catalog source, the downloadable asset, and any resource that already exists.
+1. Under **Dashboard Cards** on the device or model details, select a card and select **Install**. Whether the button is available depends on the current catalog source, the downloadable asset, and any resource that already exists.
 2. Register the resource.
    - **UI-managed resources**: the Hub registers a Dashboard resource for each card it manages. If the page says the card is managed externally, check the existing entry in Home Assistant's Dashboard resource settings.
    - **YAML-managed resources**: add the module to `lovelace.resources` with the URL shown by the Hub, set `type: module`, reload Dashboard resources, and select **Retry**. When updating, remove the old URL and add the new URL as prompted.
@@ -38,9 +44,11 @@ When **Update** appears, the Hub opens Home Assistant's import page again and yo
 
 When a card shows **Update**, start the update from the device or model details and complete the switch for the current resource mode. Before uninstalling, remove Dashboard cards that use the module, then select **Uninstall** in the Hub. For a YAML-managed resource, remove it as prompted and reload. **More actions → Manage installed cards** can manage cards installed by the Hub after the device is removed.
 
-A clean install and real-device use of the current Dashboard cards are still unverified.
+Check that the entities required by the card are available in Home Assistant.
 
 ## Refresh or switch the catalog
+
+Hub disables **Refresh catalog** while an extension change is in progress. During a refresh, wait for it to finish before changing extensions. Allow 10 seconds between manual refreshes of an online catalog. If you try again too soon, Hub asks you to wait and keeps the last catalog status.
 
 Choose a source under **More actions → Catalog source**.
 
@@ -49,7 +57,7 @@ Choose a source under **More actions → Catalog source**.
 | **Official** | Use the default published catalog. Select **Refresh catalog** to check again. |
 | **Custom URL** | Use a public HTTPS catalog URL. This suits a test catalog that Home Assistant can reach. |
 | **Paste JSON** | Paste generated catalog content to preview it. Paste new content here to update that preview. |
-| **Local ZIP** | Upload an extension ZIP built from the working tree. Use this to test resources on an isolated Home Assistant instance without publishing them. |
+| **Local ZIP** | Upload an Extensions ZIP built from the working tree. To refresh the catalog, upload a new ZIP in **Catalog source**. |
 
 Save Official, Custom URL, or Paste JSON with **Validate and save**. To install extensions from a custom URL or pasted catalog, save and review the content first, then open the settings, select **Allow installation from this source**, and save. Confirm again after changing the source, URL, or pasted content. Those catalogs still need Home Assistant to reach each extension address. A pasted catalog that contains package file paths is rejected; upload that file with **Local ZIP**.
 
