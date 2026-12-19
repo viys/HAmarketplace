@@ -141,9 +141,7 @@ class DashboardCards:
             raise CardError("card_ownership_conflict")
         rows = collection.async_items()
         if mode == "yaml":
-            # YAML staging waits for the new resource and for removal of the prior one.
-            if active and any(self._path(row["url"]) == active["url"] for row in rows):
-                return item
+            # A restart can interrupt staging before the new file exists, with the old row still registered.
             if target and not any(
                 self._path(row["url"]) == target["url"] and row["type"] == "module" for row in rows
             ):
@@ -151,6 +149,8 @@ class DashboardCards:
                     settled = {**item, "pending": None} if active else None
                     await self._save(card_id, settled)
                     return settled
+                return item
+            if active and any(self._path(row["url"]) == active["url"] for row in rows):
                 return item
             resource_id = None
         else:
@@ -430,7 +430,14 @@ class DashboardCards:
             }
             await self._save(card_id, entry)
             if target:
-                await self.hass.async_add_executor_job(write_asset, self.root, target["url"], target["release"], raw)
+                try:
+                    await self.hass.async_add_executor_job(
+                        write_asset, self.root, target["url"], target["release"], raw,
+                    )
+                except (CardError, OSError):
+                    # HA resources have not changed yet. Restore the prior record for a retry.
+                    await self._save(card_id, item)
+                    raise
             if storage:
                 # Another installer or an HA administrator may edit resources while staging.
                 if resource_id:

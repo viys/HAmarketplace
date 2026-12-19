@@ -159,6 +159,38 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
         item, = await self.cards.async_list([next_release])
         self.assertEqual(item["installed_version"], "1.0.0")
 
+    async def test_yaml_update_recovers_from_failed_or_interrupted_write(self):
+        """Keep the registered module usable and allow staging the same update again."""
+        rows = []
+        self.hass.data[LOVELACE_DATA] = SimpleNamespace(
+            resources=ResourceYAMLCollection(rows), resource_mode="yaml",
+        )
+        first = await self.cards.async_change(CARD["id"], self.resolve, digest=FIRST["sha256"])
+        rows.append({"type": "module", "url": first["resource_url"]})
+        installed, = await self.cards.async_list([CARD])
+        previous = self.cards.items[CARD["id"]]
+        self.resolve_live.return_value = _candidate(NEXT, "v2")
+        with patch(
+            "custom_components.sonoff_device_hub.cards.dashboard_cards.write_asset",
+            side_effect=OSError("disk full"),
+        ), self.assertRaisesRegex(OSError, "disk full"):
+            await self.cards.async_change(CARD["id"], self.resolve, digest=SECOND["sha256"])
+        self.assertEqual(self.cards.items[CARD["id"]], previous)
+
+        # Simulate a restart with a saved journal but no staged file.
+        staged = await self.cards.async_change(CARD["id"], self.resolve, digest=SECOND["sha256"])
+        waiting, = await self.cards.async_list([CARD])
+        self.assertEqual(waiting["state"], "yaml_pending")
+        owned_file(self.cards.root, staged["resource_url"]).unlink()
+        reloaded = DashboardCards(self.hass)
+        await reloaded.async_load()
+        recovered, = await reloaded.async_list([CARD])
+        self.assertEqual(recovered, installed)
+        self.assertEqual(owned_file(self.cards.root, rows[0]["url"]).read_bytes(), RAW)
+        retry = await reloaded.async_change(CARD["id"], self.resolve, digest=SECOND["sha256"])
+        self.assertEqual(retry["state"], "yaml_pending")
+        self.assertEqual(retry["resource_url"], staged["resource_url"])
+
     async def test_yaml_registration_switch_and_remove(self):
         """Wait until users register, replace and remove the YAML resource."""
         rows = []
