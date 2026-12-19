@@ -127,6 +127,8 @@ class ExtensionArchiveTests(TestCase):
             doc = json.loads(raw)
             images = [item["image"] for item in doc["devices"] if "image" in item]
             self.assertEqual(images.count("devices/images/swv-zf.png"), 2)
+            self.assertEqual(images.count("devices/images/swv-zf2.png"), 5)
+            self.assertEqual(archive.namelist().count("devices/images/swv-zf2.png"), 1)
             self.assertCountEqual(set(images), [p for p in archive.namelist() if p.endswith(".png")])
             for path in set(images):
                 self.assertEqual(archive.read(path), (pkg.gen.REPO_ROOT / path).read_bytes())

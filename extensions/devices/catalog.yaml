@@ -29,6 +29,7 @@ swv-zf2:
 
 swv-zf2e:
   model: SWV-ZF2E
+  image: images/swv-zf2.png
   integrations:
   - zha
   - mqtt
@@ -37,6 +38,7 @@ swv-zf2e:
 
 swv-zf2u:
   model: SWV-ZF2U
+  image: images/swv-zf2.png
   integrations:
   - zha
   - mqtt
@@ -67,6 +69,7 @@ swv-zfu:
 
 swv-zn2e:
   model: SWV-ZN2E
+  image: images/swv-zf2.png
   integrations:
   - zha
   - mqtt
@@ -75,6 +78,7 @@ swv-zn2e:
 
 swv-zn2u:
   model: SWV-ZN2U
+  image: images/swv-zf2.png
   integrations:
   - zha
   - mqtt

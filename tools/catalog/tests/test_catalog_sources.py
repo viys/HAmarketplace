@@ -106,6 +106,10 @@ class TestCatalogSources(TestCase):
         images = {item["id"]: item.get("image") for item in hosted["devices"]}
         self.assertEqual(images["swv-zfe"], f"{pages}/devices/images/swv-zf.png")
         self.assertEqual(images["swv-zfe"], images["swv-zfu"])
+        self.assertEqual(images["swv-zf2"], f"{pages}/devices/images/swv-zf2.png")
+        for model in ("swv-zf2e", "swv-zf2u", "swv-zn2e", "swv-zn2u"):
+            self.assertEqual(images[model], images["swv-zf2"])
+        self.assertEqual(images["swv-znu"], f"{pages}/devices/images/swv-zn.png")
         self.assertEqual(hosted_blobs["devices/images/swv-zf.png"], (REPO_ROOT / "devices/images/swv-zf.png").read_bytes())
         self.assertFalse(any(path.startswith("devices/") for path in preview_blobs))
         self.assertIn("https://raw.githubusercontent.com/example/fork/master/extensions/devices/images/swv-zf.png",
