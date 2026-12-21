@@ -311,7 +311,20 @@ class DeviceHubPanel extends LitElement {
     .device-tools { justify-content: space-between; margin-block: 0.85rem 1rem; }
     .device-fields { flex: 1 1 21rem; max-width: 28rem; }
     .device-fields .search { flex: 1 1 10rem; min-width: 0; margin: 0; }
-    .device-fields select { width: auto; max-width: 100%; cursor: pointer; }
+    .integration-select { position: relative; max-width: 100%; }
+    .integration-select select { appearance: none; padding-inline-end: 2.25rem; cursor: pointer; }
+    .integration-select::after {
+      content: "";
+      position: absolute;
+      inset-inline-end: 0.9rem;
+      top: 50%;
+      width: 0.38rem;
+      height: 0.38rem;
+      border: solid currentColor;
+      border-width: 0 2px 2px 0;
+      transform: translateY(-70%) rotate(45deg);
+      pointer-events: none;
+    }
     .device-filters { gap: 0.3rem; }
     .device-filters button {
       display: inline-flex;
@@ -346,8 +359,8 @@ class DeviceHubPanel extends LitElement {
       .device-filters button { gap: 0.3rem; padding-inline: 0.45rem; }
       .device-filters .link { padding-inline: 0; }
     }
-    @container (max-width: 21rem) {
-      .device-fields select { width: 100%; }
+    @container (max-width: 22rem) {
+      .integration-select { width: 100%; }
     }
     .entries { list-style: none; margin: 0; padding: 0; }
     .entries li { margin-block: 0 0.55rem; }
@@ -2089,14 +2102,16 @@ class DeviceHubPanel extends LitElement {
                 this.deviceFilters = { ...filters, query: (event.target as HTMLInputElement).value };
               }}>
           </div>
-          <select aria-label=${t.integration} .value=${filters.integration} @change=${(event: Event) => {
-            const integration = (event.target as HTMLSelectElement).value as DeviceFilters["integration"];
-            this.deviceFilters = { ...filters, integration };
-          }}>
-            <option value="all">${t.allIntegrations}</option>
-            <option value="zha">ZHA</option>
-            <option value="mqtt">Zigbee2MQTT</option>
-          </select>
+          <div class="integration-select">
+            <select aria-label=${t.integration} .value=${filters.integration} @change=${(event: Event) => {
+              const integration = (event.target as HTMLSelectElement).value as DeviceFilters["integration"];
+              this.deviceFilters = { ...filters, integration };
+            }}>
+              <option value="all">${t.allIntegrations}</option>
+              <option value="zha">ZHA</option>
+              <option value="mqtt">Zigbee2MQTT</option>
+            </select>
+          </div>
         </div>
       </div>
       ${rows.length ? html`<ul class="entries">${rows.map((item) => html`
