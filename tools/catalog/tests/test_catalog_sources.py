@@ -1,5 +1,6 @@
 """Verify pinned Quirk and Release resolution without public network access."""
 
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ from urllib.error import HTTPError
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_sources import resolve_card, resolve_quirk
 from generate_catalog import (
-    REPO_ROOT, build_from_sources, load_cards, load_yaml, main, read_baseline, stage_quirks,
+    REPO_ROOT, check_blueprint_inputs, load_devices, build_catalog, build_from_sources, load_cards, load_yaml, main, read_baseline, stage_quirks,
     verify_remote_file,
 )
 
@@ -43,6 +44,97 @@ class TestCatalogSources(TestCase):
     }
     script = b'QuirkBuilder("SONOFF", "Test model")\n'
     models = {("SONOFF", "Test model")}
+
+    def test_selector_evidence(self):
+        """Check grouped filters independently for each model and input."""
+        key = "trv_target_temperature_link_tp_wgzba"
+        devices = load_devices(REPO_ROOT / "devices" / "catalog.yaml")
+        panel = next(d for d in devices if d["id"] == "tp-wgzba")
+        valve = next(d for d in devices if d["id"] == "trv-zbl")
+        # A descriptive MQTT model must not be used as a ZHA identity.
+        options = [{"integration": "zha", "model": "TP-WGZBA"},
+                   {"integration": "mqtt", "model_id": "TP-WGZBA", "model": "TRV-ZBL"}]
+        target = {"model": "TRV-ZBL"}
+        fields = {"panel": {"selector": {"device": {"filter": options}}},
+                  "valve": {"selector": {"device": {"filter": target}}}}
+        inputs = {"group": {"input": fields}}
+        with patch("sys.stderr", new_callable=StringIO) as log:
+            check_blueprint_inputs(key, inputs, [panel, valve])
+            self.assertIn("trv-zbl blueprint.input.group.valve uncertain", log.getvalue())
+            self.assertNotIn("candidate", log.getvalue())
+            target["integration"] = "zha"
+            panel["blueprints"][key] = ["zha"]
+            check_blueprint_inputs(key, inputs, [panel, valve])
+            self.assertIn("tp-wgzba blueprint.input.group.panel candidate mqtt", log.getvalue())
+            self.assertEqual(panel["blueprints"][key], ["zha"])
+            # A templated alternative cannot establish an explicit exclusion.
+            panel["blueprints"][key] = ["zha", "mqtt"]
+            options[1]["model_id"] = "{{ dynamic_model }}"
+            check_blueprint_inputs(key, inputs, [panel])
+            self.assertIn("tp-wgzba blueprint.input.group.panel uncertain", log.getvalue())
+            options[1]["model_id"] = "TP-WGZBA"
+        valve["blueprints"][key] = ["mqtt"]
+        with self.assertRaisesRegex(ValueError, f"{key}/trv-zbl.*group.valve.*mqtt"):
+            check_blueprint_inputs(key, inputs, [panel, valve])
+
+    def test_unrelated_selector_cannot_mask_conflict(self):
+        """Limit incomplete evidence to the model and platform it could describe."""
+        key = "door_window_link_tp_wgzba"
+        panel = next(d for d in load_devices(REPO_ROOT / "devices/catalog.yaml") if d["id"] == "tp-wgzba")
+        panel["blueprints"][key] = ["mqtt"]
+        # Neither a different manufacturer nor a ZHA-only wildcard can admit MQTT.
+        for other in ({"integration": "zha", "manufacturer": "OTHER"},
+                      {"integration": "mqtt", "manufacturer": "OTHER"},
+                      {"integration": "zha"}, {"integration": "mqtt", "model_id": "OTHER"},
+                      {"model": "TRV-ZBL"}):
+            inputs = {
+                "panel": {"selector": {"device": {"filter": {"integration": "zha", "model": "TP-WGZBA"}}}},
+                "other": {"selector": {"device": {"filter": other}}},
+            }
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "tp-wgzba.*panel.*mqtt"):
+                check_blueprint_inputs(key, inputs, [panel])
+
+    def test_custom_selector_predicates(self):
+        """Match custom model fields, including AND predicates and alternate rules."""
+        key = "trv_target_temperature_link_tp_wgzba"
+        panel = next(d for d in load_devices(REPO_ROOT / "devices/catalog.yaml") if d["id"] == "tp-wgzba")
+        mqtt = {"integration": "mqtt", "model": "Zigbee thermostat panel", "model_id": "TP-WGZBA"}
+        inputs = {"panel": {"selector": {"device": {"filter": [
+            {"integration": "zha", "model": "TP-WGZBA"}, mqtt,
+        ]}}}}
+        # The MQTT rule may identify a panel by model alone, or require both fields.
+        rule = panel["match_rules"][1]
+        rule["predicates"] = {"manufacturer": "SONOFF", "model": mqtt["model"]}
+        with patch("sys.stderr", new_callable=StringIO) as log:
+            check_blueprint_inputs(key, inputs, [panel])
+            self.assertEqual(log.getvalue(), "")
+            rule["predicates"]["model_id"] = mqtt["model_id"]
+            mqtt["model"] = "Different"
+            with self.assertRaisesRegex(ValueError, "excludes.*mqtt"):
+                check_blueprint_inputs(key, inputs, [panel])
+            del mqtt["model"]
+            check_blueprint_inputs(key, inputs, [panel])
+            self.assertIn("panel uncertain", log.getvalue())
+            panel["match_rules"].append(dict(rule, id="alternate", predicates={
+                "manufacturer": "SONOFF", "model_id": mqtt["model_id"],
+            }))
+            log.truncate(0)
+            log.seek(0)
+            check_blueprint_inputs(key, inputs, [panel])
+            self.assertEqual(log.getvalue(), "")
+
+    def test_blueprint_matrix(self):
+        """Check shared resources and per-device platforms in the source catalog."""
+        doc = build_catalog({}, {})
+        # Shared IDs must appear only once in the resource table.
+        links = {d["id"]: d["blueprints"] for d in doc["devices"]}
+        self.assertEqual(len(doc["blueprints"]), 4)
+        self.assertEqual(sum(map(len, links.values())), 10)
+        self.assertEqual(links["snzb-02ul"], {})
+        key = "trv_target_temperature_link_tp_wgzba"
+        self.assertEqual(links["tp-wgzba"][key], ["zha", "mqtt"])
+        for valve in ("trv-zbl", "trv-zbt", "trvzb"):
+            self.assertEqual(links[valve][key], ["zha"])
 
     def test_fork_catalog_v3_uses_resolved_links(self):
         """Use a pushed fork/ref for first-party files and preserve a pinned Quirk origin."""

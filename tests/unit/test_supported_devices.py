@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant.core import HomeAssistant
 
 from custom_components.sonoff_device_hub.runtime.discovery import (
-    LocalDevice, build_supported_devices, catalog_device_detail,
+    LocalDevice, build_view, build_supported_devices, catalog_device_detail,
 )
 from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
 from custom_components.sonoff_device_hub.runtime.runtime import Runtime
@@ -25,6 +25,27 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         """Validate the in-code schema 1 sample."""
         cls.data = validate_catalog_bundle(sample_catalog_bytes())
         cls.index_ids = [device["id"] for device in cls.data["devices"]]
+
+    def test_platform_scoped_blueprint_queries(self):
+        """Select by actual integration even when no valve is paired."""
+        data = validate_catalog_bundle(sample_catalog_bytes())
+        panel = next(d for d in data["devices"] if d["id"] == "tp-wgzba")
+        door = "door_window_link_tp_wgzba"
+        link = "trv_target_temperature_link_tp_wgzba"
+        panel["blueprints"][link] = ["zha", "mqtt"]
+        # Only the ZHA panel may see the door automation.
+        inventory = [LocalDevice("m", "Panel", "SONOFF", "Panel", "TP-WGZBA", "mqtt")]
+        for paired in (False, True):
+            if paired:
+                inventory.append(LocalDevice("z", "Panel", "SONOFF", "TP-WGZBA", None, "zha"))
+            view = build_view((inventory, 0), data, "test", {("blueprint", door)})
+            self.assertEqual([row["id"] for row in view.blueprints("m")], [link])
+            self.assertEqual(view.extension(door, "m")["match"]["state"], "incompatible")
+            mqtt = next(d for d in view.devices if d["id"] == "m")
+            self.assertEqual(mqtt["compatible_count"], 1)
+            self.assertFalse(mqtt["update_available"])
+            if paired:
+                self.assertCountEqual([row["id"] for row in view.blueprints("z")], [door, link])
 
     def test_lists_every_catalog_device_with_empty_inventory(self):
         """Supported rows exist even when HA has no matched hardware."""
@@ -52,7 +73,7 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         """Supported retains the full model even when My Devices has no applicable extension."""
         data = validate_catalog_bundle(sample_catalog_bytes())
         valve = next(item for item in data["devices"] if item["id"] == "trv-zbl")
-        valve.update(blueprints=[], dashboard=[])
+        valve.update(blueprints={}, dashboard=[])
         inventory = ([LocalDevice("valve", "Valve", "SONOFF", "Valve", "TRV-ZBL", "mqtt")], 0)
         rows = build_supported_devices(inventory, data, {("zha_quirk", "trv-zbl-quirk")})
         row = next(item for item in rows if item["id"] == "trv-zbl")
@@ -65,7 +86,12 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         """Model detail keeps zha/mqtt labels on dashboard cards."""
         detail = catalog_device_detail(self.data, "trv-zbl")
         self.assertIsNotNone(detail)
-        self.assertTrue(detail["blueprints"])
+        self.assertEqual(detail["blueprints"][0]["integrations"], ["zha"])
+        data = validate_catalog_bundle(sample_catalog_bytes())
+        data["devices"][-1]["blueprints"]["trv_target_temperature_link_tp_wgzba"].append("mqtt")
+        row = next(r for r in build_supported_devices(([], 0), data) if r["id"] == "trv-zbl")
+        self.assertEqual(row["blueprint_count"], 1)
+        self.assertEqual(catalog_device_detail(data, "trv-zbl")["blueprints"][0]["integrations"], ["zha", "mqtt"])
         self.assertTrue(detail["quirks"])
         card = next(item for item in detail["dashboard"] if item["id"] == "trv-schedule-card")
         self.assertEqual(card["integrations"], ["mqtt"])

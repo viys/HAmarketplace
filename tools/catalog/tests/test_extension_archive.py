@@ -7,6 +7,8 @@ from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from jsonschema import ValidationError
+
 from tools.package import package_extensions as pkg
 
 
@@ -125,6 +127,13 @@ class ExtensionArchiveTests(TestCase):
             self.assertEqual(raw, (self.root / "catalog.json").read_bytes())
             self.assertIn(b'\n  "blueprints": {\n', raw)
             doc = json.loads(raw)
+            pkg.validate_package_catalog(doc)
+            preview, _ = pkg.gen.build_from_sources({}, repository="owner/repo")
+            self.assertEqual({d["id"]: d["blueprints"] for d in doc["devices"]},
+                             {d["id"]: d["blueprints"] for d in preview["devices"]})
+            legacy = dict(doc["devices"][0], blueprints=list(doc["devices"][0]["blueprints"]))
+            with self.assertRaises(ValidationError):
+                pkg.validate_package_catalog({**doc, "devices": [legacy, *doc["devices"][1:]]})
             images = [item["image"] for item in doc["devices"] if "image" in item]
             self.assertEqual(images.count("devices/images/swv-zf.png"), 2)
             self.assertEqual(images.count("devices/images/swv-zf2.png"), 5)

@@ -18,6 +18,17 @@ from publication import KINDS, production_devices, publication_plan
 class PublicationTests(TestCase):
     """Exercise mixed actions, including third-party fallback."""
 
+    def test_platform_correction(self):
+        """Only verified retained files can acquire corrected bindings."""
+        old = dict(id="panel", blueprints={"link": ["zha"]})
+        new = dict(id="panel", blueprints={"link": ["zha", "mqtt"]})
+        plan = dict(blueprints={"link": "keep"}, quirks={}, dashboard={})
+        # A source-only change or downgrade cannot expose unreleased features.
+        self.assertEqual(production_devices([old], [new], plan), [old])
+        self.assertEqual(production_devices([old], [new], plan, {"link"}), [new])
+        plan["blueprints"]["link"] = "hold-downgrade"
+        self.assertEqual(production_devices([old], [new], plan, {"link"}), [old])
+
     def test_mixed_actions_and_retry(self):
         """Every resource type uses numeric version ordering and logs its decision."""
         old = {kind: {key: {"version": "1.0.9"} for key in ("same", "up", "down", "gone")} for kind in KINDS}
@@ -57,7 +68,7 @@ class PublicationTests(TestCase):
 
     def test_artwork_changes_without_unlocking_associations(self):
         """Allow a picture to change or disappear while the extension version is held."""
-        old = dict(id="shared", model="X", blueprints=["held"], image="https://example.org/v1.png")
+        old = dict(id="shared", model="X", blueprints={"held": ["zha"]}, image="https://example.org/v1.png")
         new = dict(id="shared", model="X", image="devices/images/v2.png")
         plan = dict(blueprints={"held": "keep"}, quirks={}, dashboard={})
         self.assertEqual(production_devices([old], [new], plan), [dict(old, image=new["image"])])
@@ -66,10 +77,10 @@ class PublicationTests(TestCase):
 
     def test_rename_and_device_conflicts(self):
         """Retire empty devices and reject incompatible changes to shared rules."""
-        old = dict(id="shared", model="X", blueprints=["old"], quirks=["held"])
-        new = dict(id="shared", model="X", blueprints=["new"], quirks=[])
+        old = dict(id="shared", model="X", blueprints={"old": ["zha"]}, quirks=["held"])
+        new = dict(id="shared", model="X", blueprints={"new": ["zha"]}, quirks=[])
         plan = dict(blueprints={"old": "remove", "new": "add"}, quirks={"held": "keep"}, dashboard={})
-        self.assertEqual(production_devices([old], [new], plan), [dict(old, blueprints=["new"])])
+        self.assertEqual(production_devices([old], [new], plan), [dict(old, blueprints={"new": ["zha"]})])
         self.assertEqual(production_devices([dict(old, quirks=[])], [], plan), [])
         with self.assertRaisesRegex(ValueError, "conflicting"):
             production_devices([old], [dict(new, model="Y")], plan)
@@ -77,7 +88,7 @@ class PublicationTests(TestCase):
     def test_legacy_and_blocked_cards_during_blueprint_upgrade(self):
         """A card outage must not prevent a separate upgrade or restore a blocked URL."""
         base = "https://owner.github.io/repo"
-        devices = [dict(id="demo", manufacturer="SONOFF", model="Demo", quirks=[], blueprints=["demo"],
+        devices = [dict(id="demo", manufacturer="SONOFF", model="Demo", quirks=[], blueprints={"demo": ["zha"]},
                         dashboard=["card"], match_rules=[dict(id="zha-demo", integration="zha",
                         predicates=dict(manufacturer="SONOFF", model="Demo"))])]
         old_bp = dict(version="1.0.0", import_url=base + "/blueprints/automation/sonoff/demo.yaml")

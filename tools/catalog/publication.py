@@ -54,7 +54,7 @@ def publication_plan(previous: dict, declared: dict) -> dict:
     return plan
 
 
-def production_devices(previous: list, current: list, plan: dict) -> list:
+def production_devices(previous: list, current: list, plan: dict, verified: set[str] | None = None) -> list:
     """Keep live associations for held resources and apply only admitted changes."""
     live = {device["id"]: device for device in previous}
     sources = {device["id"]: device for device in current}
@@ -76,7 +76,18 @@ def production_devices(previous: list, current: list, plan: dict) -> list:
             refs = [item for item in old.get(kind, []) if item in incoming or
                     plan[kind][item] in ("keep", "hold-downgrade", "hold-unresolved", "disable")]
             refs.extend(item for item in incoming if item not in refs)
-            if refs or kind in device:
+            if kind == "blueprints":
+                # Only byte-identical retained assets may receive metadata corrections.
+                bindings = {}
+                for item in refs:
+                    use_source = item in incoming or (
+                        verified and item in verified and item in new.get(kind, {})
+                        and plan[kind][item] == "keep"
+                        and all(old.get(k) == new.get(k) for k in ("manufacturer", "model", "match_rules"))
+                    )
+                    bindings[item] = (new if use_source else old)[kind][item]
+                device[kind] = bindings
+            elif refs or kind in device:
                 device[kind] = refs
         if any(device.get(kind) for kind in KINDS):
             result.append(device)

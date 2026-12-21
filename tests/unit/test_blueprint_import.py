@@ -129,7 +129,7 @@ class FixtureRegistry:
         )
         self.catalog = SimpleNamespace(data={
             "marker": marker,
-            "devices": [{"id": "tp-wgzba", "blueprints": [EXTENSION]}],
+            "devices": [{"id": "tp-wgzba", "blueprints": {EXTENSION: ["zha"]}}],
             "blueprints": {EXTENSION: {"import_url": url, "version": "1.0.0"}},
             "dashboard": [],
         })
@@ -229,6 +229,13 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(status["imported"])
         self.assertEqual(status["path"], relative)
         self.assertEqual(status["installed_version"], "1.0.0")
+        # A metadata correction cannot change the native installation or request an update.
+        self.registry.catalog.data["devices"][0]["blueprints"][EXTENSION] = ["mqtt"]
+        corrected = await self.hub.async_status(OWNER, EXTENSION)
+        self.assertTrue(corrected["imported"])
+        self.assertEqual(corrected["path"], relative)
+        self.assertFalse(corrected["update_available"])
+        self.assertEqual(target.read_text(encoding="utf-8"), RAW)
 
     async def test_fork_import_preserves_the_official_install_record(self):
         """Keep distinct native Blueprint ownership under official and fork owners."""

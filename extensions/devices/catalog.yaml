@@ -5,7 +5,7 @@ snzb-02dr2:
   - zha
   - mqtt
   blueprints:
-  - remote_source_link_snzb02dr2
+    remote_source_link_snzb02dr2: [zha, mqtt]
   quirks:
   - snzb-02dr2-quirk
 
@@ -114,9 +114,9 @@ tp-wgzba:
   - zha
   - mqtt
   blueprints:
-  - door_window_link_tp_wgzba
-  - trv_target_temperature_link_tp_wgzba
-  - remote_temperature_average_link_sonoff_thermostatic
+    door_window_link_tp_wgzba: [zha]
+    trv_target_temperature_link_tp_wgzba: [zha, mqtt]
+    remote_temperature_average_link_sonoff_thermostatic: [zha, mqtt]
   quirks:
   - tp-wgzba-quirk
 
@@ -127,8 +127,8 @@ trv-zbl:
   - zha
   - mqtt
   blueprints:
-  - trv_target_temperature_link_tp_wgzba
-  - remote_temperature_average_link_sonoff_thermostatic
+    trv_target_temperature_link_tp_wgzba: [zha]
+    remote_temperature_average_link_sonoff_thermostatic: [zha, mqtt]
   quirks:
   - trv-zbl-quirk
   dashboard:
@@ -141,8 +141,8 @@ trv-zbt:
   - zha
   - mqtt
   blueprints:
-  - trv_target_temperature_link_tp_wgzba
-  - remote_temperature_average_link_sonoff_thermostatic
+    trv_target_temperature_link_tp_wgzba: [zha]
+    remote_temperature_average_link_sonoff_thermostatic: [zha, mqtt]
   quirks:
   - trv-zbt-quirk
 
@@ -153,5 +153,5 @@ trvzb:
   - zha
   - mqtt
   blueprints:
-  - trv_target_temperature_link_tp_wgzba
-  - remote_temperature_average_link_sonoff_thermostatic
+    trv_target_temperature_link_tp_wgzba: [zha]
+    remote_temperature_average_link_sonoff_thermostatic: [zha, mqtt]

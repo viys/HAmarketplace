@@ -1018,6 +1018,7 @@ test("Supported groups extensions in English and adapts to the space left by the
             case "sonoff_device_hub/get_catalog_device": return {
               ...model, dashboard: [card], quirks: [{ id: "valve", quirk_path: "valve" }],
               blueprints: ["link", "schedule"].map((id) => ({
+                integrations: id === "link" ? ["zha", "mqtt"] : ["zha"],
                 id, name: id + "X".repeat(90), test_only: false, source_path: id + ".yaml",
               })),
             };
@@ -1054,6 +1055,7 @@ test("Supported groups extensions in English and adapts to the space left by the
     assert.equal(await groups.locator(".blueprint-guide").count(), 1);
     assert.equal(await groups.getByText("1.0.0 → 1.0.1").count(), 2);
     assert.equal(await groups.getByText("Zigbee2MQTT").count(), 1);
+    assert.deepEqual(await groups.locator(".entries .card-meta .muted").allTextContents(), ["ZHA · Z2M", "ZHA"]);
     assert.equal(await groups.getByText("v1.0.0", { exact: true }).count(), 0);
     for (const [viewport, width, split] of [[1440, 1440, true], [1200, 790, false], [1200, 560, false],
       [768, 768, false], [390, 390, false], [320, 320, false]]) {

@@ -38,7 +38,7 @@ tools/dashboard/run_coverage.mjs
 tools/package/package_local.py
 ```
 
-设备的 `blueprints`、`quirks` 和 `dashboard` 列表使用稳定 ID。卡片声明 `integrations`。Zigbee2MQTT 匹配 `model_id`。ZHA 匹配 `model`。
+设备的 `blueprints` 映射及 `quirks` 和 `dashboard` 列表使用稳定 ID。卡片声明 `integrations`。Zigbee2MQTT 匹配 `model_id`。ZHA 匹配 `model`。
 
 我的设备列表、Supported 网格、设备详情页和型号详情页使用设备可选字段 `image: images/<name>.png`。多个型号可共用同一路径，换图时使用新文件名。正式环境托管 `devices/images/<name>.png`，预览环境链接到 master 的原始文件，Local ZIP 只包含被引用的图片。Hub 按来源和 URL 私有缓存，换图不需要提升扩展版本。
 
@@ -53,7 +53,11 @@ tools/package/package_local.py
 
 ## 蓝图
 
-自动化 YAML 放在 `extensions/blueprints/automation/sonoff/`。去掉 `.yaml` 的文件名就是蓝图 ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，蓝图变更时更新版本。把 ID 加入每个适用设备的 `blueprints` 列表。每个文件名在 `extensions/blueprints/tests/` 下保留一个专用测试。
+同版本例外规则仅适用于已有蓝图关联。制品内容一致时允许修正平台标注，逻辑变更须提升蓝图版本。
+
+目录生成和 CI 会检查设备选择器及分组输入。明确排除已声明平台时构建失败。看到候选平台或无法确定平台的警告时，请按输入路径核对选择器和实际动作。警告不会自动添加平台。
+
+自动化 YAML 放在 `extensions/blueprints/automation/sonoff/`。去掉 `.yaml` 的文件名就是蓝图 ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，蓝图变更时更新版本。在 `extensions/devices/catalog.yaml` 中按设备填写 `blueprints` 映射，显式列出支持的平台。例如 TP-WGZBA 填写 `trv_target_temperature_link_tp_wgzba: [zha, mqtt]`，TRV-ZBL 填写 `trv_target_temperature_link_tp_wgzba: [zha]`。无蓝图时可省略该映射。每个文件名在 `extensions/blueprints/tests/` 下保留一个专用测试。
 
 面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。正式导入地址是固定的 Pages 路径。预览导入地址是本仓库的 `master` blob 链接，不带 commit SHA。Home Assistant 更新蓝图时会再次获取这个已保存的地址。
 
@@ -87,7 +91,7 @@ python -B -m unittest discover -s tools/catalog/tests
 
 主线 CI 通过后，预览站更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接。预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
 
-新资源合并前先在 GitLab 个人分支验证。master CI 通过后，预览跟随主线，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。第三方卡片按本次运行查到的有效上游 Release 升版，网络异常或历史标签无法比较时保留原条目。空条目可在获取有效版本后恢复。若 `blocked_tags` 禁用了线上标签，且没有可用的升级版本，清空该卡片的版本和下载地址，保留设备关联。各项结果见发布日志。
+新资源合并前先在 GitLab 个人分支验证。master CI 通过后，预览跟随主线，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。已有蓝图关联在同版本且源文件与发布文件一致时允许修正平台标注。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。第三方卡片按本次运行查到的有效上游 Release 升版，网络异常或历史标签无法比较时保留原条目。空条目可在获取有效版本后恢复。若 `blocked_tags` 禁用了线上标签，且没有可用的升级版本，清空该卡片的版本和下载地址，保留设备关联。各项结果见发布日志。
 
 ## 面板
 

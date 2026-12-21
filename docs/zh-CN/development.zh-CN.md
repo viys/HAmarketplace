@@ -89,7 +89,9 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 
 正式站点和预览站点的地址不同，版本号留在目录条目中，不写进路径。生产站把选中的文件复制到 `catalog.json` 旁边：`blueprints/automation/sonoff/<id>.yaml`、`dashboard/sonoff/<file>.js`、`quirks/<id>/quirk.py`。Home Assistant 更新蓝图时会再次获取导入时保存的地址，所以正式地址保持不变。Hub 根据该目录条目定位已安装副本：GitHub 地址是 `blueprints/automation/<所有者>/<id>.yaml`，其他地址，包括 GitHub Pages，是 `blueprints/automation/<主机名>/<id>.yaml`。主线 CI 通过后，预览站更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接，预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件，预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。第三方 Dashboard 卡片仍使用各自的 GitHub Release 地址。
 
-新资源合并前先在 GitLab 个人分支验证。master CI 通过后，预览跟随主线，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。第三方卡片按本次运行查到的有效上游 Release 升版，网络异常或历史标签无法比较时保留原条目。空条目可在获取有效版本后恢复。若 `blocked_tags` 禁用了线上标签，且没有可用的升级版本，清空该卡片的版本和下载地址，保留设备关联。各项结果见发布日志。
+新资源合并前先在 GitLab 个人分支验证。master CI 通过后，预览跟随主线，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。已有蓝图关联在同版本且源文件与发布文件一致时允许修正平台标注。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。第三方卡片按本次运行查到的有效上游 Release 升版，网络异常或历史标签无法比较时保留原条目。空条目可在获取有效版本后恢复。若 `blocked_tags` 禁用了线上标签，且没有可用的升级版本，清空该卡片的版本和下载地址，保留设备关联。各项结果见发布日志。
+
+首次切换前备份生产与预览的完整 Pages 目录、摘要及对应 Hub 构建。验证预览并重建本地 ZIP，协调发布 Hub 和目录后刷新缓存。旧客户端和数组格式的 ZIP 与新协议不兼容。生产仅为已知型号且文件与线上一致的旧关联转换平台。遇到未知关联先核实清单，文件不同则先恢复发布版 YAML。失败时成套恢复站点快照和配套 Hub。迁移后常规回退使用映射格式快照。
 
 蓝图覆盖率、Dashboard 覆盖率和 Catalog 测试从仓库根目录运行，命令见[贡献指南](CONTRIBUTING.zh-CN.md)。
 

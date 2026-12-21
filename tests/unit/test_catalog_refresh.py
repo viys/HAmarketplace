@@ -32,7 +32,7 @@ DEVICE = {
         {"id": "tp-zha", "integration": "zha", "predicates": {"manufacturer": "SONOFF", "model": "TP-WGZBA"}},
         {"id": "tp-mqtt", "integration": "mqtt", "predicates": {"manufacturer": "SONOFF", "model_id": "TP-WGZBA"}},
     ],
-    "blueprints": ["door_window_link_tp_wgzba"],
+    "blueprints": {"door_window_link_tp_wgzba": ["zha"]},
     "quirks": ["tp-wgzba-quirk"],
 }
 
@@ -67,7 +67,7 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
             "devices": [{
                 "id": DEVICE["id"], "manufacturer": DEVICE["manufacturer"], "model": DEVICE["model"],
                 "match_rules": DEVICE["match_rules"],
-                "blueprints": ["door_window_link_tp_wgzba"], "quirks": ["tp-wgzba-quirk"],
+                "blueprints": {"door_window_link_tp_wgzba": ["zha"]}, "quirks": ["tp-wgzba-quirk"],
             }],
             "blueprints": {"door_window_link_tp_wgzba": {
                 "version": version,
@@ -84,6 +84,26 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
                 ),
             }},
         }).encode()
+
+    async def test_reload_after_array_cache(self):
+        """Discard obsolete device arrays and fetch the mapping without a stale ETag."""
+        registry = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
+        self.fetch.return_value = Response(200, '"current"', self.catalog())
+        await registry.async_refresh()
+        # Preserve a realistic envelope while simulating the previous wire shape.
+        cache = json.loads(registry.path.read_bytes())
+        raw = json.loads(cache["wire"])
+        raw["devices"][0]["blueprints"] = ["door_window_link_tp_wgzba"]
+        cache["wire"] = json.dumps(raw)
+        registry.path.write_text(json.dumps(cache), encoding="utf-8")
+        reboot = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
+        await reboot.async_load()
+        self.assertIsNone(reboot.catalog)
+        self.assertFalse(reboot.path.exists())
+        self.fetch.reset_mock()
+        self.assertEqual((await reboot.async_refresh())["outcome"], "updated")
+        self.fetch.assert_awaited_once_with(None)
+        self.assertEqual(reboot.catalog.raw, self.catalog())
 
     async def test_official_uses_one_request_per_refresh(self):
         """Cache valid bytes, replace a changed catalog, and reject an invalid body."""

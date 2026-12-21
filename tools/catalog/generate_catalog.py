@@ -47,7 +47,80 @@ def blueprint_input(loader: yaml.SafeLoader, node: yaml.Node) -> str:
 BlueprintLoader.add_constructor("!input", blueprint_input)
 
 
-def blueprint_version(relative: str) -> tuple[str, str]:
+def check_blueprint_inputs(key: str, inputs: dict, devices: list[dict]) -> None:
+    """Compare explicit selector evidence with the author's per-model bindings."""
+    # Keep paths for diagnostics, including inputs nested in sections.
+    pending = [("blueprint.input", inputs)]
+    filters = []
+    visited = set()
+    while pending:
+        prefix, group = pending.pop()
+        if not isinstance(group, dict) or id(group) in visited:
+            continue
+        visited.add(id(group))
+        for name, field in group.items():
+            if not isinstance(field, dict):
+                continue
+            path = f"{prefix}.{name}"
+            if "input" in field:
+                pending.append((path, field["input"]))
+            selector = field.get("selector") or {}
+            if not isinstance(selector, dict) or "device" not in selector:
+                continue
+            device = selector["device"]
+            value = device.get("filter") if isinstance(device, dict) else None
+            for condition in (value if isinstance(value, list) else [value]):
+                filters.append((path, condition if isinstance(condition, dict) else {}))
+
+    for item in devices:
+        declared = set(item["blueprints"].get(key, ()))
+        evidence = {}
+        uncertain = {}
+        for path, condition in filters:
+            platform = condition.get("integration")
+            # A model-only input for another device cannot make this model's other platform ambiguous.
+            if not platform:
+                identities = {(field, condition[field]) for field in ("model", "model_id")
+                              if isinstance(condition.get(field), str) and condition[field] and "{" not in condition[field]}
+                if identities and not any(rule["predicates"].get(field) == value
+                                          for rule in item["match_rules"] for field, value in identities):
+                    continue
+            for rule in item["match_rules"]:
+                kind = rule["integration"]
+                if isinstance(platform, str) and platform and "{" not in platform and platform != kind:
+                    continue
+                # A concrete mismatch excludes this rule even when another field is unknown.
+                incomplete = platform != kind
+                for field, expected in rule["predicates"].items():
+                    if field == "manufacturer" and field not in condition:
+                        continue
+                    value = condition.get(field)
+                    if not isinstance(value, str) or not value or "{" in value:
+                        incomplete = True
+                    elif value != expected:
+                        break
+                else:
+                    if incomplete:
+                        uncertain.setdefault(kind, set()).add(path)
+                    else:
+                        evidence[kind] = path
+        label = f"{key}/{item['id']}"
+        for kind in sorted(evidence.keys() - declared):
+            print(f"WARNING: {label} {evidence[kind]} candidate {kind}", file=sys.stderr)
+        if not declared:
+            continue
+        # One matching alternative suffices. An ambiguous input only affects its possible platforms.
+        missing = declared - evidence.keys()
+        excluded = missing - uncertain.keys()
+        if evidence and excluded:
+            raise ValueError(f"{label} {sorted(set(evidence.values()))} excludes {sorted(excluded)}")
+        if missing:
+            paths = {path for kind in missing for path in uncertain.get(kind, ())}
+            locations = ", ".join(sorted(paths)) or "blueprint.input"
+            print(f"WARNING: {label} {locations} uncertain integration", file=sys.stderr)
+
+
+def blueprint_version(relative: str, devices: list[dict]) -> tuple[str, str]:
     """Read the version line in a Blueprint description and check its metadata."""
     path = BLUEPRINTS_ROOT / relative
     document = yaml.load(path.read_text(encoding="utf-8"), Loader=BlueprintLoader)
@@ -57,6 +130,7 @@ def blueprint_version(relative: str) -> tuple[str, str]:
     matches = _DESCRIPTION_VERSION.findall(description) if isinstance(description, str) else []
     if len(matches) != 1:
         raise ValueError(f"{path}: expected one version: X.Y.Z line in blueprint.description")
+    check_blueprint_inputs(path.stem, document["blueprint"].get("input", {}), devices)
     return path.stem, matches[0]
 
 
@@ -119,7 +193,17 @@ def load_devices(path: Path) -> list[dict]:
                 }
                 for kind in integrations
             ]
-        devices.append({"id": device_id, "manufacturer": "SONOFF", "blueprints": [], "quirks": [], **source})
+        bindings = source.setdefault("blueprints", {})
+        if not isinstance(bindings, dict):
+            raise ValueError(f"{path}: {device_id} blueprints must be a mapping")
+        allowed = {rule["integration"] for rule in source["match_rules"]}
+        for key, platforms in bindings.items():
+            if (not isinstance(platforms, list) or not platforms
+                    or any(p not in ("zha", "mqtt") or p not in allowed for p in platforms)
+                    or len(set(platforms)) != len(platforms)):
+                raise ValueError(f"{path}: {device_id}/{key} invalid platforms {platforms}")
+            bindings[key] = [p for p in ("zha", "mqtt") if p in platforms]
+        devices.append({"id": device_id, "manufacturer": "SONOFF", "quirks": [], **source})
     return devices
 
 
@@ -148,7 +232,7 @@ def build_catalog(
     ids = {blueprint_id for device in devices for blueprint_id in device["blueprints"]}
     for blueprint_id in sorted(ids):
         relative = blueprint_relative(blueprint_id)
-        stem, version = blueprint_version(relative)
+        stem, version = blueprint_version(relative, devices)
         if stem != blueprint_id or stem in blueprints:
             raise ValueError(f"duplicate blueprint ID: {stem}")
         blueprints[stem] = {"path": relative, "version": version}
@@ -180,6 +264,37 @@ def read_baseline(path: Path | None, url: str | None, initialize: bool) -> tuple
     # Do not revalidate ids or URLs: a schema 1 file may predate today's quirk id grammar.
     legacy_revision = isinstance(baseline, dict) and baseline.pop("revision", None) is not None
     return baseline, legacy_revision
+
+
+def migrate_blueprint_bindings(previous: dict, live: dict) -> dict:
+    """Convert the original Pages baseline without changing its rollback snapshot."""
+    devices = previous["devices"]
+    if not any(isinstance(item["blueprints"], list) for item in devices):
+        return previous
+    # Never infer legacy platforms from match rules or from unpublished logic.
+    sources = {item["id"]: item for item in load_devices(REPO_ROOT / "devices/catalog.yaml")}
+    migrated = []
+    for device in devices:
+        ids = device["blueprints"]
+        source = sources.get(device["id"])
+        if not isinstance(ids, list) or len(ids) != len(set(ids)):
+            raise ValueError("invalid legacy blueprint references")
+        if ids and source:
+            # A stable ID alone does not prove that the same physical devices will match.
+            for field in ("manufacturer", "model", "match_rules"):
+                if source[field] != device.get(field):
+                    raise ValueError(f"legacy device {device['id']} conflicting {field}: "
+                                     f"published={device.get(field)!r}, source={source[field]!r}")
+        bindings = {}
+        for key in ids:
+            if not source or key not in source["blueprints"] or key not in previous["blueprints"]:
+                raise ValueError(f"unverified legacy binding {device['id']}/{key}")
+            path = "blueprints/" + blueprint_relative(key)
+            if (REPO_ROOT / path).read_bytes().replace(b"\r\n", b"\n") != live.get(path):
+                raise ValueError(f"unverified legacy blueprint file {key}")
+            bindings[key] = source["blueprints"][key]
+        migrated.append({**device, "blueprints": bindings})
+    return {**previous, "devices": migrated}
 
 
 def write_catalog(path: Path, document: dict, *, indent: int | None = None) -> None:
@@ -317,7 +432,16 @@ def build_from_sources(
     quirks, blobs, dashboard = {}, {}, {}
     if live is not None:
         plan = publication_plan(previous, {**base, "dashboard": cards})
-        base["devices"] = production_devices(previous.get("devices", []), devices, plan)
+        verified = set()
+        for key, action in plan["blueprints"].items():
+            if action != "keep":
+                continue
+            relative = "blueprints/" + base["blueprints"][key]["path"]
+            if (REPO_ROOT / relative).read_bytes().replace(b"\r\n", b"\n") == live.get(relative):
+                verified.add(key)
+            else:
+                print(f"WARNING: {key} differs from production, retaining platform bindings", file=sys.stderr)
+        base["devices"] = production_devices(previous.get("devices", []), devices, plan, verified)
         # Remove retained items from the work lists before fetching any new pins.
         for kind, pending, target in (("blueprints", base["blueprints"], base["blueprints"]),
                                       ("quirks", pins, quirks), ("dashboard", cards, dashboard)):
@@ -509,6 +633,9 @@ def main() -> int:
             previous = json.loads(live.get("catalog.json", b"{}"), object_pairs_hook=unique_json_object)
             legacy_revision = False
             if live:
+                original = previous
+                previous = migrate_blueprint_bindings(original, live)
+                legacy_revision = previous is not original
                 validate_catalog(previous)
                 previous_digest = json.loads(live["resource-digests.json"], object_pairs_hook=unique_json_object)
                 if previous_digest != current_digests(previous, live, pages_base):
@@ -535,6 +662,9 @@ def main() -> int:
         if live is not None:
             digests = current_digests(catalog, blobs, pages_base)
             reject_version_reuse(previous_digest, digests)
+        if live and legacy_revision:
+            # Pages compares the unmodified live JSON under the deployment lock.
+            previous = original
         content_changed = catalog_content(catalog) != catalog_content(previous)
         if not args.rollback:
             if not url or content_changed:

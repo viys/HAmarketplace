@@ -29,7 +29,7 @@ async def async_setup(hass, config):
         "id": "swv-zf2", "manufacturer": "SONOFF", "model": "SWV-ZF2",
         "match_rules": [{"id": "zha-swv-zf2", "integration": "zha",
                          "predicates": {"manufacturer": "SONOFF", "model": "SWV-ZF2"}}],
-        "blueprints": [], "quirks": [], "dashboard": ["swv-schedule"],
+        "blueprints": {}, "quirks": [], "dashboard": ["swv-schedule"],
     }
     major = int(card["version"].split(".")[0])
 

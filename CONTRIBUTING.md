@@ -8,7 +8,7 @@ Include the extension definition, device references, and relevant tests in the s
 
 1. Add a stable device ID to [`extensions/devices/catalog.yaml`](extensions/devices/catalog.yaml) and set `model` and `integrations`.
 2. Check the device identifiers recorded in Home Assistant. The default rules match the `SONOFF` manufacturer. ZHA uses `model`, and Zigbee2MQTT uses `model_id` under the `mqtt` integration. For exceptions, define `match_rules` according to the shared schema.
-3. Reference existing extension IDs in the device's `blueprints`, `quirks`, or `dashboard` list. A device entry can omit extension references when you are only adding a model.
+3. Reference existing extension IDs in the device's `blueprints` mapping or the `quirks` and `dashboard` lists. A device entry can omit extension references when you are only adding a model.
 4. If user-facing compatibility changes, describe the affected models, integrations, and verified prerequisites in the pull request.
 
 ### Optional product artwork
@@ -21,7 +21,7 @@ The initial artwork comes from Zigbee2MQTT at `https://www.zigbee2mqtt.io/images
 
 1. Put the automation YAML in [`extensions/blueprints/automation/sonoff/`](extensions/blueprints/automation/sonoff). Use the filename without `.yaml` as the Blueprint ID. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update the version when the Blueprint changes.
 2. Describe the roles and required devices or entities in the YAML, and declare the minimum Home Assistant version.
-3. Add the ID to each applicable device's `blueprints` list. Add or update the matching `test_<filename>.py` in [`extensions/blueprints/tests/`](extensions/blueprints/tests). Cover supported integrations, input validation, and any state transitions or timing affected by the change.
+3. Map the ID to the supported integrations for each device under `blueprints`. For example, use `trv_target_temperature_link_tp_wgzba: [zha, mqtt]` for TP-WGZBA and `trv_target_temperature_link_tp_wgzba: [zha]` for TRV-ZBL. Check selector warnings against the actual automation. Add or update the matching `test_<filename>.py` in [`extensions/blueprints/tests/`](extensions/blueprints/tests). Cover supported integrations, input validation, and any state transitions or timing affected by the change.
 
 Production publishes each Blueprint to one fixed Pages address and does not put the version in that address. Home Assistant fetches the stored address again when updating. Same-version edits leave the production YAML unchanged.
 

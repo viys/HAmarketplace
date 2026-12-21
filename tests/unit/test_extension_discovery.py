@@ -64,11 +64,27 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         return {"device_id": device["id"], "discovery_token": device["discovery_token"],
                 "extensions": device["new_extensions"]}
 
+    async def test_new_platform_only(self):
+        """Announce a new platform without notifying existing ZHA users again."""
+        await self.activate(self.full)
+        key = "trv_target_temperature_link_tp_wgzba"
+        # The same valve already has an MQTT card, so it stays visible.
+        changed = deepcopy(self.full)
+        changed["devices"][-1]["blueprints"][key].append("mqtt")
+        await self.activate(changed)
+        self.assertEqual(self.additions(), {"c": {key}})
+        view = self.view()
+        self.assertTrue(await self.discovery.async_seen(view, "admin", self.receipt(view.devices[-1])))
+        await self.activate(changed)
+        self.assertEqual(self.additions(), {})
+
     async def test_quirk_only_changes_zha_counts_updates_and_new(self):
         """A shared Blueprint stays available on both integrations when a Quirk is added."""
-        await self.activate(self.initial)
         changed = deepcopy(self.full)
         changed["devices"][-1]["dashboard"] = []
+        for doc in (self.initial, changed):
+            doc["devices"][-1]["blueprints"]["trv_target_temperature_link_tp_wgzba"] = ["zha", "mqtt"]
+        await self.activate(self.initial)
         await self.activate(changed)
         updates = {("zha_quirk", "trv-zbl-quirk")}
         view = build_view((self.inventory, 0), changed, "0.4.8", updates)
@@ -92,7 +108,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         """A Quirk alone cannot list an MQTT device or mask its first compatible card."""
         changed = deepcopy(self.full)
         valve = changed["devices"][-1]
-        valve["blueprints"] = []
+        valve["blueprints"] = {}
         valve["dashboard"] = []
         await self.activate(changed)
         self.assertEqual([row["id"] for row in self.view().devices], ["a", "b"])
@@ -120,12 +136,12 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.activate(self.full)
         self.assertEqual(self.additions(), {"c": {"trv-schedule-card"}})
         self.assertEqual(self.additions("other"), expected)
-        self.assertTrue(all(row["update_available"] for row in self.view().devices))
+        self.assertEqual([row["id"] for row in self.view().devices if row["update_available"]], ["a", "b"])
 
     async def test_only_committed_refreshes_advance_discovery(self):
         """Exercise the runtime hook with rejected, identical, changed and cached responses."""
         changed = sample_catalog()
-        changed["devices"][-1]["blueprints"].append("door_window_link_tp_wgzba")
+        changed["devices"][-1]["blueprints"]["door_window_link_tp_wgzba"] = ["zha", "mqtt"]
         fetch = AsyncMock(side_effect=[
             Response(200, body=sample_catalog_bytes()), Response(200, body=b"{}"),
             Response(200, body=json.dumps(changed).encode()), Response(304), Response(503),
@@ -164,7 +180,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.activate(self.full, "package", "package:first")
         self.assertEqual(len(self.additions()), 3)
         newer = deepcopy(self.full)
-        newer["devices"][-1]["blueprints"].append("door_window_link_tp_wgzba")
+        newer["devices"][-1]["blueprints"]["door_window_link_tp_wgzba"] = ["zha", "mqtt"]
         await self.activate(newer, "package", "package:second")
         self.assertEqual(self.additions()["c"], {"trv-schedule-card", "door_window_link_tp_wgzba"})
         await self.activate(self.initial, "local", "pasted")
@@ -176,7 +192,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.activate(self.initial)
         await self.activate(self.full)
         old = self.receipt(self.view().devices[0])
-        self.full["devices"][-1]["blueprints"].append("door_window_link_tp_wgzba")
+        self.full["devices"][-1]["blueprints"]["door_window_link_tp_wgzba"] = ["zha", "mqtt"]
         await self.activate(self.full)
         view = self.view()
         self.assertFalse(await self.discovery.async_seen(view, "admin", old))

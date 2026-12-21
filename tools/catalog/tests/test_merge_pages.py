@@ -329,6 +329,25 @@ class MergePagesTests(TestCase):
 class ProductionSiteTests(TestCase):
     """Rehearse a full publication against isolated on-disk Pages prefixes."""
 
+    def test_legacy_binding_identity(self):
+        """Reject stale identity rules before copying platforms to an old device."""
+        source = next(d for d in generator.load_devices(generator.REPO_ROOT / "devices/catalog.yaml")
+                      if d["id"] == "tp-wgzba")
+        key = "trv_target_temperature_link_tp_wgzba"
+        path = "blueprints/" + generator.blueprint_relative(key)
+        live = {path: (generator.REPO_ROOT / path).read_bytes().replace(b"\r\n", b"\n")}
+        # Keep the ID and file stable while changing one part of the legacy identity.
+        zha, mqtt = source["match_rules"]
+        other = dict(mqtt, predicates=dict(mqtt["predicates"], model_id="OTHER-MODEL"))
+        for field, value in (("manufacturer", "OTHER"), ("model", "OTHER"),
+                             ("match_rules", [zha, other]), ("match_rules", [zha])):
+            legacy = dict(source, blueprints=[key])
+            legacy[field] = value
+            previous = {"devices": [legacy], "blueprints": {key: {}}}
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, f"tp-wgzba.*{field}"):
+                generator.migrate_blueprint_bindings(previous, live)
+            self.assertEqual(legacy["blueprints"], [key])
+
     def test_selective_publish_and_recovery(self):
         """Publish, verify, retry and restore using real schema and file checks."""
         with TemporaryDirectory() as folder:
@@ -345,7 +364,7 @@ class ProductionSiteTests(TestCase):
             devices = sources / "devices/catalog.yaml"
             pins = sources / "quirks/catalog.yaml"
             cards = sources / "dashboard/catalog.yaml"
-            devices.write_text("demo: {model: DEMO, blueprints: [demo], quirks: [demo], dashboard: [demo]}")
+            devices.write_text("demo: {model: DEMO, integrations: [zha, mqtt], blueprints: {demo: [zha]}, quirks: [demo], dashboard: [demo]}")
             pins.write_text("demo: {version: 1.0.0}")
             cards.write_text("upstream: {}\nsonoff: {demo: {version: 1.0.0, title: Demo, integrations: [zha]}}")
             (sources / blueprint).write_text('blueprint: {description: "version: 1.0.0"}')
@@ -387,10 +406,41 @@ class ProductionSiteTests(TestCase):
                 self.assertEqual((root / "one/preview/catalog.json").read_bytes(), preview)
                 site = root / "one"
                 original = {p.relative_to(site): p.read_bytes() for p in site.rglob("*") if p.is_file()}
+                # Rehearse the legacy cutover and rollback against a complete Pages tree.
+                legacy = json.loads((site / "catalog.json").read_bytes())
+                legacy["devices"][0]["blueprints"] = ["missing"]
+                (site / "catalog.json").write_text(json.dumps(legacy))
+                self.assertEqual(build("unknown"), 1)
+                legacy["devices"][0]["blueprints"] = ["demo"]
+                (site / "catalog.json").write_text(json.dumps(legacy))
+                self.assertEqual(build("migration"), 0)
+                migrated = root / "migration"
+                self.assertEqual(json.loads((migrated / "catalog.previous.json").read_bytes()), legacy)
+                self.assertEqual(json.loads((migrated / "catalog.json").read_bytes())["blueprints"],
+                                 legacy["blueprints"])
+                self.assertEqual((migrated / "resource-digests.json").read_bytes(),
+                                 original[Path("resource-digests.json")])
+                merge(update="production", source=migrated, destination=root / "cutover", **urls)
+                site = root / "cutover"
+                rollback(update="production", source=migrated, destination=root / "legacy", **urls)
+                self.assertEqual(json.loads((root / "legacy/catalog.json").read_bytes()), legacy)
+                site = root / "one"
+                (site / "catalog.json").write_bytes(original[Path("catalog.json")])
+                # Only a verified metadata change can alter the same published version.
+                devices.write_text(devices.read_text().replace("demo: [zha]", "demo: [zha, mqtt]"))
+                self.assertEqual(build("corrected"), 0)
+                corrected = json.loads((root / "corrected/catalog.json").read_bytes())
+                self.assertEqual(corrected["devices"][0]["blueprints"], {"demo": ["zha", "mqtt"]})
+                self.assertEqual((root / "corrected/changed.txt").read_text().strip(), "true")
+                self.assertEqual((root / "corrected/resource-digests.json").read_bytes(),
+                                 original[Path("resource-digests.json")])
+                (sources / blueprint).write_text('blueprint: {description: "version: 1.0.0"}\n# edit')
+                self.assertEqual(build("held"), 0)
+                self.assertEqual((root / "held/changed.txt").read_text().strip(), "false")
                 # Upgrade the blueprint, retain a changed pin and retire the card.
                 (sources / blueprint).write_text('blueprint: {description: "version: 1.0.1"}')
                 pins.write_text("demo: {version: 1.0.0, branch: changed}")
-                devices.write_text("demo: {model: DEMO, blueprints: [demo], quirks: [demo]}")
+                devices.write_text("demo: {model: DEMO, integrations: [zha, mqtt], blueprints: {demo: [zha]}, quirks: [demo]}")
                 cards.write_text("upstream: {}\nsonoff: {}")
                 self.assertEqual(build("mixed"), 0)
                 resolve.assert_called_once()

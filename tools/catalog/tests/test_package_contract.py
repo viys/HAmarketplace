@@ -22,6 +22,21 @@ class PackageContractTest(TestCase):
         # Local generation does not need GitHub credentials.
         self.doc, _ = build_from_sources({}, repository="owner/repo", ref="master")
 
+    def test_device_bindings(self):
+        """Reject ambiguous or invalid bindings in the shared contract."""
+        device = self.doc["devices"][0]
+        key = next(iter(device["blueprints"]))
+        # A custom match rule may expose fewer integrations than the model.
+        device["match_rules"] = [device["match_rules"][0]]
+        for bad in ([key], {"missing": ["zha"]}, {key: []}, {key: ["zha", "zha"]},
+                    {key: ["z2m"]}, {key: ["mqtt"]}):
+            device["blueprints"] = bad
+            with self.subTest(bad=bad), self.assertRaises((ValueError, ValidationError)):
+                validate_catalog(self.doc)
+        from catalog_sources import unique_json_object
+        with self.assertRaises(ValueError):
+            json.loads('{"link":["zha"],"link":["mqtt"]}', object_pairs_hook=unique_json_object)
+
     def test_paths(self):
         """Accept exact member names and reject URLs and traversal."""
         # Resolve the optional upstream releases for this fixture.

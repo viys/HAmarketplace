@@ -115,6 +115,10 @@ def _validate_catalog(document: dict, *, package: bool = False) -> dict:
         datetime.strptime(document["built_at"], "%Y-%m-%dT%H:%M:%SZ")
     devices = document["devices"]
     for device in devices:
+        integrations = {rule["integration"] for rule in device["match_rules"]}
+        for key, platforms in device["blueprints"].items():
+            if not integrations.issuperset(platforms):
+                raise ValueError(f"{device['id']}/{key}: unsupported blueprint integration")
         if "image" not in device:
             continue
         image = device["image"]

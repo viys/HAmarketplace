@@ -22,8 +22,8 @@ def _bindings(data: dict, include_cards: bool) -> tuple[set[str], set[str]]:
     for device in data["devices"]:
         model = device["id"]
         integrations = {rule["integration"] for rule in device["match_rules"]}
-        for integration in integrations:
-            for key in device["blueprints"]:
+        for key, platforms in device["blueprints"].items():
+            for integration in platforms:
                 available.add(f"{model}:{integration}:blueprint:{key}")
         if "zha" in integrations:
             for key in device.get("quirks", []):

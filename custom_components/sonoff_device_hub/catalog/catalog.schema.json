@@ -199,13 +199,16 @@
           "minItems": 1
         },
         "blueprints": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/blueprintId"
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/blueprintId"},
+          "additionalProperties": {
+            "type": "array",
+            "items": {"enum": ["zha", "mqtt"]},
+            "minItems": 1,
+            "uniqueItems": true
           },
-          "maxItems": 100,
-          "uniqueItems": true,
-          "default": []
+          "maxProperties": 100,
+          "default": {}
         },
         "dashboard": {
           "type": "array",

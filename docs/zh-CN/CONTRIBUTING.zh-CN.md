@@ -8,7 +8,7 @@
 
 1. 在 [`extensions/devices/catalog.yaml`](../../extensions/devices/catalog.yaml) 增加稳定设备 ID，并设置 `model` 与 `integrations`。
 2. 核对 Home Assistant 中记录的设备标识。默认规则匹配制造商 `SONOFF`。ZHA 使用 `model`，Zigbee2MQTT 在 `mqtt` 集成下使用 `model_id`。例外情况按共享 schema 定义 `match_rules`。
-3. 在设备的 `blueprints`、`quirks` 或 `dashboard` 列表中引用已有扩展 ID。仅新增型号时可省略扩展引用。
+3. 在设备的 `blueprints` 映射、`quirks` 或 `dashboard` 列表中引用已有扩展 ID。仅新增型号时可省略扩展引用。
 4. 若影响用户兼容性，请在 PR 中说明受影响型号、集成与已验证前提。
 
 ### 可选产品图片
@@ -21,7 +21,7 @@
 
 1. 将自动化 YAML 放在 [`extensions/blueprints/automation/sonoff/`](../../extensions/blueprints/automation/sonoff)。以不含 `.yaml` 的文件名作为 Blueprint ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，变更时更新版本。
 2. 在 YAML 中描述角色与所需设备或实体，并声明最低 Home Assistant 版本。
-3. 将 ID 加入适用设备的 `blueprints` 列表。在 [`extensions/blueprints/tests/`](../../extensions/blueprints/tests) 添加或更新匹配的 `test_<filename>.py`，覆盖支持的集成、输入校验，以及变更涉及的状态流转或时序。
+3. 在每个设备的 `blueprints` 映射下填写蓝图 ID 和平台。例如 TP-WGZBA 填写 `trv_target_temperature_link_tp_wgzba: [zha, mqtt]`，TRV-ZBL 填写 `trv_target_temperature_link_tp_wgzba: [zha]`。根据实际自动化逻辑核实选择器警告。在 [`extensions/blueprints/tests/`](../../extensions/blueprints/tests) 添加或更新匹配的 `test_<filename>.py`，覆盖支持的集成、输入校验，以及变更涉及的状态流转或时序。
 
 正式发布把每个蓝图放到一个固定的 Pages 地址，地址中不包含版本号。Home Assistant 更新时会再次获取已保存的地址。同版本修改会保留生产站原 YAML 文件。
 

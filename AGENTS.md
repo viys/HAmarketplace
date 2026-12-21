@@ -38,7 +38,7 @@ tools/dashboard/run_coverage.mjs
 tools/package/package_local.py
 ```
 
-A device's `blueprints`, `quirks`, and `dashboard` lists use stable ids. Cards declare `integrations`. Zigbee2MQTT matches `model_id`. ZHA matches `model`.
+A device's `blueprints` mapping and its `quirks` and `dashboard` lists use stable ids. Cards declare `integrations`. Zigbee2MQTT matches `model_id`. ZHA matches `model`.
 
 My Devices, Supported and their detail pages use the optional device field `image: images/<name>.png`. Share a path across models and rename the file when replacing artwork. Production serves `devices/images/<name>.png`, preview links to raw master, and Local ZIP includes only referenced images. Hub caches by source and URL in private storage. Image changes do not bump extension versions.
 
@@ -53,7 +53,11 @@ My Devices, Supported and their detail pages use the optional device field `imag
 
 ## Blueprints
 
-Store automation YAML under `extensions/blueprints/automation/sonoff/`. The filename without `.yaml` is the Blueprint id. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update it when the Blueprint changes. Add the id to each applicable device's `blueprints` list. Keep one dedicated test per stem under `extensions/blueprints/tests/`.
+Same-version exception: existing Blueprint links can receive corrected platforms if published bytes match. Bump the Blueprint version for logic changes.
+
+Catalog generation and CI check device selectors, including grouped inputs. An explicit exclusion fails the build. Review candidate and uncertain integration warnings against the named input and the actual actions. These warnings never add platforms automatically.
+
+Store automation YAML under `extensions/blueprints/automation/sonoff/`. The filename without `.yaml` is the Blueprint id. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update it when the Blueprint changes. In each device's `blueprints` mapping in `extensions/devices/catalog.yaml`, list supported integrations explicitly. For example, use `trv_target_temperature_link_tp_wgzba: [zha, mqtt]` for TP-WGZBA and `trv_target_temperature_link_tp_wgzba: [zha]` for TRV-ZBL. Omit the mapping for devices without Blueprints. Keep one dedicated test per stem under `extensions/blueprints/tests/`.
 
 The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files. The production import URL is a fixed Pages path. The preview import URL is the `master` blob link in this repository, without a commit SHA. Home Assistant updates a Blueprint by fetching that stored address again.
 
@@ -87,7 +91,7 @@ Production and preview publish different addresses. The version stays in the cat
 
 Preview updates `preview/catalog.json` after master CI succeeds and does not copy those files. Preview Blueprint links use `blob/master` in this repository. Preview official SONOFF Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
 
-Verify new resources on a GitLab branch before merging. After master CI succeeds, Preview follows master. Production publishes new IDs and higher numeric versions independently. Equal or lower versions retain their live files, metadata and device links. Downgrades generate warnings. Removing a declaration and its references retires the resource and its hosted file. Renaming an ID removes the old one and adds the new one. Upstream cards use the latest valid Release observed during the run. Keep existing entries on network failures or incomparable legacy tags. A valid release can fill an empty entry. If the published tag is listed in `blocked_tags` and no upgrade is available, clear its version and download URL while retaining device links. Check the publication log for each decision.
+Verify new resources on a GitLab branch before merging. After master CI succeeds, Preview follows master. Production publishes new IDs and higher numeric versions independently. Equal or lower versions retain their live files, metadata and device links. For an existing Blueprint link, a same-version platform correction is allowed when the source matches the published file. Downgrades generate warnings. Removing a declaration and its references retires the resource and its hosted file. Renaming an ID removes the old one and adds the new one. Upstream cards use the latest valid Release observed during the run. Keep existing entries on network failures or incomparable legacy tags. A valid release can fill an empty entry. If the published tag is listed in `blocked_tags` and no upgrade is available, clear its version and download URL while retaining device links. Check the publication log for each decision.
 
 ## Panel
 

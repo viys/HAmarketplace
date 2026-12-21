@@ -110,7 +110,7 @@ export interface CatalogDeviceDetail {
   manufacturer: string;
   model: string;
   integrations: Array<"zha" | "mqtt">;
-  blueprints: Array<{ id: string; name: string; source_path: string; test_only: boolean }>;
+  blueprints: Array<{ id: string; name: string; source_path: string; test_only: boolean; integrations: ("zha" | "mqtt")[] }>;
   quirks: Array<{ id: string; quirk_path: string }>;
   dashboard: Array<{
     id: string;
@@ -287,6 +287,8 @@ export function isCatalogDeviceDetail(value: unknown): value is CatalogDeviceDet
     typeof value.model === "string" && Array.isArray(value.integrations) &&
     value.integrations.every((item) => item === "zha" || item === "mqtt") &&
     Array.isArray(value.blueprints) && value.blueprints.every((item) => record(item) &&
+      Array.isArray(item.integrations) && item.integrations.length > 0 &&
+      item.integrations.every((integration) => integration === "zha" || integration === "mqtt") &&
       typeof item.id === "string" && typeof item.name === "string" &&
       typeof item.source_path === "string" && typeof item.test_only === "boolean") &&
     Array.isArray(value.quirks) && value.quirks.every((item) => record(item) &&

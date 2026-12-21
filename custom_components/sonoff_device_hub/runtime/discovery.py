@@ -103,15 +103,15 @@ def _match(device: LocalDevice, rules: list[tuple[str, dict]]) -> tuple[str | No
     return None, "missing_evidence" if unresolved or not (device.model or device.model_id) else "no_rule"
 
 
-def _index_catalog(catalog: dict) -> tuple[dict[str, dict], dict[str, list[str]], dict[str, list[str]], dict[str, list[tuple[str, dict]]]]:
+def _index_catalog(catalog: dict) -> tuple[dict[str, dict], dict[str, dict[str, list[str]]], dict[str, list[str]], dict[str, list[tuple[str, dict]]]]:
     """Build device lookup, stem/quirk reverse maps, and manufacturer+integration match rules."""
     devices = {item["id"]: item for item in catalog.get("devices", [])}
-    stem_devices: dict[str, list[str]] = defaultdict(list)
+    stem_devices: dict[str, dict[str, list[str]]] = defaultdict(dict)
     quirk_devices: dict[str, list[str]] = defaultdict(list)
     rules: dict[str, list[tuple[str, dict]]] = defaultdict(list)
     for device_id, item in devices.items():
-        for stem in item.get("blueprints", []) or []:
-            stem_devices[stem].append(device_id)
+        for stem, platforms in item["blueprints"].items():
+            stem_devices[stem][device_id] = platforms
         for quirk_path in item.get("quirks", []) or []:
             quirk_devices[quirk_path].append(device_id)
         for rule in item["match_rules"]:
@@ -140,9 +140,10 @@ class DiscoveryView:
         if device_id not in self.supported_models:
             return None
         model = self.supported_models[device_id]
+        platform = next(d["integration"] for d in self.devices if d["id"] == device_id)
         return [
             item for item in self.extensions
-            if model in self.details[item["id"]]["device_ids"]
+            if platform in self.details[item["id"]]["device_ids"].get(model, ())
             and item["selection"]["state"] == "available"
         ]
 
@@ -156,7 +157,7 @@ class DiscoveryView:
         if device_id not in self.supported_models:
             return None
         device = next(device for device in self.devices if device["id"] == device_id)
-        if self.supported_models[device_id] in item["device_ids"]:
+        if device["integration"] in item["device_ids"].get(self.supported_models[device_id], ()):
             reason = "supported" if item["selection"]["state"] == "available" else "release_unavailable"
             state = "compatible" if item["selection"]["state"] == "available" else (
                 "unknown" if item["selection"]["state"] == "unknown" else "incompatible"
@@ -268,9 +269,10 @@ def build_view(
         applicable = []
         for item in typed:
             matches = (
-                model in item["device_ids"]
-                and item["selection"]["state"] == "available"
-                and (item["type"] != "zha_quirk" or device.integration == "zha")
+                item["selection"]["state"] == "available"
+                and (device.integration in item["device_ids"].get(model, ())
+                     if item["type"] == "blueprint"
+                     else model in item["device_ids"] and device.integration == "zha")
             )
             applicable.append({
                 "id": item["id"], "type": item["type"], "state": "compatible" if matches else "incompatible",
@@ -402,11 +404,12 @@ def catalog_device_detail(catalog: dict | None, catalog_device_id: str) -> dict 
         return None
     cards = {entry["id"]: entry for entry in data.get("dashboard", [])}
     blueprints = []
-    for relative in item.get("blueprints") or []:
+    for relative, platforms in item["blueprints"].items():
         identity = blueprint_id(relative)
         blueprints.append({
             "id": identity,
             "name": humanize_blueprint(relative, [item["model"]]),
+            "integrations": list(platforms),
             "source_path": relative,
             "test_only": False,
         })

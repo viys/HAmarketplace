@@ -1861,6 +1861,9 @@ class DeviceHubPanel extends LitElement {
         ${canUseBlueprint ? html`<p class="blueprint-guide">${t.blueprintGuide}</p>` : null}
         <ul class="entries">${this.deviceMatches.map((item) => {
           const status = this.blueprintStatuses[item.id];
+          const platforms = this.page === "catalog"
+            ? this.catalogDetail?.blueprints.find((entry) => entry.id === item.id)?.integrations
+            : undefined;
           const link = status?.imported && !item.test_only ? haBlueprintsPath(status.path) : null;
           const imported = status?.imported;
           const missing = !item.test_only && !status;
@@ -1882,6 +1885,7 @@ class DeviceHubPanel extends LitElement {
               <b>${link && !this.blueprintBusy ? html`
                 <a class="detail-link" href=${link} @click=${this.followDetailLink}>${item.name}<span aria-hidden="true">&nbsp;↗</span></a>` : item.name}${status ? this.renderNewBadge("blueprint", item.id) : null}</b>
               <div class="card-meta">
+                ${platforms?.length ? html`<span class="muted">${platforms.map((p) => p === "mqtt" ? "Z2M" : "ZHA").join(" · ")}</span>` : null}
                 ${missing ? html`<span role="status" class=${status === null ? "" : "status-unavailable"}>
                   ${status === null ? t.blueprintChecking : t.blueprintUnavailable}
                 </span>` : imported ? html`<span class="installed">✓ ${t.installed}</span>` : t.blueprintNotImported}
