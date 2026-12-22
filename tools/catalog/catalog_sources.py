@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path
 import re
 import sys
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -19,18 +21,94 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components/
 from quirk_preflight import MAX_QUIRK_BYTES, QuirkPreflightError, catalog_quirk_target
 
 MAX_DOWNLOAD = 1024 * 1024
+DOWNLOAD_ATTEMPTS = 8
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 RELEASE_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 
+def _content_length(response) -> int | None:
+    """Return a declared body length, or None when the response omitted it."""
+    declared = response.headers.get("Content-Length")
+    if declared is None:
+        return None
+    if not str(declared).isdigit():
+        raise ValueError("invalid content length")
+    return int(declared)
+
+
+def _range_total(response) -> int | None:
+    """Return the complete object size from a 206 Content-Range header."""
+    header = response.headers.get("Content-Range") or ""
+    _, _, total = header.rpartition("/")
+    if not total.isdigit():
+        return None
+    return int(total)
+
+
+def _read_available(response, limit: int) -> bytes:
+    """Read until limit, EOF, or a dropped TLS read. A short chunk is not EOF."""
+    chunks = []
+    total = 0
+    while total < limit:
+        try:
+            chunk = response.read(limit - total)
+        except IncompleteRead as error:
+            if error.partial:
+                chunks.append(error.partial)
+            break
+        except OSError:
+            if not chunks:
+                raise
+            break
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
+
+
 def download(url: str, headers: dict | None = None) -> bytes:
-    """Read one bounded response from a configured public source."""
-    with urlopen(Request(url, headers={"Cache-Control": "no-cache", **(headers or {})}), timeout=25) as response:
-        data = response.read(MAX_DOWNLOAD + 1)
-    if not 0 < len(data) <= MAX_DOWNLOAD:
-        raise ValueError(f"invalid response size: {url}")
-    return data
+    """Read one bounded response, resuming when a transfer stops early."""
+    # raw.githubusercontent.com accepts Range, so a short SSL read can continue.
+    collected = bytearray()
+    expected = None
+    last_error = None
+    base_headers = {"Cache-Control": "no-cache", **(headers or {})}
+    for _ in range(DOWNLOAD_ATTEMPTS):
+        request_headers = dict(base_headers)
+        if collected:
+            request_headers["Range"] = f"bytes={len(collected)}-"
+        try:
+            with urlopen(Request(url, headers=request_headers), timeout=25) as response:
+                if response.status == 200 and collected:
+                    collected.clear()
+                length = _content_length(response)
+                if response.status == 206:
+                    if (total := _range_total(response)) is not None:
+                        expected = total
+                elif length is not None:
+                    expected = length
+                if expected == 0 or (expected is not None and expected > MAX_DOWNLOAD):
+                    raise ValueError(f"invalid response size: {url}")
+                piece_limit = length if length is not None else MAX_DOWNLOAD + 1 - len(collected)
+                collected.extend(_read_available(response, max(0, piece_limit)))
+        except HTTPError as error:
+            if error.code == 416 and collected:
+                collected.clear()
+                continue
+            raise
+        except (IncompleteRead, OSError, TimeoutError) as error:
+            last_error = error
+            continue
+        if len(collected) > MAX_DOWNLOAD:
+            raise ValueError(f"invalid response size: {url}")
+        if expected is not None and len(collected) == expected and collected:
+            return bytes(collected)
+        if expected is None and collected:
+            return bytes(collected)
+        last_error = ValueError(f"incomplete response: {url}")
+    raise ValueError(f"incomplete response: {url}") from last_error
 
 
 def github_api(route: str) -> dict | list:

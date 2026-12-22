@@ -2,6 +2,7 @@
 
 import ast
 from datetime import datetime, timedelta, timezone
+import json
 import math
 from pathlib import Path
 import re
@@ -34,6 +35,20 @@ class States(dict):
         """Read an entity's state string."""
         # Missing sources have no numeric reading.
         return self[entity]["state"] if self[entity] else "unknown"
+
+
+class ScriptStop(Exception):
+    """Stop the current automation, including any enclosing sequences."""
+
+
+def from_json(value, default=None):
+    """Decode an MQTT payload, using the supplied fallback for malformed history."""
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        if default is None:
+            raise
+        return default
 
 
 class HandledServiceError(Exception):
@@ -75,10 +90,19 @@ class BlueprintRunner:
         self.file = Path(file)
         self.doc = yaml.load(self.file.read_text(encoding='utf-8'), Loader=InputLoader)
         RECORDER.bind(self.file, self.doc)
+        # Sectioned selectors share the same input namespace as top-level inputs.
         self.inputs = inputs
+        self.section_defaults = {
+            name: field["default"]
+            for group in self.doc.get("blueprint", {}).get("input", {}).values()
+            if isinstance(group, dict)
+            for name, field in group.get("input", {}).items() if "default" in field
+        }
         self.env = Environment()
         self.env.filters['bool'] = ha_bool
         self.env.tests['match'] = lambda value, pattern: re.match(pattern, value)
+        self.env.filters.update(to_json=json.dumps, from_json=from_json)
+        self.wait_payload = None
         self.states = States()
         self.devices = {}
         self.entity_map = {}
@@ -89,6 +113,7 @@ class BlueprintRunner:
         self.fail = set()
         self.failure_type = HandledServiceError
         self.last_scope = None
+        self.last_stop = None
 
     def set_state(self, entity, value, unit=None, **attributes):
         """Create a fresh state snapshot with deterministic update versions."""
@@ -103,23 +128,27 @@ class BlueprintRunner:
                                    last_updated=self.clock, last_changed=last_changed)
         return self.states[entity]
 
-    def fire(self, trigger_id, entity=None, old_state=None, new_state=None):
+    def fire(self, trigger_id, entity=None, old_state=None, new_state=None, **event_data):
         """Run a declared trigger through the real global conditions and actions."""
         # This models an admitted event, not HA scheduling or integration transport.
-        declaration = next(item for item in self.doc['triggers'] if item['id'] == trigger_id)
+        declaration = next(item for item in self.doc['triggers'] if item.get('id') == trigger_id)
         trigger = {'id': trigger_id}
         if declaration['trigger'] == 'event':
-            trigger['event'] = {'data': dict(entity_id=entity, old_state=old_state, new_state=new_state)}
+            trigger['event'] = {'data': dict(entity_id=entity, old_state=old_state, new_state=new_state, **event_data)}
         scope = dict(states=self.states, trigger=trigger, is_number=is_number,
                      now=lambda: self.clock,
                      is_state=lambda entity, value: self.states(entity) == value,
                      state_attr=lambda entity, key: self.states[entity]['attributes'].get(key) if self.states[entity] else None,
                      device_entities=lambda device: self.entity_map.get(device, []),
                      device_attr=lambda device, key: self.devices.get(device, {}).get(key))
-        self.variables(self.doc['variables'], scope)
+        self.variables(self.doc.get('variables', {}), scope)
         self.last_scope = scope
+        self.last_stop = None
         if self.condition(self.doc.get('conditions', []), scope):
-            self.execute(self.doc['actions'], self.scope_factory(scope))
+            try:
+                self.execute(self.doc['actions'], self.scope_factory(scope))
+            except ScriptStop as stop:
+                self.last_stop = stop
 
     def dispatch_state(self, entity, old_state, new_state):
         """Match the state/event trigger forms used by the tested blueprints."""
@@ -150,11 +179,16 @@ class BlueprintRunner:
             # Home Assistant uses the declared default only for omitted inputs.
             if name in self.inputs:
                 return self.inputs[name]
+            if name in self.section_defaults:
+                return self.section_defaults[name]
             return self.doc['blueprint']['input'][name]['default']
         if isinstance(value, str) and ("{{" in value or "{%" in value):
             rendered = self.env.from_string(value).render(**scope)
             if isinstance(rendered, str):
                 rendered = rendered.strip()
+                # MQTT payloads must stay JSON text even when the object is a Python literal.
+                if "to_json" in value:
+                    return rendered
                 try:
                     parsed = ast.literal_eval(rendered)
                     # Follow HA 2025.3's simple-number result parsing; preserve strings,
@@ -183,7 +217,7 @@ class BlueprintRunner:
     def condition(self, conditions, scope):
         """Evaluate the template conditions used in the blueprint."""
         # Lists of conditions use HA's default AND behavior.
-        for item in conditions:
+        for item in ([conditions] if isinstance(conditions, dict) else conditions):
             rendered = self.render(item["value_template"], scope)
             outcome = rendered is True or (isinstance(rendered, str) and rendered.lower() == "true")
             RECORDER.hit(item, "condition", "true" if outcome else "false")
@@ -202,7 +236,28 @@ class BlueprintRunner:
         for action in actions:
             RECORDER.hit(action, "action", "reached")
             try:
-                if "variables" in action:
+                if "if" in action:
+                    branch = "then" if self.condition(action["if"], scope) else "else"
+                    self.execute(action.get(branch, []), self.child_scope(scope))
+                elif "stop" in action:
+                    raise ScriptStop(self.render(action["stop"], scope), action.get("error", False))
+                elif "delay" in action:
+                    delay = self.render(action["delay"], scope)
+                    if isinstance(delay, str):
+                        hours, minutes, seconds = map(int, delay.split(":"))
+                        delay = dict(hours=hours, minutes=minutes, seconds=seconds)
+                    self.clock += timedelta(**delay)
+                elif "wait_for_trigger" in action:
+                    # Simulate one retained MQTT response or a timeout without sleeping.
+                    [trigger] = self.render(action["wait_for_trigger"], scope)
+                    if trigger["trigger"] != "mqtt":
+                        raise AssertionError(f"Unsupported wait: {trigger}")
+                    payload = self.wait_payload
+                    reply = None if payload is None else dict(topic=trigger["topic"], payload=payload)
+                    scope["wait"] = dict(completed=reply is not None, trigger=reply)
+                    if payload is None and not action.get("continue_on_timeout", True):
+                        return
+                elif "variables" in action:
                     self.variables(action["variables"], scope)
                 elif "condition" in action:
                     if not self.condition([action], scope):
@@ -229,7 +284,8 @@ class BlueprintRunner:
                         previous = scope.get("repeat")
                         items = self.render(repeat["for_each"], scope)
                         for index, item in enumerate(items, 1):
-                            scope["repeat"] = {"index": index, "first": index == 1, "item": item}
+                            scope["repeat"] = dict(index=index, first=index == 1,
+                                                   last=index == len(items), item=item)
                             self.execute(repeat["sequence"], self.child_scope(scope))
                         scope["repeat"] = previous
                     else:
@@ -245,7 +301,8 @@ class BlueprintRunner:
                     self.calls.append(call)
                     if self.hook:
                         self.hook(self, call)
-                    key = call.get("data", {}).get("attribute", call.get("target", {}).get("entity_id"))
+                    key = call["data"]["topic"] if call["action"] == "mqtt.publish" else call.get("data", {}).get(
+                        "attribute", call.get("target", {}).get("entity_id"))
                     if key in self.fail:
                         raise self.failure_type(f"Injected service error: {key}")
                 else:

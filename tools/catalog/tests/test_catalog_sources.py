@@ -13,7 +13,7 @@ from urllib.parse import quote
 from tools.catalog.tests.diagnostics import CatalogTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from catalog_sources import resolve_card, resolve_quirk
+from catalog_sources import download, resolve_card, resolve_quirk
 from generate_catalog import (
     REPO_ROOT, check_blueprint_inputs, load_devices, build_catalog, build_from_sources, load_cards, load_yaml, main, read_baseline, stage_quirks,
     verify_remote_file,
@@ -35,6 +35,43 @@ def card_asset(key, source):
     return source.get("asset", f"{key}.js")
 
 
+class PartialResponse:
+    """Return short reads so download() must keep reading until the body ends."""
+
+    def __init__(self, data, *, chunk=7, content_length=None, status=200, stop_at=None):
+        """Serve one in-memory body with an optional declared length."""
+        self._data = data
+        self._offset = 0
+        self._chunk = chunk
+        self._stop = stop_at
+        self.status = status
+        self.headers = {}
+        if content_length is not None:
+            self.headers["Content-Length"] = str(content_length)
+
+    def read(self, amt=None):
+        """Give back at most one short chunk, even when more bytes remain."""
+        if self._stop is not None and self._offset >= self._stop:
+            return b""
+        remaining = self._data[self._offset:]
+        if amt is None:
+            piece = remaining
+        else:
+            piece = remaining[: min(amt, self._chunk)]
+        if self._stop is not None:
+            piece = piece[: self._stop - self._offset]
+        self._offset += len(piece)
+        return piece
+
+    def __enter__(self):
+        """Use the same response object as the download context manager."""
+        return self
+
+    def __exit__(self, *_args):
+        """Leave the in-memory body available for assertions after download."""
+        return False
+
+
 class TestCatalogSources(CatalogTestCase):
     """Check source verification and reuse of published assets."""
 
@@ -46,6 +83,52 @@ class TestCatalogSources(CatalogTestCase):
     }
     script = b'QuirkBuilder("SONOFF", "Test model")\n'
     models = {("SONOFF", "Test model")}
+
+    def test_download_keeps_reading_short_chunks(self):
+        """A single short HTTP read must not be treated as the complete body."""
+        body = b'QuirkBuilder("SONOFF", "SNZB-02DR2")\n' * 40
+        response = PartialResponse(body, chunk=11, content_length=len(body))
+        with patch("catalog_sources.urlopen", return_value=response):
+            self.assertEqual(download("https://example.com/quirk.py"), body)
+
+    def test_download_resumes_a_truncated_body(self):
+        """Continue with Range when the first response ends before Content-Length."""
+        body = b"complete-body-with-more-bytes"
+
+        def open_response(request, timeout=25):
+            """Serve the first bytes, then the remainder as a partial response."""
+            del timeout
+            if (header := request.get_header("Range")):
+                start = int(header.removeprefix("bytes=").split("-", 1)[0])
+                piece = body[start:]
+                response = PartialResponse(piece, chunk=4, content_length=len(piece), status=206)
+                response.headers["Content-Range"] = f"bytes {start}-{len(body) - 1}/{len(body)}"
+                return response
+            return PartialResponse(body, chunk=4, content_length=len(body), stop_at=10)
+
+        with patch("catalog_sources.urlopen", side_effect=open_response):
+            self.assertEqual(download("https://example.com/quirk.py"), body)
+
+    def test_download_rejects_truncated_declared_length(self):
+        """Fail after repeated transfers that never match Content-Length."""
+        body = b"complete-body"
+        with patch(
+            "catalog_sources.urlopen",
+            side_effect=lambda *_args, **_kwargs: PartialResponse(body[:5], chunk=5, content_length=len(body)),
+        ), self.assertRaisesRegex(ValueError, "incomplete response"):
+            download("https://example.com/quirk.py")
+
+    def test_download_rejects_empty_and_oversized_bodies(self):
+        """Keep the existing empty and upper size limits after a complete read."""
+        with patch("catalog_sources.urlopen", return_value=PartialResponse(b"", content_length=0)), self.assertRaisesRegex(
+            ValueError, "invalid response size",
+        ):
+            download("https://example.com/empty")
+        oversized = PartialResponse(b"x" * 20, chunk=8, content_length=20)
+        with patch("catalog_sources.MAX_DOWNLOAD", 16), patch(
+            "catalog_sources.urlopen", return_value=oversized,
+        ), self.assertRaisesRegex(ValueError, "invalid response size"):
+            download("https://example.com/large")
 
     def selector_devices(self):
         """Provide fresh devices with different bindings for the same Blueprint."""

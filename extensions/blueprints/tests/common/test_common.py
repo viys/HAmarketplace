@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
@@ -14,7 +15,9 @@ from jinja2 import Environment
 import yaml
 
 from tools.blueprints.blueprint_coverage import Recorder
-from tools.blueprints.blueprint_runner import BlueprintRunner, ha_bool, is_number
+from tools.blueprints.blueprint_runner import (
+    BlueprintRunner, HandledServiceError, ScriptStop, ha_bool, is_number,
+)
 from tools.blueprints.run_coverage import (
     changed_lines, evaluate_gates, load_thresholds, main, metric, write_reports,
 )
@@ -169,6 +172,16 @@ class BlueprintTests(unittest.TestCase):
 class RunnerSemanticsTests(unittest.TestCase):
     """Prevent fixture coercions from fabricating firmware routing or valid readings."""
 
+    def runner(self, source, inputs=None):
+        """Load a temporary automation so execute() can record coverage hits."""
+        # Common tests must not depend on a product Blueprint being present.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "automation").mkdir()
+        path = root / "automation" / "example.yaml"
+        path.write_text(source, encoding="utf-8")
+        self.enterContext(patch("tools.blueprints.blueprint_runner.RECORDER", Recorder(root)))
+        return BlueprintRunner(path, inputs or {})
+
     def test_render_preserves_hex_scientific_and_quoted_strings(self):
         """Do not turn firmware version strings into integers before YAML validation."""
         # HA's result parser accepts simple decimals, unlike NativeEnvironment's literals.
@@ -198,6 +211,71 @@ class RunnerSemanticsTests(unittest.TestCase):
         for value in ("-5", "20.5", 0, 20):
             self.assertTrue(is_number(value))
 
+    def test_omitted_section_inputs_use_nested_defaults(self):
+        """Resolve grouped selector defaults when the caller omits those inputs."""
+        # HA keeps sectioned fields in the same input namespace as top-level inputs.
+        run = self.runner(SECTIONED_SOURCE, {"target_device": "dev"})
+        self.assertEqual(run.render(("input", "slot_1"), {}), [])
+        self.assertEqual(run.render(("input", "type_1"), {}), "auto")
+        self.assertEqual(run.render(("input", "target_device"), {}), "dev")
+
+    def test_json_filters_keep_mqtt_payloads_as_text(self):
+        """Keep to_json output as a string and decode from_json objects."""
+        # literal_eval would otherwise turn a JSON object payload back into a dict.
+        run = self.runner(SOURCE)
+        payload = run.render("{{ {'weather': ['sunny']} | to_json }}", {})
+        self.assertIsInstance(payload, str)
+        self.assertEqual(json.loads(payload), {"weather": ["sunny"]})
+        self.assertEqual(run.render("{{ '{\"version\": 1}' | from_json }}", {}), {"version": 1})
+        self.assertEqual(run.render("{{ 'bad' | from_json({'version': -1}) }}", {}), {"version": -1})
+
+    def test_if_stop_and_delay_follow_script_order(self):
+        """Honor if/else, abort on stop, and advance the fake clock for delay."""
+        # A stop inside then must skip later top-level actions.
+        run = self.runner(CONTROL_SOURCE)
+        scope = {"allow": True, "states": run.states}
+        run.execute(run.doc["actions"], scope)
+        self.assertEqual([call["data"]["value"] for call in run.calls], [1, 2])
+        self.assertEqual(run.clock, datetime(2026, 1, 1, 0, 0, 2, 300000, tzinfo=timezone.utc))
+
+        blocked = self.runner(CONTROL_SOURCE)
+        blocked.fire("manual")
+        self.assertEqual(blocked.calls, [])
+        self.assertIsInstance(blocked.last_stop, ScriptStop)
+        self.assertEqual(blocked.last_stop.args[0], "blocked")
+
+    def test_wait_for_trigger_uses_retained_payload_or_timeout(self):
+        """Model one MQTT wait without sleeping or contacting a broker."""
+        # Tests inject wait_payload; a missing payload is a timeout.
+        run = self.runner(WAIT_SOURCE)
+        run.wait_payload = "retained"
+        run.fire("manual")
+        self.assertEqual(run.calls[0]["data"]["payload"], "retained")
+
+        timed_out = self.runner(WAIT_SOURCE)
+        timed_out.fire("manual")
+        self.assertEqual(timed_out.calls, [])
+
+    def test_repeat_exposes_last_and_mqtt_failures_use_topic(self):
+        """Keep repeat.last accurate and inject mqtt.publish errors by topic."""
+        # Existing attribute/entity failure keys must keep working for other services.
+        run = self.runner(REPEAT_SOURCE)
+        run.fire("manual")
+        self.assertEqual([call["data"]["payload"] for call in run.calls], ["one", "two"])
+        self.assertEqual(run.calls[-1]["data"]["topic"], "device/set")
+
+        failed = self.runner(REPEAT_SOURCE)
+        failed.fail.add("device/set")
+        with self.assertRaises(HandledServiceError):
+            failed.fire("manual")
+
+    def test_event_fire_passes_extra_trigger_data(self):
+        """Expose extra event fields used by device request triggers."""
+        # Weather and rejoin automations match on payload fields beyond entity_id.
+        run = self.runner(EVENT_SOURCE)
+        run.fire("request", device_ieee="00:11")
+        self.assertEqual(run.calls[0]["data"]["ieee"], "00:11")
+
 
 SOURCE = """blueprint:
   name: Example
@@ -213,6 +291,105 @@ actions:
           - action: number.set_value
             data:
               value: 10
+"""
+
+SECTIONED_SOURCE = """blueprint:
+  name: Sectioned
+  input:
+    target_device:
+      default: missing
+    column_1:
+      input:
+        slot_1:
+          default: []
+        type_1:
+          default: auto
+triggers: []
+actions:
+  - action: number.set_value
+    data:
+      value: 1
+"""
+
+CONTROL_SOURCE = """blueprint:
+  name: Control
+variables:
+  allow: false
+triggers:
+  - trigger: event
+    id: manual
+    event_type: test
+actions:
+  - if:
+      condition: template
+      value_template: '{{ allow }}'
+    then:
+      - delay: "00:00:02"
+      - delay:
+          milliseconds: 300
+      - action: number.set_value
+        data:
+          value: 1
+    else:
+      - stop: blocked
+        error: true
+      - action: number.set_value
+        data:
+          value: 99
+  - action: number.set_value
+    data:
+      value: 2
+"""
+
+WAIT_SOURCE = """blueprint:
+  name: Wait
+triggers:
+  - trigger: event
+    id: manual
+    event_type: test
+actions:
+  - wait_for_trigger:
+      - trigger: mqtt
+        topic: layout
+    continue_on_timeout: false
+  - action: mqtt.publish
+    data:
+      topic: device/set
+      payload: '{{ wait.trigger.payload }}'
+"""
+
+REPEAT_SOURCE = """blueprint:
+  name: Repeat
+triggers:
+  - trigger: event
+    id: manual
+    event_type: test
+actions:
+  - repeat:
+      for_each: [one, two]
+      sequence:
+        - action: mqtt.publish
+          data:
+            topic: device/set
+            payload: '{{ repeat.item }}'
+        - if:
+            - condition: template
+              value_template: '{{ not repeat.last }}'
+          then:
+            - delay:
+                milliseconds: 1
+"""
+
+EVENT_SOURCE = """blueprint:
+  name: Event
+triggers:
+  - trigger: event
+    id: request
+    event_type: zha_event
+actions:
+  - action: zha.issue_zigbee_cluster_command
+    data:
+      ieee: '{{ trigger.event.data.device_ieee }}'
 """
 
 
