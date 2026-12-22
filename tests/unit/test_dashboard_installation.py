@@ -117,15 +117,15 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
     async def test_release_url_fills_missing_repository(self):
         """A third-party catalog entry names its repository from the Release URL."""
         card = {
-            "id": "trv-schedule-card", "title": "TRV-ZBL Weekly Schedule",
-            "element": "trv-schedule-card", "source": "github_release", "version": "1.0.0",
+            "id": "test-valve-card", "title": "TEST-VALVE Weekly Schedule",
+            "element": "test-valve-card", "source": "github_release", "version": "1.0.0",
             "download_url": (
-                "https://github.com/ifi-smarthome/trv-schedule-card/releases/download/"
-                "v1.0.0/trv-schedule-card.js"
+                "https://github.com/example/test-valve-card/releases/download/"
+                "v1.0.0/test-valve-card.js"
             ),
         }
         status, = await self.cards.async_list([card])
-        self.assertEqual(status["repository"], "ifi-smarthome/trv-schedule-card")
+        self.assertEqual(status["repository"], "example/test-valve-card")
         pages = {**card, "download_url": "https://example.com/dashboard/sonoff/card.js", "source": "extensions"}
         first_party, = await self.cards.async_list([pages])
         self.assertEqual(first_party["repository"], "")

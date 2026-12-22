@@ -1,6 +1,9 @@
 blueprint:
   name: C2 Synthetic Blueprint
-  description: Inert synthetic automation used to verify installation and recovery.
+  description: |
+    Inert synthetic automation used to verify installation and recovery.
+
+    version: 1.0.0
   domain: automation
   input:
     note:

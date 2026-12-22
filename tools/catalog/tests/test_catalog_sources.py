@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_sources import resolve_card, resolve_quirk
@@ -45,62 +46,70 @@ class TestCatalogSources(TestCase):
     script = b'QuirkBuilder("SONOFF", "Test model")\n'
     models = {("SONOFF", "Test model")}
 
+    def selector_devices(self):
+        """Provide fresh devices with different bindings for the same Blueprint."""
+        # Keep selector behavior independent of the products currently in the catalog.
+        manifest = {
+            "panel": {"model": "PANEL", "integrations": ["zha", "mqtt"], "blueprints": {"demo": ["zha", "mqtt"]}},
+            "valve": {"model": "VALVE", "integrations": ["zha", "mqtt"], "blueprints": {"demo": ["zha"]}},
+        }
+        with patch("generate_catalog.load_yaml", return_value=manifest):
+            return load_devices(Path("devices.yaml"))
+
     def test_selector_evidence(self):
         """Check grouped filters independently for each model and input."""
-        key = "trv_target_temperature_link_tp_wgzba"
-        devices = load_devices(REPO_ROOT / "devices" / "catalog.yaml")
-        panel = next(d for d in devices if d["id"] == "tp-wgzba")
-        valve = next(d for d in devices if d["id"] == "trv-zbl")
+        key = "demo"
+        panel, valve = self.selector_devices()
         # A descriptive MQTT model must not be used as a ZHA identity.
-        options = [{"integration": "zha", "model": "TP-WGZBA"},
-                   {"integration": "mqtt", "model_id": "TP-WGZBA", "model": "TRV-ZBL"}]
-        target = {"model": "TRV-ZBL"}
+        options = [{"integration": "zha", "model": "PANEL"},
+                   {"integration": "mqtt", "model_id": "PANEL", "model": "VALVE"}]
+        target = {"model": "VALVE"}
         fields = {"panel": {"selector": {"device": {"filter": options}}},
                   "valve": {"selector": {"device": {"filter": target}}}}
         inputs = {"group": {"input": fields}}
         with patch("sys.stderr", new_callable=StringIO) as log:
             check_blueprint_inputs(key, inputs, [panel, valve])
-            self.assertIn("trv-zbl blueprint.input.group.valve uncertain", log.getvalue())
+            self.assertIn("valve blueprint.input.group.valve uncertain", log.getvalue())
             self.assertNotIn("candidate", log.getvalue())
             target["integration"] = "zha"
             panel["blueprints"][key] = ["zha"]
             check_blueprint_inputs(key, inputs, [panel, valve])
-            self.assertIn("tp-wgzba blueprint.input.group.panel candidate mqtt", log.getvalue())
+            self.assertIn("panel blueprint.input.group.panel candidate mqtt", log.getvalue())
             self.assertEqual(panel["blueprints"][key], ["zha"])
             # A templated alternative cannot establish an explicit exclusion.
             panel["blueprints"][key] = ["zha", "mqtt"]
             options[1]["model_id"] = "{{ dynamic_model }}"
             check_blueprint_inputs(key, inputs, [panel])
-            self.assertIn("tp-wgzba blueprint.input.group.panel uncertain", log.getvalue())
-            options[1]["model_id"] = "TP-WGZBA"
+            self.assertIn("panel blueprint.input.group.panel uncertain", log.getvalue())
+            options[1]["model_id"] = "PANEL"
         valve["blueprints"][key] = ["mqtt"]
-        with self.assertRaisesRegex(ValueError, f"{key}/trv-zbl.*group.valve.*mqtt"):
+        with self.assertRaisesRegex(ValueError, f"{key}/valve.*group.valve.*mqtt"):
             check_blueprint_inputs(key, inputs, [panel, valve])
 
     def test_unrelated_selector_cannot_mask_conflict(self):
         """Limit incomplete evidence to the model and platform it could describe."""
-        key = "door_window_link_tp_wgzba"
-        panel = next(d for d in load_devices(REPO_ROOT / "devices/catalog.yaml") if d["id"] == "tp-wgzba")
+        key = "demo"
+        panel, _ = self.selector_devices()
         panel["blueprints"][key] = ["mqtt"]
         # Neither a different manufacturer nor a ZHA-only wildcard can admit MQTT.
         for other in ({"integration": "zha", "manufacturer": "OTHER"},
                       {"integration": "mqtt", "manufacturer": "OTHER"},
                       {"integration": "zha"}, {"integration": "mqtt", "model_id": "OTHER"},
-                      {"model": "TRV-ZBL"}):
+                      {"model": "VALVE"}):
             inputs = {
-                "panel": {"selector": {"device": {"filter": {"integration": "zha", "model": "TP-WGZBA"}}}},
+                "panel": {"selector": {"device": {"filter": {"integration": "zha", "model": "PANEL"}}}},
                 "other": {"selector": {"device": {"filter": other}}},
             }
-            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "tp-wgzba.*panel.*mqtt"):
+            with self.subTest(other=other), self.assertRaisesRegex(ValueError, "panel.*panel.*mqtt"):
                 check_blueprint_inputs(key, inputs, [panel])
 
     def test_custom_selector_predicates(self):
         """Match custom model fields, including AND predicates and alternate rules."""
-        key = "trv_target_temperature_link_tp_wgzba"
-        panel = next(d for d in load_devices(REPO_ROOT / "devices/catalog.yaml") if d["id"] == "tp-wgzba")
-        mqtt = {"integration": "mqtt", "model": "Zigbee thermostat panel", "model_id": "TP-WGZBA"}
+        key = "demo"
+        panel, _ = self.selector_devices()
+        mqtt = {"integration": "mqtt", "model": "Zigbee thermostat panel", "model_id": "PANEL"}
         inputs = {"panel": {"selector": {"device": {"filter": [
-            {"integration": "zha", "model": "TP-WGZBA"}, mqtt,
+            {"integration": "zha", "model": "PANEL"}, mqtt,
         ]}}}}
         # The MQTT rule may identify a panel by model alone, or require both fields.
         rule = panel["match_rules"][1]
@@ -126,15 +135,19 @@ class TestCatalogSources(TestCase):
     def test_blueprint_matrix(self):
         """Check shared resources and per-device platforms in the source catalog."""
         doc = build_catalog({}, {})
-        # Shared IDs must appear only once in the resource table.
+        # Shared IDs must appear once per YAML file, regardless of the number of devices.
+        authored = (REPO_ROOT / "blueprints").rglob("*.yaml")
+        self.assertCountEqual(doc["blueprints"], (path.stem for path in authored))
+        devices = load_yaml(REPO_ROOT / "devices" / "catalog.yaml")
         links = {d["id"]: d["blueprints"] for d in doc["devices"]}
-        self.assertEqual(len(doc["blueprints"]), 4)
-        self.assertEqual(sum(map(len, links.values())), 10)
-        self.assertEqual(links["snzb-02ul"], {})
-        key = "trv_target_temperature_link_tp_wgzba"
-        self.assertEqual(links["tp-wgzba"][key], ["zha", "mqtt"])
-        for valve in ("trv-zbl", "trv-zbt", "trvzb"):
-            self.assertEqual(links[valve][key], ["zha"])
+        self.assertCountEqual((d["id"] for d in doc["devices"]), devices)
+        for device_id, device in devices.items():
+            # The generator normalizes platform order.
+            expected = device.get("blueprints", {})
+            self.assertIsInstance(links[device_id], dict, device_id)
+            self.assertEqual(links[device_id].keys(), expected.keys(), device_id)
+            for blueprint_id, platforms in expected.items():
+                self.assertCountEqual(links[device_id][blueprint_id], platforms, f"{device_id}/{blueprint_id}")
 
     def test_fork_catalog_v3_uses_resolved_links(self):
         """Use a pushed fork/ref for first-party files and preserve a pinned Quirk origin."""
@@ -195,17 +208,17 @@ class TestCatalogSources(TestCase):
                 {}, repository="example/fork", ref=sha, pages=pages, publish=True, host_on_pages=True,
             )
         checked = [call.args[0] for call in verify.call_args_list]
-        images = {item["id"]: item.get("image") for item in hosted["devices"]}
-        self.assertEqual(images["swv-zfe"], f"{pages}/devices/images/swv-zf.png")
-        self.assertEqual(images["swv-zfe"], images["swv-zfu"])
-        self.assertEqual(images["swv-zf2"], f"{pages}/devices/images/swv-zf2.png")
-        for model in ("swv-zf2e", "swv-zf2u", "swv-zn2e", "swv-zn2u"):
-            self.assertEqual(images[model], images["swv-zf2"])
-        self.assertEqual(images["swv-znu"], f"{pages}/devices/images/swv-zn.png")
-        self.assertEqual(hosted_blobs["devices/images/swv-zf.png"], (REPO_ROOT / "devices/images/swv-zf.png").read_bytes())
+        devices = load_yaml(REPO_ROOT / "devices/catalog.yaml")
+        images = {key: "devices/" + d["image"] for key, d in devices.items() if "image" in d}
+        for catalog, base in ((hosted, pages), (preview, "https://raw.githubusercontent.com/example/fork/master/extensions")):
+            self.assertEqual(
+                {d["id"]: d["image"] for d in catalog["devices"] if "image" in d},
+                {key: f"{base}/{path}" for key, path in images.items()},
+            )
+        self.assertEqual({p for p in hosted_blobs if p.startswith("devices/")}, set(images.values()))
+        for path in set(images.values()):
+            self.assertEqual(hosted_blobs[path], (REPO_ROOT / path).read_bytes())
         self.assertFalse(any(path.startswith("devices/") for path in preview_blobs))
-        self.assertIn("https://raw.githubusercontent.com/example/fork/master/extensions/devices/images/swv-zf.png",
-                      [item.get("image") for item in preview["devices"]])
         self.assertTrue(any(f"/{sha}/extensions/blueprints/" in url for url in checked))
         self.assertTrue(any(f"/{sha}/extensions/dashboard/" in url for url in checked))
         self.assertFalse(any(path.startswith(("blueprints/", "dashboard/")) for path in preview_blobs))
@@ -238,15 +251,28 @@ class TestCatalogSources(TestCase):
     def test_pushed_repository_resolves_links_and_keeps_digest(self):
         """A pushed ref supplies install links; Pages and fork Quirks share one digest."""
         quirks, local, upstream = catalog_groups()
-        devices = load_yaml(REPO_ROOT / "devices" / "catalog.yaml")
-        declared = {}
-        for device in devices.values():
-            for quirk_id in device.get("quirks") or []:
-                declared.setdefault(quirk_id, []).append(f'QuirkBuilder("SONOFF", "{device["model"]}")')
-        scripts = {
-            source["file"]: ("\n".join(declared[key]) + "\n").encode()
-            for key, source in quirks.items()
-        }
+        devices = load_devices(REPO_ROOT / "devices/catalog.yaml")
+        responses = {}
+        scripts = {}
+        for key, source in quirks.items():
+            repo, commit = source["repository"], source["commit"]
+            # Several files can be pinned at different commits on the same PR or branch.
+            if "pr" in source:
+                route = f"repos/{repo}/pulls/{source['pr']}"
+                responses.setdefault(route, {"head": {"sha": commit, "repo": {"full_name": repo}}})
+                responses.setdefault(f"{route}/commits?per_page=100&page=1", []).append({"sha": commit})
+            else:
+                route = f"repos/{repo}/branches/{quote(source['branch'], safe='')}"
+                tip = responses.setdefault(route, {"commit": {"sha": commit}})["commit"]["sha"]
+                if tip != commit:
+                    responses[f"repos/{repo}/compare/{commit}...{tip}"] = {"status": "ahead"}
+            # Match the complete URL so forks can use the same source path.
+            url = f"https://raw.githubusercontent.com/{repo}/{commit}/{source['file']}"
+            scripts[url] = "".join(
+                f'QuirkBuilder("{rule["predicates"]["manufacturer"]}", "{rule["predicates"]["model"]}")\n'
+                for device in devices if key in device["quirks"]
+                for rule in device["match_rules"] if rule["integration"] == "zha"
+            ).encode()
         files = {
             path.relative_to(REPO_ROOT).as_posix(): path.read_bytes()
             for path in (REPO_ROOT / "blueprints").rglob("*.yaml")
@@ -265,15 +291,12 @@ class TestCatalogSources(TestCase):
                 if not payload:
                     raise OSError("rate limited")
                 repo = route.split("repos/", 1)[1].split("/releases/", 1)[0]
-                key, source = next(item for item in upstream.items() if item[1]["repository"] == repo)
-                asset = card_asset(key, source)
-                url = f"https://github.com/{repo}/releases/download/v1.2.3/{asset}"
+                assets = {card_asset(k, v) for k, v in upstream.items() if v["repository"] == repo}
                 return {"id": 9, "tag_name": "v1.2.3", "draft": False, "prerelease": False, "assets": [
-                    {"name": asset, "browser_download_url": url, "size": 128},
+                    {"name": asset, "browser_download_url": f"https://github.com/{repo}/releases/download/v1.2.3/{asset}",
+                     "size": 128} for asset in assets
                 ]}
-            pr = int(route.split("/pulls/")[1].split("/")[0])
-            commit = next(source["commit"] for source in quirks.values() if source["pr"] == pr)
-            return {"head": {"sha": commit, "repo": {"full_name": "zigpy/zha-device-handlers"}}}
+            return responses[route]
 
         def body(url, headers=None, *, missing=(), changed=()):
             """Serve pushed bytes, or the missing and unpushed failures under test."""
@@ -285,9 +308,8 @@ class TestCatalogSources(TestCase):
                 return b"not pushed\n"
             if relative:
                 return files[relative]
-            quirk = next((item for item in scripts if url.endswith("/" + item)), "")
-            if quirk:
-                return scripts[quirk]
+            if url in scripts:
+                return scripts[url]
             raise OSError("missing " + url)
 
         def build(previous=None, pages=None, *, publish=False, host_on_pages=False, **download_args):
@@ -318,7 +340,7 @@ class TestCatalogSources(TestCase):
         for key, source in quirks.items():
             self.assertEqual(
                 doc["quirks"][key]["download_url"],
-                f"https://raw.githubusercontent.com/zigpy/zha-device-handlers/{source['commit']}/{source['file']}",
+                f"https://raw.githubusercontent.com/{source['repository']}/{source['commit']}/{source['file']}",
             )
             self.assertNotIn("sha256", doc["quirks"][key])
         for key, source in local.items():
@@ -506,12 +528,12 @@ class TestCatalogSources(TestCase):
                 read_baseline(None, "https://example.com/catalog.json", False)
         published = json.dumps({
             "schema_version": 1, "revision": 4,
-            "devices": [{"quirks": ["sonoff.snzb02dr2"]}],
+            "devices": [{"quirks": ["sonoff.demo"]}],
         }).encode()
         with patch("generate_catalog.download", return_value=published):
             document, legacy = read_baseline(None, "https://example.com/catalog.json", False)
             self.assertEqual(document["schema_version"], 1)
-            self.assertEqual(document["devices"][0]["quirks"], ["sonoff.snzb02dr2"])
+            self.assertEqual(document["devices"][0]["quirks"], ["sonoff.demo"])
             self.assertNotIn("revision", document)
             self.assertTrue(legacy)
 
@@ -576,10 +598,10 @@ class TestCatalogSources(TestCase):
     def test_missing_published_quirk_is_staged_again(self):
         """Republish when the catalog JSON matches but its quirk file is gone."""
         url = "https://example.com/catalog.json"
-        relative = "quirks/swv2c-quirk/quirk.py"
+        relative = "quirks/demo-quirk/quirk.py"
         catalog = {
             "schema_version": 1, "devices": [],
-            "quirks": {"swv2c-quirk": {
+            "quirks": {"demo-quirk": {
                 "version": "1.0.0", "download_url": f"https://example.com/{relative}",
             }},
         }
@@ -593,22 +615,22 @@ class TestCatalogSources(TestCase):
             ]
             with patch.object(sys, "argv", args), patch.dict(os.environ, {"GITHUB_OUTPUT": str(flag)}), patch(
                 "generate_catalog.read_baseline", return_value=(catalog, False),
-            ), patch("generate_catalog.build_from_sources", return_value=(catalog, {relative: b"print('swv')\n"})), patch(
+            ), patch("generate_catalog.build_from_sources", return_value=(catalog, {relative: b"print('demo')\n"})), patch(
                 "generate_catalog.validate_catalog",
             ), patch("generate_catalog.download", side_effect=HTTPError(
-                "https://example.com/quirks/swv2c-quirk/quirk.py", 404, "missing", hdrs=None, fp=None,
+                "https://example.com/quirks/demo-quirk/quirk.py", 404, "missing", hdrs=None, fp=None,
             )):
                 self.assertEqual(main(), 0)
-            self.assertEqual((root / relative).read_bytes(), b"print('swv')\n")
+            self.assertEqual((root / relative).read_bytes(), b"print('demo')\n")
             self.assertIn("changed=true", flag.read_text(encoding="utf-8"))
 
     def test_present_published_quirks_are_not_republished(self):
         """Leave Pages alone when the same quirk file is still being served."""
         url = "https://example.com/catalog.json"
-        relative = "quirks/swv2c-quirk/1.0.0/quirk.py"
+        relative = "quirks/demo-quirk/1.0.0/quirk.py"
         catalog = {
             "schema_version": 1, "devices": [],
-            "quirks": {"swv2c-quirk": {
+            "quirks": {"demo-quirk": {
                 "version": "1.0.0", "download_url": f"https://example.com/{relative}",
             }},
         }
@@ -619,8 +641,8 @@ class TestCatalogSources(TestCase):
             args = ["generate_catalog", "--repository", "owner/repo", "--output", str(output), "--published-url", url]
             with patch.object(sys, "argv", args), patch.dict(os.environ, {"GITHUB_OUTPUT": str(flag)}), patch(
                 "generate_catalog.read_baseline", return_value=(catalog, False),
-            ), patch("generate_catalog.build_from_sources", return_value=(catalog, {relative: b"print('swv')\n"})), patch(
-                "generate_catalog.download", return_value=b"print('swv')\n"), patch(
+            ), patch("generate_catalog.build_from_sources", return_value=(catalog, {relative: b"print('demo')\n"})), patch(
+                "generate_catalog.download", return_value=b"print('demo')\n"), patch(
                 "generate_catalog.stage_quirks",
             ) as stage:
                 self.assertEqual(main(), 0)

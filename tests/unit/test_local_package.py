@@ -21,7 +21,8 @@ from custom_components.sonoff_device_hub.panel.websocket import PackageUploadVie
 from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError
 from custom_components.sonoff_device_hub.runtime.events import EventLog
 
-KEY = "door_window_link_tp_wgzba"
+KEY = "test_contact_link"
+BLUEPRINT = Path("tests/fixtures/blueprints/v1.yaml")
 PATH = f"blueprints/automation/sonoff/{KEY}.yaml"
 REG = "custom_components.sonoff_device_hub.catalog.registry."
 STATIC = "custom_components.sonoff_device_hub.catalog.local_package."
@@ -29,8 +30,8 @@ STATIC = "custom_components.sonoff_device_hub.catalog.local_package."
 
 def fixture(extra=None, change=b"", wire=None, include_payload=True, image=None, art=None):
     """Generate a fully local source with one native blueprint."""
-    # Use a real automation file with !input placeholders.
-    raw = (Path("extensions") / PATH).read_bytes() + change
+    # Use the synthetic automation with !input placeholders.
+    raw = BLUEPRINT.read_bytes() + change
     import re
     version = re.search(rb"version:\s*(\d+\.\d+\.\d+)", raw)[1].decode()
     doc = {"schema_version": 1, "built_at": "2025-01-01T00:00:00Z", "devices": [{
@@ -104,7 +105,7 @@ class PackageTests(IsolatedAsyncioTestCase):
     async def test_offline_image_is_private_and_must_be_referenced(self):
         """Only the active package may supply the exact declared binary member."""
         path = "devices/images/demo.png"
-        raw = Path("extensions/devices/images/trv-zbl.png").read_bytes()
+        raw = Path("tests/fixtures/device.png").read_bytes()
         for blob in (fixture(image=path), fixture(art=raw), fixture(image=path, art=b"not a PNG"),
                      fixture(image="devices/images/../demo.png", art=raw)):
             with self.assertRaises(CatalogError):
@@ -237,7 +238,7 @@ class PackageTests(IsolatedAsyncioTestCase):
         real_timeout = asyncio.timeout
         with patch(REG + "asyncio.timeout", lambda _seconds: real_timeout(0.01)), self.assertRaises(CatalogError):
             await self.registry.async_activate("admin", "token")
-        self.assertEqual(self.file.read_bytes(), (Path("extensions") / PATH).read_bytes())
+        self.assertEqual(self.file.read_bytes(), BLUEPRINT.read_bytes())
         self.assertEqual(self.registry.source_options(), committed)
 
         self.stage(b"\n# replacement\n")

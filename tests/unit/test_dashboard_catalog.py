@@ -18,27 +18,27 @@ class DashboardCatalogTests(unittest.TestCase):
         """Load the published snapshot with the shared Hub schema."""
         self.data = self._resolve()
         self.assertNotIn("revision", self.data)
-        self.assertTrue(any(card["id"] == "trv-schedule-card" for card in self.data["dashboard"]))
+        self.assertTrue(any(card["id"] == "test-valve-card" for card in self.data["dashboard"]))
 
     def test_mqtt_and_zha_cards_match_integrations(self):
         """Upstream MQTT card and local ZHA card bind to the right integrations."""
         data = self._resolve()
         inventory = [
-            LocalDevice("mqtt", "TRV", "SONOFF", "TRV", "TRV-ZBL", "mqtt"),
-            LocalDevice("zha-trv", "TRV ZHA", "SONOFF", "TRV-ZBL", None, "zha"),
-            LocalDevice("zha-tp", "TP", "SONOFF", "TP-WGZBA", None, "zha"),
+            LocalDevice("mqtt", "Valve", "SONOFF", "Valve", "TEST-VALVE", "mqtt"),
+            LocalDevice("zha-valve", "Valve ZHA", "SONOFF", "TEST-VALVE", None, "zha"),
+            LocalDevice("zha-panel", "Panel", "SONOFF", "TEST-PANEL", None, "zha"),
         ]
         view = build_view((inventory, 0), data, "0.1.2")
         rows = {device["id"]: device for device in view.devices}
         self.assertTrue(any(
-            item["type"] == "dashboard_card" and item["id"] == "trv-schedule-card"
+            item["type"] == "dashboard_card" and item["id"] == "test-valve-card"
             for item in rows["mqtt"]["applicable_extensions"]
         ))
         self.assertFalse(any(
-            item["type"] == "dashboard_card" and item["id"] == "trv-schedule-card"
-            for item in rows["zha-trv"]["applicable_extensions"]
+            item["type"] == "dashboard_card" and item["id"] == "test-valve-card"
+            for item in rows["zha-valve"]["applicable_extensions"]
         ))
         self.assertTrue(any(
-            item["type"] == "dashboard_card" and item["id"] == "tp-wgzba-schedule-card"
-            for item in rows["zha-tp"]["applicable_extensions"]
+            item["type"] == "dashboard_card" and item["id"] == "test-panel-schedule-card"
+            for item in rows["zha-panel"]["applicable_extensions"]
         ))

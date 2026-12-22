@@ -32,8 +32,9 @@ Copy-Item -LiteralPath "$PSScriptRoot/fixtures/dashboard_card_fixture" -Destinat
 if ($ExtensionsZip) {
     Copy-Item -LiteralPath $ExtensionsZip -Destination "$fixtures/source.zip"
 } else {
-    # Hub resource tests only need the local SONOFF module.
-    Copy-Item -LiteralPath "$root/extensions/dashboard/sonoff/swv-schedule.js" -Destination $fixtures
+    # Let the fixture select a declared module, including custom asset names.
+    Copy-Item -LiteralPath "$root/extensions/dashboard/sonoff" -Destination $fixtures -Recurse
+    Copy-Item -LiteralPath "$root/extensions/devices/catalog.yaml" -Destination "$fixtures/devices.yaml"
     Copy-Item -LiteralPath "$root/extensions/dashboard/catalog.yaml" -Destination $fixtures
 }
 

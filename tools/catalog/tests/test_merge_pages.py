@@ -15,7 +15,7 @@ import generate_catalog as generator
 from merge_pages import PublishedMismatch, main, merge, rollback, verify_published
 
 
-RELATIVE = "quirks/swv2c-quirk/1.0.0/quirk.py"
+RELATIVE = "quirks/demo-quirk/1.0.0/quirk.py"
 PRODUCTION = "https://pages.example/catalog.json"
 PREVIEW = "https://pages.example/preview/catalog.json"
 
@@ -28,7 +28,7 @@ def http_error(url, code):
 def write_snapshot(root: Path, body: bytes, *, changed="true", previous: bytes | None = None) -> None:
     """Write the minimum snapshot a prefix publish needs."""
     root.mkdir(parents=True, exist_ok=True)
-    catalog = {"schema_version": 1, "quirks": {"swv2c-quirk": {"version": "1.0.0", "download_url": "https://pages.example/" + RELATIVE}}}
+    catalog = {"schema_version": 1, "quirks": {"demo-quirk": {"version": "1.0.0", "download_url": "https://pages.example/" + RELATIVE}}}
     (root / "catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
     target = root / RELATIVE
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -51,12 +51,12 @@ class MergePagesTests(TestCase):
             root = Path(directory)
             source, public = root / "snapshot", root / "public"
             write_snapshot(source, b"from-preview")
-            artwork = "devices/images/trv-zbl.png"
-            png = (generator.REPO_ROOT / artwork).read_bytes()
+            artwork = "devices/images/demo.png"
+            png = next((generator.REPO_ROOT / "devices/images").glob("*.png")).read_bytes()
             live_catalog = json.dumps({
                 "schema_version": 1,
                 "devices": [{"image": "https://pages.example/" + artwork}] * 2,
-                "quirks": {"swv2c-quirk": {
+                "quirks": {"demo-quirk": {
                     "version": "1.0.0",
                     "download_url": "https://pages.example/" + RELATIVE,
                 }},
@@ -218,7 +218,7 @@ class MergePagesTests(TestCase):
                     "version": "1.0.0",
                     "import_url": "https://github.com/owner/repo/blob/master/extensions/blueprints/automation/sonoff/door.yaml",
                 }},
-                "quirks": {"swv2c-quirk": {
+                "quirks": {"demo-quirk": {
                     "version": "1.0.0",
                     "download_url": "https://raw.githubusercontent.com/owner/up/" + "a" * 40 + "/file.py",
                 }},
@@ -331,11 +331,10 @@ class ProductionSiteTests(TestCase):
 
     def test_legacy_binding_identity(self):
         """Reject stale identity rules before copying platforms to an old device."""
-        source = next(d for d in generator.load_devices(generator.REPO_ROOT / "devices/catalog.yaml")
-                      if d["id"] == "tp-wgzba")
-        key = "trv_target_temperature_link_tp_wgzba"
-        path = "blueprints/" + generator.blueprint_relative(key)
-        live = {path: (generator.REPO_ROOT / path).read_bytes().replace(b"\r\n", b"\n")}
+        key = "demo"
+        manifest = {"panel": {"model": "PANEL", "integrations": ["zha", "mqtt"], "blueprints": {key: ["zha"]}}}
+        self.enterContext(patch.object(generator, "load_yaml", return_value=manifest))
+        source, = generator.load_devices(Path("devices.yaml"))
         # Keep the ID and file stable while changing one part of the legacy identity.
         zha, mqtt = source["match_rules"]
         other = dict(mqtt, predicates=dict(mqtt["predicates"], model_id="OTHER-MODEL"))
@@ -344,8 +343,8 @@ class ProductionSiteTests(TestCase):
             legacy = dict(source, blueprints=[key])
             legacy[field] = value
             previous = {"devices": [legacy], "blueprints": {key: {}}}
-            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, f"tp-wgzba.*{field}"):
-                generator.migrate_blueprint_bindings(previous, live)
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, f"panel.*{field}"):
+                generator.migrate_blueprint_bindings(previous, {})
             self.assertEqual(legacy["blueprints"], [key])
 
     def test_selective_publish_and_recovery(self):

@@ -35,21 +35,21 @@ class QuirkPreflightTests(unittest.TestCase):
 
     def test_multi_model_registration(self):
         """Include both builders and their extra models in approval and conflict checks."""
-        # Match the two registration chains used by swv1c.
-        raw = (b'QuirkBuilder("SONOFF","SWV-ZFU").also_applies_to("SONOFF","SWV-ZFE")\n'
-               b'QuirkBuilder("SONOFF","SWV-ZNU").also_applies_to("SONOFF","SWV-ZNE")\n')
-        expected = {("SONOFF", "SWV-" + suffix) for suffix in ("ZFU", "ZFE", "ZNU", "ZNE")}
+        # Match the two registration chains used by a multi-model fixture.
+        raw = (b'QuirkBuilder("SONOFF","TEST-A1").also_applies_to("SONOFF","TEST-A2")\n'
+               b'QuirkBuilder("SONOFF","TEST-B1").also_applies_to("SONOFF","TEST-B2")\n')
+        expected = {("SONOFF", "TEST-" + suffix) for suffix in ("A1", "A2", "B1", "B2")}
         target = catalog_quirk_target(raw, expected)
         self.assertEqual(target.registrations, expected)
         with self.assertRaisesRegex(QuirkPreflightError, "unsafe_quirk"):
-            catalog_quirk_target(raw.replace(b'"SWV-ZNE"', b'model'))
+            catalog_quirk_target(raw.replace(b'"TEST-B2"', b'model'))
         with self.assertRaisesRegex(QuirkPreflightError, "incompatible_device"):
             catalog_quirk_target(raw, expected | {("SONOFF", "missing")})
         with self.assertRaises(QuirkPreflightError):
             verify_reviewed_quirk(raw, size=len(raw), artifact_digest="0"*64, reviewed_digest="0"*64, target=target)
         with TemporaryDirectory() as scratch:
             root = Path(scratch)
-            (root / "custom.py").write_bytes(b'QuirkBuilder("SONOFF","SWV-ZNE")')
+            (root / "custom.py").write_bytes(b'QuirkBuilder("SONOFF","TEST-B2")')
             with self.assertRaisesRegex(QuirkPreflightError, "custom_quirk_conflict"):
                 plan_custom_quirk_backup(root, target, raw)
 
@@ -115,9 +115,9 @@ class QuirkPreflightTests(unittest.TestCase):
         with TemporaryDirectory() as scratch:
             root = Path(scratch)
             target = root / "target.py"
-            unrelated = root / "trvzb.py"
+            unrelated = root / "other_valve.py"
             target.write_bytes(CANDIDATE)
-            shared = CANDIDATE.replace(b'"C3-FIXTURE")', b'"TRVZB").applies_to("SONOFF", "TRV-ZBT")')
+            shared = CANDIDATE.replace(b'"C3-FIXTURE")', b'"OTHER-VALVE").applies_to("SONOFF", "OTHER-VALVE-B")')
             unrelated.write_bytes(shared)
             existing = target.with_suffix(".back")
             existing.write_bytes(b"previous backup")
@@ -136,28 +136,28 @@ class QuirkPreflightTests(unittest.TestCase):
         """Back up same-model conflicts even when the user chose a non-identifier name."""
         with TemporaryDirectory() as scratch:
             root = Path(scratch)
-            target = root / "tp-wgzba.py"
+            target = root / "test-panel.py"
             target.write_bytes(CANDIDATE)
             approved = plan_custom_quirk_backup(root, TARGET, CANDIDATE)
             self.assertEqual(approved, QuirkBackup(
-                "tp-wgzba.py", "tp-wgzba.back", sha256(CANDIDATE).hexdigest(),
+                "test-panel.py", "test-panel.back", sha256(CANDIDATE).hexdigest(),
             ))
             move_quirk_backup(root, approved)
             self.assertFalse(target.exists())
-            self.assertEqual((root / "tp-wgzba.back").read_bytes(), CANDIDATE)
+            self.assertEqual((root / "test-panel.back").read_bytes(), CANDIDATE)
 
     def test_backup_skips_only_canonical_hub_modules(self):
         """Treat non-SemVer sonoff_hub_* names as user scripts while ignoring Hub releases."""
         with TemporaryDirectory() as scratch:
             root = Path(scratch)
-            owned = root / "sonoff_hub_tp_wgzba_quirk_1_0_0.py"
+            owned = root / "sonoff_hub_test_panel_quirk_1_0_0.py"
             owned.write_bytes(CANDIDATE)
             self.assertIsNone(plan_custom_quirk_backup(root, TARGET, CANDIDATE))
-            fake = root / "sonoff_hub_tp_wgzba.py"
+            fake = root / "sonoff_hub_test_panel.py"
             fake.write_bytes(CANDIDATE)
             approved = plan_custom_quirk_backup(root, TARGET, CANDIDATE)
-            self.assertEqual(approved.source, "sonoff_hub_tp_wgzba.py")
-            self.assertEqual(approved.destination, "sonoff_hub_tp_wgzba.back")
+            self.assertEqual(approved.source, "sonoff_hub_test_panel.py")
+            self.assertEqual(approved.destination, "sonoff_hub_test_panel.back")
 
     def test_shared_filtered_and_v1_same_model_scripts_are_backed_up(self):
         """Back up any root script that declares the target model, regardless of quirk shape."""

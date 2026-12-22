@@ -29,15 +29,15 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
     def test_platform_scoped_blueprint_queries(self):
         """Select by actual integration even when no valve is paired."""
         data = validate_catalog_bundle(sample_catalog_bytes())
-        panel = next(d for d in data["devices"] if d["id"] == "tp-wgzba")
-        door = "door_window_link_tp_wgzba"
-        link = "trv_target_temperature_link_tp_wgzba"
+        panel = next(d for d in data["devices"] if d["id"] == "test-panel")
+        door = "test_contact_link"
+        link = "test_target_link"
         panel["blueprints"][link] = ["zha", "mqtt"]
         # Only the ZHA panel may see the door automation.
-        inventory = [LocalDevice("m", "Panel", "SONOFF", "Panel", "TP-WGZBA", "mqtt")]
+        inventory = [LocalDevice("m", "Panel", "SONOFF", "Panel", "TEST-PANEL", "mqtt")]
         for paired in (False, True):
             if paired:
-                inventory.append(LocalDevice("z", "Panel", "SONOFF", "TP-WGZBA", None, "zha"))
+                inventory.append(LocalDevice("z", "Panel", "SONOFF", "TEST-PANEL", None, "zha"))
             view = build_view((inventory, 0), data, "test", {("blueprint", door)})
             self.assertEqual([row["id"] for row in view.blueprints("m")], [link])
             self.assertEqual(view.extension(door, "m")["match"]["state"], "incompatible")
@@ -53,62 +53,62 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         ids = [row["id"] for row in rows]
         self.assertEqual(ids, sorted(self.index_ids))
         self.assertTrue(all(row["matched_count"] == 0 for row in rows))
-        tp = next(row for row in rows if row["id"] == "tp-wgzba")
-        self.assertIn("zha", tp["integrations"])
-        self.assertIn("mqtt", tp["integrations"])
-        self.assertGreater(tp["extension_count"], 0)
+        panel = next(row for row in rows if row["id"] == "test-panel")
+        self.assertIn("zha", panel["integrations"])
+        self.assertIn("mqtt", panel["integrations"])
+        self.assertGreater(panel["extension_count"], 0)
 
     def test_in_home_overlay_does_not_hide_unpaired(self):
         """Paired and unpaired models both appear; only match counts differ."""
         inventory = [
-            LocalDevice("zha-tp", "TP", "SONOFF", "TP-WGZBA", None, "zha"),
+            LocalDevice("zha-panel", "Panel", "SONOFF", "TEST-PANEL", None, "zha"),
         ]
         rows = {row["id"]: row for row in build_supported_devices((inventory, 0), self.data)}
         self.assertEqual(set(rows), set(self.index_ids))
-        self.assertEqual(rows["tp-wgzba"]["matched_count"], 1)
-        self.assertEqual(rows["tp-wgzba"]["matched_device_ids"], ["zha-tp"])
-        self.assertEqual(rows["trv-zbl"]["matched_count"], 0)
+        self.assertEqual(rows["test-panel"]["matched_count"], 1)
+        self.assertEqual(rows["test-panel"]["matched_device_ids"], ["zha-panel"])
+        self.assertEqual(rows["test-valve"]["matched_count"], 0)
 
     def test_quirk_only_model_keeps_mqtt_in_home_and_model_updates(self):
         """Supported retains the full model even when My Devices has no applicable extension."""
         data = validate_catalog_bundle(sample_catalog_bytes())
-        valve = next(item for item in data["devices"] if item["id"] == "trv-zbl")
+        valve = next(item for item in data["devices"] if item["id"] == "test-valve")
         valve.update(blueprints={}, dashboard=[])
-        inventory = ([LocalDevice("valve", "Valve", "SONOFF", "Valve", "TRV-ZBL", "mqtt")], 0)
-        rows = build_supported_devices(inventory, data, {("zha_quirk", "trv-zbl-quirk")})
-        row = next(item for item in rows if item["id"] == "trv-zbl")
+        inventory = ([LocalDevice("valve", "Valve", "SONOFF", "Valve", "TEST-VALVE", "mqtt")], 0)
+        rows = build_supported_devices(inventory, data, {("zha_quirk", "test-valve-quirk")})
+        row = next(item for item in rows if item["id"] == "test-valve")
         self.assertEqual(row["matched_device_ids"], ["valve"])
         self.assertEqual(row["extension_count"], 1)
         self.assertTrue(row["update_available"])
-        self.assertEqual(catalog_device_detail(data, "trv-zbl")["quirks"][0]["id"], "trv-zbl-quirk")
+        self.assertEqual(catalog_device_detail(data, "test-valve")["quirks"][0]["id"], "test-valve-quirk")
 
     def test_catalog_detail_labels_card_integrations(self):
         """Model detail keeps zha/mqtt labels on dashboard cards."""
-        detail = catalog_device_detail(self.data, "trv-zbl")
+        detail = catalog_device_detail(self.data, "test-valve")
         self.assertIsNotNone(detail)
         self.assertEqual(detail["blueprints"][0]["integrations"], ["zha"])
         data = validate_catalog_bundle(sample_catalog_bytes())
-        data["devices"][-1]["blueprints"]["trv_target_temperature_link_tp_wgzba"].append("mqtt")
-        row = next(r for r in build_supported_devices(([], 0), data) if r["id"] == "trv-zbl")
+        data["devices"][-1]["blueprints"]["test_target_link"].append("mqtt")
+        row = next(r for r in build_supported_devices(([], 0), data) if r["id"] == "test-valve")
         self.assertEqual(row["blueprint_count"], 1)
-        self.assertEqual(catalog_device_detail(data, "trv-zbl")["blueprints"][0]["integrations"], ["zha", "mqtt"])
+        self.assertEqual(catalog_device_detail(data, "test-valve")["blueprints"][0]["integrations"], ["zha", "mqtt"])
         self.assertTrue(detail["quirks"])
-        card = next(item for item in detail["dashboard"] if item["id"] == "trv-schedule-card")
+        card = next(item for item in detail["dashboard"] if item["id"] == "test-valve-card")
         self.assertEqual(card["integrations"], ["mqtt"])
 
     async def test_device_lists_aggregate_local_extension_updates(self):
         """Mark compatible models using installed versions and one published snapshot."""
         inventory = ([
-            LocalDevice("sensor", "Sensor", "SONOFF", "SNZB-02DR2", None, "zha"),
-            LocalDevice("contact-zha", "Contact", "SONOFF", "TP-WGZBA", None, "zha"),
-            LocalDevice("contact-mqtt", "Contact", "SONOFF", "Contact", "TP-WGZBA", "mqtt"),
-            LocalDevice("valve", "Valve", "SONOFF", "Valve", "TRV-ZBL", "mqtt"),
+            LocalDevice("sensor", "Sensor", "SONOFF", "TEST-SENSOR", None, "zha"),
+            LocalDevice("contact-zha", "Contact", "SONOFF", "TEST-PANEL", None, "zha"),
+            LocalDevice("contact-mqtt", "Contact", "SONOFF", "Contact", "TEST-PANEL", "mqtt"),
+            LocalDevice("valve", "Valve", "SONOFF", "Valve", "TEST-VALVE", "mqtt"),
         ], 0)
         folder = Path(self.enterContext(TemporaryDirectory()))
         runtime = Runtime(HomeAssistant(str(folder)), "0.3.2")
         runtime.registry.catalog = SimpleNamespace(data=self.data, digest="0" * 64)
         # Read a Settings-imported Blueprint without a Hub installation record.
-        blueprint = folder / "blueprints" / "automation" / runtime.source.blueprint_owner / "remote_source_link_snzb02dr2.yaml"
+        blueprint = folder / "blueprints" / "automation" / runtime.source.blueprint_owner / "test_source_link.yaml"
         blueprint.parent.mkdir(parents=True)
         blueprint.write_text(
             "blueprint:\n  name: Sensor\n  description: |\n    version: 0.9.0\n",
@@ -117,14 +117,14 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         quirks = folder / "zha_quirks"
         quirks.mkdir()
         older = b"installed-quirk\n"
-        (quirks / "sonoff_hub_tp_wgzba_quirk_0_9_0.py").write_bytes(older)
+        (quirks / "sonoff_hub_test_panel_quirk_0_9_0.py").write_bytes(older)
         older_digest = sha256(older).hexdigest()
         runtime.quirks = SimpleNamespace(installed_record=Mock(side_effect=lambda extension_id: (
             {"version": "1.2.3", "directory": str(quirks), "digest": older_digest}
-            if extension_id == "tp-wgzba-quirk" else None
+            if extension_id == "test-panel-quirk" else None
         )))
         runtime.cards.async_list = AsyncMock(return_value=[
-            {"id": "tp-wgzba-schedule-card", "state": "installed", "update_available": True},
+            {"id": "test-panel-schedule-card", "state": "installed", "update_available": True},
         ])
 
         with patch("custom_components.sonoff_device_hub.runtime.runtime.read_inventory", return_value=inventory):
@@ -137,18 +137,18 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
             runtime.cards.async_list.assert_not_awaited()
             # A local card can mark Supported even if the local Quirk is current.
             current = b"current-quirk\n"
-            (quirks / "sonoff_hub_tp_wgzba_quirk_0_9_0.py").unlink()
-            (quirks / "sonoff_hub_tp_wgzba_quirk_1_0_0.py").write_bytes(current)
+            (quirks / "sonoff_hub_test_panel_quirk_0_9_0.py").unlink()
+            (quirks / "sonoff_hub_test_panel_quirk_1_0_0.py").write_bytes(current)
             runtime.quirks.installed_record.side_effect = None
             runtime.quirks.installed_record.return_value = {
                 "version": "0.9.0", "directory": str(quirks), "digest": sha256(current).hexdigest(),
             }
             opened = await runtime.async_supported_devices()
-            self.assertTrue(next(row for row in opened if row["id"] == "tp-wgzba")["update_available"])
+            self.assertTrue(next(row for row in opened if row["id"] == "test-panel")["update_available"])
             await runtime.async_refresh_extension_updates()
             supported_from_cards = await runtime.async_supported_devices()
             runtime.cards.async_list.return_value = [
-                {"id": "trv-schedule-card", "state": "installed", "update_available": True},
+                {"id": "test-valve-card", "state": "installed", "update_available": True},
             ]
             before_refresh, _ = await runtime.async_view(include_updates=True)
             self.assertFalse(next(row for row in before_refresh.devices if row["id"] == "valve")["update_available"])
@@ -157,7 +157,7 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(next(row for row in upstream.devices if row["id"] == "valve")["update_available"])
 
         self.assertEqual({row["id"] for row in view.devices if row["update_available"]}, {"sensor", "contact-zha"})
-        self.assertEqual({row["id"] for row in supported if row["update_available"]}, {"snzb-02dr2", "tp-wgzba"})
-        self.assertTrue(next(row for row in supported_from_cards if row["id"] == "tp-wgzba")["update_available"])
+        self.assertEqual({row["id"] for row in supported if row["update_available"]}, {"test-sensor", "test-panel"})
+        self.assertTrue(next(row for row in supported_from_cards if row["id"] == "test-panel")["update_available"])
         for call in runtime.cards.async_list.await_args_list:
-            self.assertEqual([card["id"] for card in call.args[0]], ["tp-wgzba-schedule-card", "trv-schedule-card"])
+            self.assertEqual([card["id"] for card in call.args[0]], ["test-panel-schedule-card", "test-valve-card"])

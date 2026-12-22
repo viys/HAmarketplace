@@ -7,7 +7,7 @@ from tools.blueprints.blueprint_runner import BlueprintRunner, HandledServiceErr
 def single_source(case, integration="zha"):
     """Configure a real blueprint with explicit target entities and source state."""
     # Shared fixture setup avoids three separate copies of the same execution model.
-    file, model, mqtt_model, _ = case
+    file, model, mqtt_model, _, *options = case
     inputs = dict(target_device="target", source_entity="sensor.source")
     run = BlueprintRunner(ROOT / "automation/sonoff" / file, inputs)
     run.devices["target"] = dict(manufacturer="SONOFF", model=model if integration == "zha" else mqtt_model,
@@ -22,7 +22,8 @@ def single_source(case, integration="zha"):
     run.set_state("select.target_temperature_sensor_select", "external")
     run.set_state("number.target_external_temperature_input", "20", "°C",
                   min=0, max=99.9, step=0.1)
-    if model == "TP-WGZBA" and integration == "zha":
+    # A case can opt into an enum mode entity instead of the default switch.
+    if integration == "zha" and options == ["enum"]:
         mode = "sensor.target_temperature_source_mode"
         run.entity_map["target"][0] = mode
         run.set_state(mode, "external_sensor", device_class="enum")

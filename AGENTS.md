@@ -143,6 +143,10 @@ Leave the body empty when the subject already states the outcome. Otherwise leav
 
 ## Tests
 
+- Use fictional models and resource IDs in shared unit, browser and isolated HA tests. Keep sample files under `tests/fixtures/`. Pass device capabilities to shared checks explicitly.
+- When checking real resources, derive the expected IDs, bindings, platforms and files from the source manifests and directories. Check for missing, extra and duplicate entries. Fixed counts are appropriate for controlled fixtures and protocol rules only.
+- For acceptance tests that need real assets, select a compatible resource from the source catalog or package. Report the missing prerequisite if none qualifies.
+- Keep real model names, resource IDs and expected device behavior in dedicated device, Blueprint or Dashboard tests. Adding a resource should not require edits to shared assertions.
 - Name tests, fixtures, and runners by behavior. Examples: `test_quirk_config.py`, `test_blueprint_import.py`. A Blueprint test stem matches its YAML stem. A reader should be able to tell what a test covers from its name and source.
 - When moving tests, keep feature and regression coverage. Update imports, fixture paths, and discovery together. Remove a check only after confirming its behavior was retired or is covered elsewhere.
 - Coverage gates are `config/testing/coverage_thresholds.json` and `config/testing/dashboard_coverage_thresholds.json`. Do not lower them.

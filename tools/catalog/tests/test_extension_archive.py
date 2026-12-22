@@ -24,22 +24,35 @@ class ExtensionArchiveTests(TestCase):
         self.cache = self.root / "cache"
         self.enterContext(patch.object(pkg, "CACHE_ROOT", self.cache))
         devices = pkg.gen.load_devices(pkg.gen.REPO_ROOT / "devices/catalog.yaml")
+        self.images = {d["id"]: d["image"] for d in devices if "image" in d}
         self.scripts = {}
+        self.models = {}
         for device in devices:
             for key in device["quirks"]:
-                self.scripts.setdefault(key, bytearray()).extend(f'QuirkBuilder("SONOFF", "{device["model"]}")\n'.encode())
+                for rule in device["match_rules"]:
+                    if rule["integration"] == "zha":
+                        model = rule["predicates"]["model"]
+                        self.models.setdefault(key, model)
+                        self.scripts.setdefault(key, bytearray()).extend(f'QuirkBuilder("SONOFF", "{model}")\n'.encode())
         self.pin = self.enterContext(patch.object(pkg.sources, "resolve_quirk",
                                                   side_effect=lambda key, *_: ({}, bytes(self.scripts[key]))))
         self.enterContext(patch.object(pkg.gen, "utc_second", return_value="2026-12-18T07:30:42Z"))
         self.asset = self.enterContext(patch.object(pkg.sources, "download", return_value=b"module"))
         cards = pkg.gen.load_cards(pkg.gen.REPO_ROOT / "dashboard/catalog.yaml")
-        key, source = next((k, v) for k, v in cards.items() if "repository" in v)
-        asset = source.get("asset", key + ".js")
-        url = f"https://github.com/{source['repository']}/releases/download/v1.2.3/{asset}"
-        self.release = dict(id=1, tag_name="v1.2.3", draft=False, prerelease=False,
-                            assets=[dict(name=asset, size=6, browser_download_url=url)])
-        self.api = self.enterContext(patch.object(pkg.sources, "github_api", return_value=self.release))
-        self.card = key
+        upstream = {k: v for k, v in cards.items() if "repository" in v}
+        self.card = next(iter(upstream))
+        releases = {}
+        for key, source in upstream.items():
+            repo = source["repository"]
+            asset = source.get("asset", key + ".js")
+            url = f"https://github.com/{repo}/releases/download/v1.2.3/{asset}"
+            release = releases.setdefault(f"repos/{repo}/releases/latest", dict(
+                id=1, tag_name="v1.2.3", draft=False, prerelease=False, assets=[],
+            ))
+            if not any(item["name"] == asset for item in release["assets"]):
+                release["assets"].append(dict(name=asset, size=6, browser_download_url=url))
+        self.release = releases[f"repos/{upstream[self.card]['repository']}/releases/latest"]
+        self.api = self.enterContext(patch.object(pkg.sources, "github_api", side_effect=releases.__getitem__))
         self.key = next(iter(pkg.gen.load_yaml(pkg.gen.REPO_ROOT / "quirks/catalog.yaml")))
 
     def test_cached_build(self):
@@ -62,6 +75,8 @@ class ExtensionArchiveTests(TestCase):
         self.pin.assert_not_called()
         expected = pkg.build([])
         self.pin.reset_mock()
+        self.api.reset_mock()
+        self.asset.reset_mock()
         # Corrupt one file of each kind, without changing the declarations.
         for kind in ("dashboard", "quirks"):
             entry = next((self.cache / kind).glob("*.cache"))
@@ -70,8 +85,8 @@ class ExtensionArchiveTests(TestCase):
                 pkg.build([], mode="offline")
             self.assertEqual(pkg.build([]), expected)
         self.pin.assert_called_once()
-        self.assertEqual(self.api.call_count, 2)
-        self.assertEqual(self.asset.call_count, 2)
+        self.api.assert_called_once()
+        self.asset.assert_called_once()
 
     def test_refresh(self):
         """Explicit refresh updates both pins and card releases, retaining good bytes on failure."""
@@ -84,8 +99,8 @@ class ExtensionArchiveTests(TestCase):
         self.asset.side_effect = None
         self.asset.return_value = b"new js"
         self.release["tag_name"] = "v2.0.0"
-        asset = self.release["assets"][0]
-        asset["browser_download_url"] = asset["browser_download_url"].replace("v1.2.3", "v2.0.0")
+        for asset in self.release["assets"]:
+            asset["browser_download_url"] = asset["browser_download_url"].replace("v1.2.3", "v2.0.0")
         self.pin.reset_mock()
         doc, files = pkg.build([], mode="refresh")
         self.assertEqual(self.pin.call_count, len(self.scripts))
@@ -98,6 +113,7 @@ class ExtensionArchiveTests(TestCase):
         """Changing one commit invalidates just its own cached registration."""
         pkg.build([])
         self.pin.reset_mock()
+        self.api.reset_mock()
         # Preserve all unrelated manifests and use a different valid SHA.
         load = pkg.gen.load_yaml
         manifest = pkg.gen.REPO_ROOT / "quirks/catalog.yaml"
@@ -108,7 +124,7 @@ class ExtensionArchiveTests(TestCase):
                 pkg.build([], mode="offline")
             pkg.build([])
         self.pin.assert_called_once()
-        self.api.assert_called_once()
+        self.api.assert_not_called()
 
     def test_pair(self):
         """Keep two same-second builds and their exact bytes."""
@@ -134,10 +150,8 @@ class ExtensionArchiveTests(TestCase):
             legacy = dict(doc["devices"][0], blueprints=list(doc["devices"][0]["blueprints"]))
             with self.assertRaises(ValidationError):
                 pkg.validate_package_catalog({**doc, "devices": [legacy, *doc["devices"][1:]]})
-            images = [item["image"] for item in doc["devices"] if "image" in item]
-            self.assertEqual(images.count("devices/images/swv-zf.png"), 2)
-            self.assertEqual(images.count("devices/images/swv-zf2.png"), 5)
-            self.assertEqual(archive.namelist().count("devices/images/swv-zf2.png"), 1)
+            self.assertEqual({d["id"]: d["image"] for d in doc["devices"] if "image" in d}, self.images)
+            images = self.images.values()
             self.assertCountEqual(set(images), [p for p in archive.namelist() if p.endswith(".png")])
             for path in set(images):
                 self.assertEqual(archive.read(path), (pkg.gen.REPO_ROOT / path).read_bytes())
@@ -181,11 +195,13 @@ class ExtensionArchiveTests(TestCase):
 
     def test_cross_quirk_alias(self):
         """An extra registration can conflict even when the declared IDs differ."""
-        # Use a real SWV alias and a local override for another declared ID.
+        # Reuse a model registered by a different Quirk.
+        alias = next(model for key, model in self.models.items() if key != self.key)
         script = self.root / "conflict.py"
-        script.write_bytes(self.scripts[self.key].rstrip() + b'.also_applies_to("SONOFF","SWV-ZNE")')
-        with self.assertRaisesRegex(ValueError, "duplicate Quirk registration.*SWV-ZNE"):
+        script.write_bytes(self.scripts[self.key].rstrip() + f'.also_applies_to("SONOFF","{alias}")'.encode())
+        with self.assertRaisesRegex(ValueError, "duplicate Quirk registration") as error:
             pkg.export(self.root, [f"{self.key}={script}"])
+        self.assertIn(alias, str(error.exception))
 
     def test_blocked(self):
         """Honor both denied tags and hashes when gathering card files."""

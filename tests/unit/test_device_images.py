@@ -29,7 +29,7 @@ class DeviceImageTests(IsolatedAsyncioTestCase):
         self.cache = DeviceImages(self.registry)
         self.url = "https://example.org/images/valve.png"
         self.key = image_id(self.registry.source_key, self.url)
-        self.raw = Path("extensions/devices/images/swv-zf.png").read_bytes()
+        self.raw = Path("tests/fixtures/device.png").read_bytes()
         self.fetch = self.enterContext(patch(IMAGES + "_fetch_bytes", return_value=Response(200, body=self.raw)))
         self.registry.catalog = SimpleNamespace(data={"devices": [
             {"id": "one", "image": self.url}, {"id": "two", "image": self.url}, {"id": "none"},

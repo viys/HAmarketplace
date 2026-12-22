@@ -18,28 +18,31 @@ async def async_setup(hass, config):
     from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice
 
     root = Path(hass.config.path("dashboard-fixture"))
-    card, asset = await hass.async_add_executor_job(_read_fixture, root)
+    card_id, card, asset, integration = await hass.async_add_executor_job(_read_fixture, root)
+    model = "TEST-PANEL"
+    model_id = model if integration == "mqtt" else None
+    model_field = "model_id" if model_id else "model"
     devices = [
-        LocalDevice(device_id, f"Fixture {device_id}", "SONOFF", "SWV-ZF2", None, "zha")
+        LocalDevice(device_id, f"Fixture {device_id}", "SONOFF", model, model_id, integration)
         for device_id in ("one", "two")
     ]
     mode = {"revision": 1, "bad": False}
     updated = asset + b"\n// isolated second release\n"
     device = {
-        "id": "swv-zf2", "manufacturer": "SONOFF", "model": "SWV-ZF2",
-        "match_rules": [{"id": "zha-swv-zf2", "integration": "zha",
-                         "predicates": {"manufacturer": "SONOFF", "model": "SWV-ZF2"}}],
-        "blueprints": {}, "quirks": [], "dashboard": ["swv-schedule"],
+        "id": "test-panel", "manufacturer": "SONOFF", "model": model,
+        "match_rules": [{"id": "fixture-panel", "integration": integration,
+                         "predicates": {"manufacturer": "SONOFF", model_field: model}}],
+        "blueprints": {}, "quirks": [], "dashboard": [card_id],
     }
     major = int(card["version"].split(".")[0])
 
     async def fetch_catalog_data(_url, **kwargs):
         """Return a current schema catalog with a controlled upgrade."""
         version = card["version"] if mode["revision"] == 1 else f"{major + 1}.0.0"
-        url = "https://example.com/dashboard/sonoff/swv-schedule.js"
+        url = f"https://example.com/dashboard/sonoff/{card_id}.js"
         catalog = {
             "schema_version": 1, "devices": [device], "blueprints": {}, "quirks": {},
-            "dashboard": {"swv-schedule": {**card, "version": version, "download_url": url}},
+            "dashboard": {card_id: {**card, "version": version, "download_url": url}},
         }
         return registry.Response(200, body=json.dumps(catalog).encode())
 
@@ -50,7 +53,7 @@ async def async_setup(hass, config):
             "tag": selected["version"], "sha256": sha256(raw).hexdigest(),
             # Exercise the Hub's real integrity check after the journal is saved.
             "raw": raw + b"\n// damaged fixture\n" if mode["bad"] else raw,
-            "asset": "swv-schedule.js", "sequence": 1, "withdrawn": False,
+            "asset": f"{card_id}.js", "sequence": 1, "withdrawn": False,
         }
 
     @websocket_api.websocket_command(p.All(p.Schema({
@@ -80,12 +83,29 @@ def _read_fixture(root: Path):
     if archive.exists():
         package = parse_package(archive.read_bytes())
         catalog = json.loads(package.wire)
-        device = next(item for item in catalog["devices"] if item["id"] == "swv-zf2")
-        if "swv-schedule" not in device["dashboard"]:
-            raise ValueError("Missing SWV-ZF2 schedule card binding")
-        card = catalog["dashboard"]["swv-schedule"]
-        return card, package.read(card["download_url"])
+        devices = catalog["devices"]
+        cards = {key: card for key, card in catalog["dashboard"].items()
+                 if card["download_url"].startswith("dashboard/sonoff/")}
+    else:
+        package = None
+        devices = yaml.safe_load((root / "devices.yaml").read_bytes()).values()
+        cards = yaml.safe_load((root / "catalog.yaml").read_bytes())["sonoff"]
 
-    source = yaml.safe_load((root / "catalog.yaml").read_bytes())["sonoff"]["swv-schedule"]
-    card = {key: source[key] for key in ("title", "integrations", "version")}
-    return card, (root / "swv-schedule.js").read_bytes()
+    # Choose one real binding independently of the simulated model.
+    for device in devices:
+        platforms = {rule["integration"] for rule in device.get("match_rules", [])}
+        if not platforms:
+            platforms = set(device.get("integrations", ["zha"]))
+        for key in device.get("dashboard", []):
+            if key not in cards:
+                continue
+            source = cards[key]
+            integration = next((kind for kind in source["integrations"] if kind in platforms), None)
+            if integration:
+                card = {field: source[field] for field in ("title", "integrations", "version")}
+                if package is not None:
+                    raw = package.read(source["download_url"])
+                else:
+                    raw = (root / "sonoff" / source.get("asset", f"{key}.js")).read_bytes()
+                return key, card, raw, integration
+    raise ValueError("Dashboard acceptance requires a SONOFF card bound to a compatible device")

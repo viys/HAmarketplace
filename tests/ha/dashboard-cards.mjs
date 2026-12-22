@@ -10,7 +10,6 @@ const [name, port, mode, stage] = process.argv.slice(2);
 assert.ok(mode === "storage" || mode === "yaml");
 const ha = isolatedHA(name, "dashboard-card-acceptance", port);
 const domain = "sonoff_device_hub";
-const cardId = "swv-schedule";
 const deviceId = "one";
 const pass = randomBytes(20).toString("hex");
 await ha.waitFor(async () => (await fetch(ha.origin + "/manifest.json", {
@@ -51,10 +50,11 @@ async function yamlResources(url) {
 }
 
 try {
-  await ha.waitFor(async () => (await readCard()).id === cardId, "Dashboard catalog");
+  await ha.waitFor(async () => Boolean((await readCard()).id), "Dashboard catalog");
   const { items } = await admin.send(domain + "/list_devices");
   assert.deepEqual(items.map((item) => [item.id, item.compatible_count]), [["one", 1], ["two", 1]]);
   const listed = await readCard();
+  const cardId = listed.id;
   assert.equal(listed.state, "available");
   assert.equal(listed.candidate_digest, null);
   const firstTag = listed.available_version;
@@ -107,15 +107,15 @@ try {
       const panel = page.locator("sonoff-device-hub");
       await panel.getByRole("button", { name: "Supported", exact: true }).click();
       const search = panel.getByRole("searchbox");
-      await search.fill("swv");
-      await panel.getByRole("button", { name: /SWV-ZF2/ }).click();
+      await search.fill("panel");
+      await panel.getByRole("button", { name: /TEST-PANEL/ }).click();
       await panel.getByRole("button", { name: "Uninstall", exact: true }).waitFor();
       await admin.send("dashboard_card_fixture/control", { revision: 2, bad: true });
       await panel.getByRole("button", { name: "More actions" }).click();
       await panel.getByRole("menuitem", { name: "Refresh catalog" }).click();
       await panel.getByRole("button", { name: "Update", exact: true }).waitFor();
       await panel.getByRole("button", { name: "← Supported" }).click();
-      assert.equal(await search.inputValue(), "swv");
+      assert.equal(await search.inputValue(), "panel");
       assert.equal(await panel.locator(".supported-tools .summary").innerText(), "1 model · 1 update available");
     } finally {
       await browser.close();

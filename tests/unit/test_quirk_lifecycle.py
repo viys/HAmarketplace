@@ -122,10 +122,10 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         """Review the target-only backup and reject changes to it before approval."""
         item = candidate(1)
         source = self.directory / "old.py"
-        unrelated = self.directory / "trvzb.py"
+        unrelated = self.directory / "other_valve.py"
         raw = item.artifact.split(b"FIXTURE =")[0]
         source.write_bytes(raw)
-        unrelated.write_bytes(raw.replace(b'"C3-FIXTURE"', b'"TRVZB"'))
+        unrelated.write_bytes(raw.replace(b'"C3-FIXTURE"', b'"OTHER-VALVE"'))
         with patch(
             "custom_components.sonoff_device_hub.quirks.quirk_lifecycle.ensure_zha_custom_quirks_path",
             return_value=SimpleNamespace(path=str(self.directory), restart_required=False),
@@ -160,13 +160,13 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
             "id": "a" * 32, "owner": "owner", "extension_id": EXTENSION, "action": "install",
             "before": None, "after": after, "state": "applying",
             "backup": {
-                "source": "tp-wgzba.py", "destination": "tp-wgzba.back", "digest": "b" * 64,
+                "source": "test-panel.py", "destination": "test-panel.back", "digest": "b" * 64,
             },
         }
         self.assertTrue(_valid_state({"installed": {}, "pending": pending}))
         # Non-canonical sonoff_hub_* names are user files and may be backed up.
-        pending["backup"]["source"] = "sonoff_hub_tp_wgzba.py"
-        pending["backup"]["destination"] = "sonoff_hub_tp_wgzba.back"
+        pending["backup"]["source"] = "sonoff_hub_test_panel.py"
+        pending["backup"]["destination"] = "sonoff_hub_test_panel.back"
         self.assertTrue(_valid_state({"installed": {}, "pending": pending}))
         # Canonical Hub SemVer modules are never backup sources.
         pending["backup"]["source"] = "sonoff_hub_test_sonoff__c3_inert_1_0_1.py"

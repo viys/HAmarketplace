@@ -12,7 +12,7 @@ class QuirkIdentityTests(unittest.TestCase):
 
     def test_catalog_id_is_used_unchanged(self):
         """A published quirk id is already the install id."""
-        self.assertEqual(quirk_extension_id("tp-wgzba-quirk"), "tp-wgzba-quirk")
+        self.assertEqual(quirk_extension_id("test-panel-quirk"), "test-panel-quirk")
 
     def test_published_manifest_pins_all_device_quirks(self):
         """Each device reference maps to one published version and download URL."""
@@ -25,6 +25,6 @@ class QuirkIdentityTests(unittest.TestCase):
 
     def test_path_is_not_an_id(self):
         """Directory paths are not catalog quirk ids."""
-        for value in ("sonoff/tp_wgzba", "sonoff.tp-wgzba"):
+        for value in ("sonoff/test_panel", "sonoff.test-panel"):
             with self.assertRaisesRegex(QuirkSourceError, "invalid_source_path"):
                 quirk_extension_id(value)

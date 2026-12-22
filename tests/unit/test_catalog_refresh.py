@@ -25,15 +25,15 @@ from support.catalog_sample import sample_catalog_bytes, sample_catalog_text
 
 
 DEVICE = {
-    "id": "tp-wgzba",
+    "id": "test-panel",
     "manufacturer": "SONOFF",
-    "model": "TP-WGZBA",
+    "model": "TEST-PANEL",
     "match_rules": [
-        {"id": "tp-zha", "integration": "zha", "predicates": {"manufacturer": "SONOFF", "model": "TP-WGZBA"}},
-        {"id": "tp-mqtt", "integration": "mqtt", "predicates": {"manufacturer": "SONOFF", "model_id": "TP-WGZBA"}},
+        {"id": "panel-zha", "integration": "zha", "predicates": {"manufacturer": "SONOFF", "model": "TEST-PANEL"}},
+        {"id": "panel-mqtt", "integration": "mqtt", "predicates": {"manufacturer": "SONOFF", "model_id": "TEST-PANEL"}},
     ],
-    "blueprints": {"door_window_link_tp_wgzba": ["zha"]},
-    "quirks": ["tp-wgzba-quirk"],
+    "blueprints": {"test_contact_link": ["zha"]},
+    "quirks": ["test-panel-quirk"],
 }
 
 
@@ -67,20 +67,20 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
             "devices": [{
                 "id": DEVICE["id"], "manufacturer": DEVICE["manufacturer"], "model": DEVICE["model"],
                 "match_rules": DEVICE["match_rules"],
-                "blueprints": {"door_window_link_tp_wgzba": ["zha"]}, "quirks": ["tp-wgzba-quirk"],
+                "blueprints": {"test_contact_link": ["zha"]}, "quirks": ["test-panel-quirk"],
             }],
-            "blueprints": {"door_window_link_tp_wgzba": {
+            "blueprints": {"test_contact_link": {
                 "version": version,
                 "import_url": (
                     f"https://github.com/{DEFAULT_EXTENSIONS_REPOSITORY}/blob/"
                     f"{DEFAULT_EXTENSIONS_REF}/blueprints/automation/sonoff/"
-                    "door_window_link_tp_wgzba.yaml"
+                    "test_contact_link.yaml"
                 ),
             }},
-            "quirks": {"tp-wgzba-quirk": {
+            "quirks": {"test-panel-quirk": {
                 "version": "1.0.0",
                 "download_url": (
-                    f"{PAGES_BASE_URL}/quirks/tp-wgzba-quirk/1.0.0/quirk.py"
+                    f"{PAGES_BASE_URL}/quirks/test-panel-quirk/1.0.0/quirk.py"
                 ),
             }},
         }).encode()
@@ -93,7 +93,7 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         # Preserve a realistic envelope while simulating the previous wire shape.
         cache = json.loads(registry.path.read_bytes())
         raw = json.loads(cache["wire"])
-        raw["devices"][0]["blueprints"] = ["door_window_link_tp_wgzba"]
+        raw["devices"][0]["blueprints"] = ["test_contact_link"]
         cache["wire"] = json.dumps(raw)
         registry.path.write_text(json.dumps(cache), encoding="utf-8")
         reboot = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
@@ -158,7 +158,7 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await registry.async_refresh())["local_preview"])
         path.write_bytes(self.catalog(version="2.0.0"))
         await registry.async_refresh()
-        self.assertEqual(registry.catalog.data["blueprints"]["door_window_link_tp_wgzba"]["version"], "2.0.0")
+        self.assertEqual(registry.catalog.data["blueprints"]["test_contact_link"]["version"], "2.0.0")
         path.write_bytes(b"invalid")
         self.assertEqual((await registry.async_refresh())["safe_error"], "invalid_json")
         self.assertEqual(registry.catalog.raw, self.catalog(version="2.0.0"))
@@ -244,7 +244,7 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(registry.allow_install)
         await registry.async_select("local", "", None, True)
         self.assertTrue(registry.allow_install)
-        changed = raw.replace("TP-WGZBA Weekly Schedule", "Fork schedule")
+        changed = raw.replace("TEST-PANEL Weekly Schedule", "Fork schedule")
         await registry.async_select("local", "", changed, True)
         self.assertFalse(registry.allow_install)
         restored = Registry(self.hass, self.cache, EventLog(), self.fetch, mode="local")
@@ -325,12 +325,12 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         raw = sample_catalog_text()
         registry = Registry(self.hass, self.cache, EventLog(), mode="official")
         await registry.async_select("local", "", raw, False)
-        devices = ([LocalDevice("tp", "Panel", "SONOFF", "TP-WGZBA", None, "zha")], 0)
-        updates = {("zha_quirk", "tp-wgzba-quirk"), ("dashboard_card", "tp-wgzba-schedule-card"),
-                   ("blueprint", "door_window_link_tp_wgzba")}
+        devices = ([LocalDevice("panel", "Panel", "SONOFF", "TEST-PANEL", None, "zha")], 0)
+        updates = {("zha_quirk", "test-panel-quirk"), ("dashboard_card", "test-panel-schedule-card"),
+                   ("blueprint", "test_contact_link")}
         view = build_view(devices, registry.catalog.data, "0.4.0", updates)
         self.assertTrue(view.devices[0]["update_available"])
-        self.assertIn("door_window_link_tp_wgzba", {row["id"] for row in view.blueprints("tp")})
+        self.assertIn("test_contact_link", {row["id"] for row in view.blueprints("panel")})
 
 
 class StartupRefreshRetryTests(unittest.IsolatedAsyncioTestCase):

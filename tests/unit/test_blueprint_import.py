@@ -18,7 +18,7 @@ from custom_components.sonoff_device_hub.runtime.const import (
 )
 
 
-EXTENSION = "door_window_link_tp_wgzba"
+EXTENSION = "test_contact_link"
 OWNER = "a" * 32
 RAW = (
     "blueprint:\n"
@@ -129,7 +129,7 @@ class FixtureRegistry:
         )
         self.catalog = SimpleNamespace(data={
             "marker": marker,
-            "devices": [{"id": "tp-wgzba", "blueprints": {EXTENSION: ["zha"]}}],
+            "devices": [{"id": "test-panel", "blueprints": {EXTENSION: ["zha"]}}],
             "blueprints": {EXTENSION: {"import_url": url, "version": "1.0.0"}},
             "dashboard": [],
         })
@@ -160,7 +160,7 @@ class NativePathTests(unittest.TestCase):
         self.assertIsNone(native_blueprint_path("http://other/demo.yaml", package=True))
 
     def test_catalog_urls_select_their_own_folders(self):
-        stem = "door_window_link_tp_wgzba.yaml"
+        stem = "test_contact_link.yaml"
         cases = {
             f"https://github.com/viys/HAmarketplace/blob/master/extensions/blueprints/automation/sonoff/{stem}":
                 f"viys/{stem}",
