@@ -136,7 +136,8 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
           if (message.type === "sonoff_device_hub/get_status") {
             return new Promise((resolve, reject) => requests.push({ message, resolve, reject }));
           }
-          if (message.type === "sonoff_device_hub/get_catalog_status") {
+          if (message.type === "sonoff_device_hub/get_catalog_status"
+              || message.type === "sonoff_device_hub/refresh_catalog") {
             if (state.missing) return Promise.resolve({
               revision: null, freshness: "missing", outcome: "error",
               last_checked_at: null, generated_at: null, safe_error: "offline",
@@ -203,6 +204,11 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
     });
     const catalogFooter = page.locator("footer[data-state=missing]");
     await catalogFooter.waitFor();
+    assert.match(await catalogFooter.innerText(), /No verified catalog/);
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
+    await page.getByText("Catalog refresh failed. No verified catalog is available yet.").waitFor();
+    assert.equal(await page.getByText("The last verified catalog is still shown.").count(), 0);
     assert.match(await catalogFooter.innerText(), /No verified catalog/);
 
     const count = await page.evaluate(() => {
@@ -899,7 +905,10 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await page.evaluate(() => { window.modelFixture.models[1].model = "Sensor revised"; });
     await refresh();
     await hero.getByText("Sensor revised").waitFor();
-    for (const [outcome, warning] of [["rate_limited", /Wait a moment/], ["error", /Catalog refresh failed/]]) {
+    for (const [outcome, warning] of [
+      ["rate_limited", /Wait a moment/],
+      ["error", /Catalog refresh failed\. The last verified catalog is still shown\./],
+    ]) {
       await page.evaluate(value => { window.modelFixture.outcome = value; }, outcome);
       await refresh();
       await page.getByText(warning).waitFor();
@@ -1323,7 +1332,10 @@ test("device-first home opens a managed device detail without top-level extensio
     await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
     await deleteButton.waitFor();
     assert.equal(await restart.count(), 1);
-    for (const [outcome, warning] of [["rate_limited", /Wait a moment/], ["error", /Catalog refresh failed/]]) {
+    for (const [outcome, warning] of [
+      ["rate_limited", /Wait a moment/],
+      ["error", /Catalog refresh failed\. The last verified catalog is still shown\./],
+    ]) {
       await page.evaluate(value => { window.blueprintFixture.refreshError = value; }, outcome);
       await more.click();
       await refresh.click();

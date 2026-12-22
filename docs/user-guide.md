@@ -79,7 +79,7 @@ If activation says the static files cannot be read, restart Home Assistant after
 | --- | --- |
 | The sidebar entry is missing | Confirm the integration is installed and added, use an administrator account, then refresh the browser. |
 | A device is listed but an extension is missing | Check the integration, the extension prerequisites, the selected catalog, and when that catalog was updated. |
-| Catalog refresh fails | When a validated catalog is available, the Hub keeps showing it. At startup, Hub retries for a short time if the catalog cannot be reached. Check that Home Assistant can reach the catalog source, then try again. |
+| Catalog refresh fails | When a validated catalog is available, the Hub keeps showing it. If none is available yet, the Hub says so. At startup, Hub retries for a short time if the catalog cannot be reached. Check that Home Assistant can reach the catalog source, then try again. |
 | Install or Update is unavailable | Check whether this is a catalog preview, whether a downloadable asset exists, whether an external entry already manages the card, and whether the page says the catalog is stale or there is a conflict. |
 
 To record a problem, select **Download diagnostics** under **More actions** and save the diagnostics JSON. When you report it, include the Home Assistant and Hub versions, the model, the integration, the steps, and the message on the page.

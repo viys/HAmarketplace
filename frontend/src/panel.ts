@@ -1069,6 +1069,11 @@ class DeviceHubPanel extends LitElement {
     return this.refreshing || this.quirkWorking || this.blueprintBusy || this.cardBusy || this.sourceBusy;
   }
 
+  /** Choose the refresh failure copy from whether a verified catalog is already on screen. */
+  private refreshFailureAnnouncement(freshness?: Catalog["freshness"]): Label {
+    return freshness === "missing" || freshness === undefined ? "refreshErrorMissing" : "refreshError";
+  }
+
   /** Refresh the cached catalog, then read the verified browse state again. */
   private refresh = async () => {
     if (!this.hass || this.refreshDisabled) return;
@@ -1090,13 +1095,15 @@ class DeviceHubPanel extends LitElement {
         return;
       }
       if (status.outcome === "error") {
-        this.announcement = "refreshError";
+        this.announcement = this.refreshFailureAnnouncement(status.freshness);
         this.catalog = status;
         return;
       }
       await this.load();
     } catch {
-      if (sequence === this.sequence) this.announcement = "refreshError";
+      if (sequence === this.sequence) {
+        this.announcement = this.refreshFailureAnnouncement(this.catalog?.freshness);
+      }
     } finally {
       if (marker === this.refreshMarker) this.refreshing = false;
     }
