@@ -40,7 +40,7 @@
 
 将卡片 ID 加入设备的 `dashboard` 列表，并用卡片的 `integrations` 声明支持的集成。第三方卡片要核对许可、Release 资源和实体要求。无法访问 GitHub 时，离线生成保留卡片条目，下载地址留空。第三方卡片仍使用各自的 GitHub Release 地址。
 
-正式发布把 SONOFF 官方模块放到固定的 `dashboard/sonoff/<file>.js` 地址。模块变化时提高目录里的 `version`。同版本修改会保留生产站原文件。SONOFF 官方协议辅助函数请在 [`extensions/dashboard/tests/`](../../extensions/dashboard/tests) 补充 Node 测试。
+正式发布把 SONOFF 官方模块放到固定的 `dashboard/sonoff/<file>.js` 地址。模块变化时提高目录里的 `version`。同版本修改会保留生产站原文件。每个 SONOFF 官方模块都要在 [`extensions/dashboard/tests/`](../../extensions/dashboard/tests) 保留一个专用的 `<stem>.test.mjs`。公共检查放在 `extensions/dashboard/tests/common/`。Dashboard 测试会查找每个目录卡片和专用测试对应的模块；模块或专用测试缺少、多余时失败。
 
 ## 提交前校验
 

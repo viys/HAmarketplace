@@ -30,7 +30,7 @@ extensions/blueprints/tests/test_<stem>.py
 extensions/quirks/catalog.yaml
 extensions/dashboard/catalog.yaml
 extensions/dashboard/sonoff/<id>.js
-extensions/dashboard/tests/*.test.mjs
+extensions/dashboard/tests/<stem>.test.mjs
 config/testing/                         coverage thresholds and Python test requirements
 tools/catalog/generate_catalog.py
 tools/blueprints/
@@ -49,7 +49,7 @@ My Devices, Supported and their detail pages use the optional device field `imag
 - Devices list card ids. Optional fields are `element` and `asset`. Rare blocklists are `blocked_tags` and `blocked_sha256`.
 - An upstream card must come from a stable GitHub Release that contains the JavaScript asset. Branch and commit distribution is not supported. The default asset name is `<id>.js`; set `asset` when the filename differs. Third-party cards keep their GitHub Release URLs.
 - Production serves an official SONOFF module from a fixed Pages path. Preview uses the raw `master` URL and does not copy the file. The addresses and the same-version check are defined under Catalog.
-- Cover official SONOFF protocol helpers with Node tests under `extensions/dashboard/tests/`.
+- Cover official SONOFF protocol helpers with Node tests under `extensions/dashboard/tests/`. Keep one dedicated `<stem>.test.mjs` per official module stem. Shared checks live under `extensions/dashboard/tests/common/`. Running the Dashboard suite looks up each catalog card's module and each dedicated test's module. Missing modules, unlisted modules, or missing or extra dedicated tests fail the suite.
 
 ## Blueprints
 
@@ -147,7 +147,7 @@ Leave the body empty when the subject already states the outcome. Otherwise leav
 - When checking real resources, derive the expected IDs, bindings, platforms and files from the source manifests and directories. Check for missing, extra and duplicate entries. Fixed counts are appropriate for controlled fixtures and protocol rules only.
 - For acceptance tests that need real assets, select a compatible resource from the source catalog or package. Report the missing prerequisite if none qualifies.
 - Keep real model names, resource IDs and expected device behavior in dedicated device, Blueprint or Dashboard tests. Adding a resource should not require edits to shared assertions.
-- Name tests, fixtures, and runners by behavior. Examples: `test_quirk_config.py`, `test_blueprint_import.py`. A Blueprint test stem matches its YAML stem. A reader should be able to tell what a test covers from its name and source.
+- Name tests, fixtures, and runners by behavior. Examples: `test_quirk_config.py`, `test_blueprint_import.py`. A Blueprint test stem matches its YAML stem. A Dashboard test stem matches its official module stem. A reader should be able to tell what a test covers from its name and source.
 - When moving tests, keep feature and regression coverage. Update imports, fixture paths, and discovery together. Remove a check only after confirming its behavior was retired or is covered elsewhere.
 - Coverage gates are `config/testing/coverage_thresholds.json` and `config/testing/dashboard_coverage_thresholds.json`. Do not lower them.
 

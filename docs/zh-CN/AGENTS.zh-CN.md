@@ -30,7 +30,7 @@ extensions/blueprints/tests/test_<stem>.py
 extensions/quirks/catalog.yaml
 extensions/dashboard/catalog.yaml
 extensions/dashboard/sonoff/<id>.js
-extensions/dashboard/tests/*.test.mjs
+extensions/dashboard/tests/<stem>.test.mjs
 config/testing/                         覆盖率门槛和 Python 测试依赖
 tools/catalog/generate_catalog.py
 tools/blueprints/
@@ -49,7 +49,7 @@ tools/package/package_local.py
 - 设备列出卡片 ID。可选字段是 `element` 和 `asset`。少用的屏蔽列表是 `blocked_tags` 和 `blocked_sha256`。
 - 上游卡片必须来自带 JavaScript 资源的稳定 GitHub Release。不支持用分支加提交分发。默认资源名是 `<id>.js`，文件名不同则设置 `asset`。第三方卡片仍使用各自的 GitHub Release 地址。
 - 正式发布从固定的 Pages 路径提供 SONOFF 官方模块。预览使用 `master` 上的 raw 地址，并且不复制文件。地址和相同版本检查见目录生成。
-- SONOFF 官方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。
+- SONOFF 官方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。每个官方模块主干保留一个专用的 `<stem>.test.mjs`。公共检查放在 `extensions/dashboard/tests/common/`。运行 Dashboard 测试时，会查找每个目录卡片对应的模块，以及每个专用测试对应的模块。模块缺失、未登记，或专用测试缺少、多余，都会使测试失败。
 
 ## 蓝图
 
@@ -147,7 +147,7 @@ type: what the change does
 - 校验真实资源时，从源清单和文件目录获取预期的 ID、关联关系、支持平台和文件，检查遗漏、多余和重复项。固定数量断言仅用于受控样例和协议规则。
 - 验收测试需要真实资源时，从源清单或安装包中选择兼容资源。没有符合条件的资源时，明确报告缺少的前提条件。
 - 真实型号、资源 ID 和设备特有行为的预期保留在设备、蓝图或 Dashboard 专属测试中。新增资源时应无需修改公共断言。
-- 测试、夹具和运行器按行为命名。例如 `test_quirk_config.py`、`test_blueprint_import.py`。蓝图测试的文件名主干与 YAML 主干一致。读者应能从名称和源码看出测试覆盖什么。
+- 测试、夹具和运行器按行为命名。例如 `test_quirk_config.py`、`test_blueprint_import.py`。蓝图测试的文件名主干与 YAML 主干一致。Dashboard 测试的文件名主干与官方模块主干一致。读者应能从名称和源码看出测试覆盖什么。
 - 移动测试时保留功能和回归覆盖。同时更新导入、夹具路径和发现入口。只有在确认行为已退役或已有其他测试覆盖后，才删除检查。
 - 覆盖率门槛是 `config/testing/coverage_thresholds.json` 和 `config/testing/dashboard_coverage_thresholds.json`。不要降低门槛。
 

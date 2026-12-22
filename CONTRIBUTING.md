@@ -42,7 +42,7 @@ Add the card ID to the device's `dashboard` list and use the card's `integration
 
 Production publishes an official SONOFF module to a fixed `dashboard/sonoff/<file>.js` address. Raise `version` in the dashboard catalog when the module changes. Same-version edits leave the production file unchanged.
 
-For official SONOFF protocol helpers, add or update Node tests under [`extensions/dashboard/tests/`](extensions/dashboard/tests).
+For each official SONOFF module, add or update a dedicated Node test named `<stem>.test.mjs` under [`extensions/dashboard/tests/`](extensions/dashboard/tests). Shared checks belong in `extensions/dashboard/tests/common/`. The Dashboard suite looks up the module for each catalog card and dedicated test, and fails when a module or dedicated test is missing or extra.
 
 ## Validate before submitting
 

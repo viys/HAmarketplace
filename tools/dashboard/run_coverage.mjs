@@ -4,7 +4,8 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { listDashboardTests } from "./dedicated_tests.mjs";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -12,6 +13,7 @@ const dashboard = path.join(root, "extensions/dashboard");
 const reportDir = path.join(root, "dashboard-coverage-report");
 const thresholdsPath = path.join(root, "config/testing/dashboard_coverage_thresholds.json");
 const c8Bin = require.resolve("c8/bin/c8.js", { paths: [dashboard] });
+const testReporter = pathToFileURL(path.join(root, "tools/dashboard/unittest_reporter.mjs")).href;
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -138,15 +140,14 @@ if (!fs.existsSync(path.join(dashboard, "node_modules", "c8"))) {
   run(process.platform === "win32" ? "npm.cmd" : "npm", ["ci"], { cwd: dashboard });
 }
 
-const testFiles = fs.readdirSync(path.join(dashboard, "tests"))
-  .filter((name) => name.endsWith(".test.mjs"))
-  .map((name) => path.join(dashboard, "tests", name));
+const testFiles = listDashboardTests(dashboard);
 if (!testFiles.length) {
   throw new Error("no dashboard test files found");
 }
 
 run(process.execPath, [
   c8Bin,
+  "--all",
   "--reporter=json-summary",
   "--reporter=json",
   "--reporter=text",
@@ -155,6 +156,7 @@ run(process.execPath, [
   "--exclude=extensions/dashboard/tests/**",
   process.execPath,
   "--test",
+  `--test-reporter=${testReporter}`,
   ...testFiles,
 ], { cwd: root });
 

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test --test-reporter=../../tools/dashboard/unittest_reporter.mjs tests/**/*.test.mjs",
     "coverage": "node ../../tools/dashboard/run_coverage.mjs"
   },
   "devDependencies": {
