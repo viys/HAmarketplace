@@ -3,20 +3,21 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from jsonschema import ValidationError
 
+from tools.catalog.tests.diagnostics import CatalogTestCase
 from tools.package import package_extensions as pkg
 
 
-class ExtensionArchiveTests(TestCase):
+class ExtensionArchiveTests(CatalogTestCase):
     """Exercise workspace bytes, pinned scripts and release metadata together."""
 
     def setUp(self):
         """Use real manifests, replacing network bytes with isolated fixtures."""
+        super().setUp()
         # Include all declared models in the fixture registration.
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -167,7 +168,7 @@ class ExtensionArchiveTests(TestCase):
         """Reject bad overrides and never replace an earlier good result on timeout."""
         # Invalid inputs must not reach the network.
         for args in (["unknown=x"], [self.key + "=x"] * 2):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "unknown, duplicate or incomplete override"):
                 pkg.export(self.root, args)
         with self.assertRaises(FileNotFoundError):
             pkg.export(self.root, [f"{self.key}={self.root / 'missing'}"])
@@ -189,9 +190,11 @@ class ExtensionArchiveTests(TestCase):
         """Reject unsupported registration shapes before generating a ZIP."""
         # These were previously accepted or caused a tuple index error.
         for raw in (b'mod.QuirkBuilder("SONOFF","X")', b'QuirkBuilder(manufacturer="SONOFF", model="X")',
-                    b'b=QuirkBuilder("SONOFF","X"); b.also_applies_to("SONOFF","Y")', b"x"*262145):
-            with self.subTest(raw=raw[:32]), self.assertRaises(ValueError):
+                    b'b=QuirkBuilder("SONOFF","X"); b.also_applies_to("SONOFF","Y")'):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "unsupported or dynamic registration"):
                 pkg.sources.check_registration(self.key, raw, {("SONOFF", "X")})
+        with self.assertRaisesRegex(ValueError, "invalid Quirk size"):
+            pkg.sources.check_registration(self.key, b"x" * (pkg.sources.MAX_QUIRK_BYTES + 1), {("SONOFF", "X")})
 
     def test_cross_quirk_alias(self):
         """An extra registration can conflict even when the declared IDs differ."""
@@ -212,5 +215,7 @@ class ExtensionArchiveTests(TestCase):
             with patch.object(pkg.gen, "load_cards", return_value=cards), patch.dict(cards[self.card], {field: [value]}):
                 with self.assertRaisesRegex(ValueError, self.card):
                     pkg.build([], mode="offline")
-                with self.assertRaises(ValueError):
+                reason = "no allowed release" if field == "blocked_tags" else "blocked asset"
+                with self.assertRaisesRegex(ValueError, f"{self.card}: {reason}"):
                     pkg.build([])
+        self.assert_diagnostic(f"WARNING: {self.card}: latest release not refreshed (no allowed stable release)")

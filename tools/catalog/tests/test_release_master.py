@@ -38,10 +38,11 @@ class ExtensionsReleaseTests(unittest.TestCase):
         git(self.repo, "tag", "extensions-v1.4.0")
         git(self.repo, "push", "origin", "refs/tags/extensions-v1.4.0")
         output = self.root / "outputs"
-        with redirect_stderr(io.StringIO()):
+        with redirect_stderr(io.StringIO()) as log:
             refused = main(["--repository", str(self.repo), "--tag", "extensions-v1.4.0",
-                            "--candidate", self.base, "--push", "--github-output", str(output)])
+                            "--candidate", self.base, "--github-output", str(output)])
         self.assertEqual(refused, 1)
+        self.assertIn("Use a stable version tag", log.getvalue())
         self.assertFalse(output.exists())
         with self.assertRaisesRegex(ValueError, "stable version"):
             release_plan(self.repo, "extensions-v1.4.0", self.base)
@@ -51,13 +52,13 @@ class ExtensionsReleaseTests(unittest.TestCase):
         )
 
     def test_tag_outside_master_is_rejected(self):
-        """An Extensions tag on a side commit cannot publish the production site."""
+        """A valid Hub tag on a side commit must fail the master-tip check."""
         git(self.repo, "checkout", "-b", "side")
         (self.repo / "content.txt").write_text("side", encoding="utf-8")
         git(self.repo, "add", "--", "content.txt")
         git(self.repo, "commit", "-m", "side")
         sha = git(self.repo, "rev-parse", "HEAD").stdout.strip()
-        git(self.repo, "tag", "extensions-v1.4.0")
-        git(self.repo, "push", "origin", "refs/tags/extensions-v1.4.0")
-        with self.assertRaisesRegex(ValueError, "stable version"):
-            release_plan(self.repo, "extensions-v1.4.0", sha)
+        git(self.repo, "tag", "v1.4.0")
+        git(self.repo, "push", "origin", "refs/tags/v1.4.0")
+        with self.assertRaisesRegex(ValueError, "current master tip"):
+            release_plan(self.repo, "v1.4.0", sha)

@@ -6,9 +6,10 @@ from hashlib import sha256
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 from unittest.mock import patch
 from urllib.error import HTTPError
+
+from tools.catalog.tests.diagnostics import CatalogTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import generate_catalog as generator
@@ -42,7 +43,7 @@ def write_snapshot(root: Path, body: bytes, *, changed="true", previous: bytes |
         (root / "catalog.previous.json").write_bytes(previous)
 
 
-class MergePagesTests(TestCase):
+class MergePagesTests(CatalogTestCase):
     """A preview deploy must not replace production, and the reverse is also true."""
 
     def test_preview_update_keeps_production_and_drops_ci_metadata(self):
@@ -115,7 +116,7 @@ class MergePagesTests(TestCase):
                 raise http_error(url, 500)
 
             with patch("merge_pages.download", download):
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, f"could not read {PRODUCTION}"):
                     merge(update="preview", source=source, production_url=PRODUCTION,
                           preview_url=PREVIEW, destination=public)
             self.assertFalse(public.exists())
@@ -303,30 +304,36 @@ class MergePagesTests(TestCase):
             out = source / "output"
             args = ["--verify", "--source", directory, "--url", PRODUCTION, "--attempts", "2"]
             catalog = (source / "catalog.json").read_bytes()
-            for replies, status, restore in [
-                ([b"old", b"bad"], 1, True),
-                ([http_error(PRODUCTION, 404), http_error(PRODUCTION, 404)], 1, True),
-                ([catalog, b"bad", catalog, b"bad"], 1, True),
-                ([b"old", catalog, b"served"], 0, False),
-                ([b"old", TimeoutError()], 1, False),
-                ([TimeoutError(), http_error(PRODUCTION, 404)], 1, False),
-                ([OSError(), http_error(PRODUCTION, 503)], 1, False),
+            mismatch = "published catalog does not match the accepted snapshot"
+            missing = f"missing published file: {PRODUCTION}"
+            unavailable = "could not verify published site: "
+            for replies, error, restore in [
+                ([b"old", b"bad"], mismatch, True),
+                ([http_error(PRODUCTION, 404), http_error(PRODUCTION, 404)], missing, True),
+                ([catalog, b"bad", catalog, b"bad"], f"published file does not match the accepted snapshot: {RELATIVE}", True),
+                ([b"old", catalog, b"served"], None, False),
+                ([b"old", TimeoutError()], unavailable + f"could not read {PRODUCTION}", False),
+                ([TimeoutError(), http_error(PRODUCTION, 404)], unavailable + missing, False),
+                ([OSError(), http_error(PRODUCTION, 503)], unavailable + f"could not read {PRODUCTION}", False),
             ]:
                 with self.subTest(replies=replies), patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), \
                         patch("merge_pages.download", side_effect=replies), patch("merge_pages.time.sleep"):
                     out.write_text("")
                     (source / "rollback.json").write_text("{}")
-                    self.assertEqual(main(args), status)
+                    if error:
+                        self.assert_cli_error(error, main, args)
+                    else:
+                        self.assertEqual(main(args), 0)
                     self.assertEqual(out.read_text(), "restore=true\n" if restore else "")
             # A first publish has no previous site and must not attempt a rollback.
             (source / "rollback.json").unlink()
             out.write_text("")
             with patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), patch("merge_pages.download", return_value=b"bad"):
-                self.assertEqual(main([*args[:-1], "1"]), 1)
+                self.assert_cli_error(mismatch, main, [*args[:-1], "1"])
             self.assertEqual(out.read_text(), "")
 
 
-class ProductionSiteTests(TestCase):
+class ProductionSiteTests(CatalogTestCase):
     """Rehearse a full publication against isolated on-disk Pages prefixes."""
 
     def test_legacy_binding_identity(self):
@@ -398,8 +405,9 @@ class ProductionSiteTests(TestCase):
                 with self.assertRaisesRegex(ValueError, "other Pages prefix"):
                     merge(update="preview", source=preview_source, destination=site, require_counterpart=True, **urls)
                 merge(update="preview", source=preview_source, destination=site, **urls)
-                self.assertEqual(build("uninitialized"), 1)
+                self.assert_cli_error("production baseline missing, explicit initialization required", build, "uninitialized")
                 self.assertEqual(build("first", "--initialize"), 0)
+                self.assert_diagnostic("WARNING: demo/demo blueprint.input uncertain integration")
                 merge(update="production", source=root / "first", destination=root / "one",
                       require_counterpart=True, **urls)
                 self.assertEqual((root / "one/preview/catalog.json").read_bytes(), preview)
@@ -409,7 +417,7 @@ class ProductionSiteTests(TestCase):
                 legacy = json.loads((site / "catalog.json").read_bytes())
                 legacy["devices"][0]["blueprints"] = ["missing"]
                 (site / "catalog.json").write_text(json.dumps(legacy))
-                self.assertEqual(build("unknown"), 1)
+                self.assert_cli_error("unverified legacy binding demo/missing", build, "unknown")
                 legacy["devices"][0]["blueprints"] = ["demo"]
                 (site / "catalog.json").write_text(json.dumps(legacy))
                 self.assertEqual(build("migration"), 0)
@@ -435,6 +443,7 @@ class ProductionSiteTests(TestCase):
                                  original[Path("resource-digests.json")])
                 (sources / blueprint).write_text('blueprint: {description: "version: 1.0.0"}\n# edit')
                 self.assertEqual(build("held"), 0)
+                self.assert_diagnostic("WARNING: demo differs from production, retaining platform bindings")
                 self.assertEqual((root / "held/changed.txt").read_text().strip(), "false")
                 # Upgrade the blueprint, retain a changed pin and retire the card.
                 (sources / blueprint).write_text('blueprint: {description: "version: 1.0.1"}')
@@ -455,16 +464,16 @@ class ProductionSiteTests(TestCase):
                 self.assertEqual(build("retry"), 0)
                 self.assertFalse(merge(update="production", source=root / "retry", destination=root / "noop", **urls))
                 (site / blueprint).write_bytes(b"corrupt")
-                with self.assertRaises(PublishedMismatch):
+                with self.assertRaisesRegex(PublishedMismatch, "published file does not match.*demo.yaml"):
                     verify_published(urls["production_url"], snap)
-                self.assertEqual(build("corrupt"), 1)
+                self.assert_cli_error("production baseline digest mismatch", build, "corrupt")
                 rollback(update="production", source=snap, destination=root / "restore", **urls)
                 site = root / "restore"
                 self.assertEqual(original, {p.relative_to(site): p.read_bytes() for p in site.rglob("*") if p.is_file()})
                 self.assertEqual(build("retry-after-rollback"), 0)
                 self.assertEqual((root / "retry-after-rollback/changed.txt").read_text().strip(), "true")
                 pins.write_text("[invalid")
-                self.assertEqual(build("invalid"), 1)
+                self.assert_cli_error("while parsing a flow sequence", build, "invalid")
                 pins.write_text("demo: {version: 1.0.0}")
                 (sources / blueprint).unlink()
-                self.assertEqual(build("missing"), 1)
+                self.assert_cli_error("missing blueprint: automation/sonoff/demo.yaml", build, "missing")

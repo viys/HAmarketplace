@@ -6,7 +6,7 @@ blueprint:
     SONOFF TRV-ZBL, TRV-ZBT, or TRVZB valves, so their target temperatures follow
     the panel.
 
-    version: 1.0.1
+    version: 1.0.2
   domain: automation
   homeassistant:
     min_version: 2025.4.0
@@ -32,11 +32,14 @@ blueprint:
         device:
           multiple: true
           filter:
-            - manufacturer: SONOFF
+            - integration: zha
+              manufacturer: SONOFF
               model: TRV-ZBT
-            - manufacturer: SONOFF
+            - integration: zha
+              manufacturer: SONOFF
               model: TRV-ZBL
-            - manufacturer: SONOFF
+            - integration: zha
+              manufacturer: SONOFF
               model: TRVZB
 
 variables:

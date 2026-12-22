@@ -1,67 +1,91 @@
 """Exercise both entry points with the same working-tree device rules."""
 
+from copy import deepcopy
 from pathlib import Path
 import sys
 import json
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from unittest import TestCase
 
 from jsonschema import ValidationError
+
+from tools.catalog.tests.diagnostics import CatalogTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from generate_catalog import build_from_sources, main
 from catalog_contract import validate_catalog, validate_package_catalog
 
 
-class PackageContractTest(TestCase):
+class PackageContractTest(CatalogTestCase):
     """Keep ZIP-only paths out of all untrusted URL inputs."""
 
     def setUp(self):
         """Build the same wire catalog that the paste dialog accepts."""
-        # Local generation does not need GitHub credentials.
+        super().setUp()
+        # Local builds must not query upstream releases.
+        self.enterContext(patch("catalog_sources.github_api", side_effect=AssertionError("unexpected GitHub request")))
         self.doc, _ = build_from_sources({}, repository="owner/repo", ref="master")
 
     def test_device_bindings(self):
         """Reject ambiguous or invalid bindings in the shared contract."""
-        device = self.doc["devices"][0]
-        key = next(iter(device["blueprints"]))
-        # A custom match rule may expose fewer integrations than the model.
-        device["match_rules"] = [device["match_rules"][0]]
-        for bad in ([key], {"missing": ["zha"]}, {key: []}, {key: ["zha", "zha"]},
-                    {key: ["z2m"]}, {key: ["mqtt"]}):
+        # Start from a valid single-platform binding, independent of device ordering.
+        key = next(iter(self.doc["blueprints"]))
+        device = {"id": "demo", "model": "DEMO", "manufacturer": "SONOFF",
+                  "match_rules": [{"id": "demo-zha", "integration": "zha",
+                                   "predicates": {"manufacturer": "SONOFF", "model": "DEMO"}}],
+                  "blueprints": {key: ["zha"]}}
+        doc = {**self.doc, "devices": [device], "blueprints": {key: self.doc["blueprints"][key]},
+               "quirks": {}, "dashboard": {}}
+        validate_catalog(doc)
+        for bad in ([key], {key: []}, {key: ["zha", "zha"]}, {key: ["z2m"]}):
             device["blueprints"] = bad
-            with self.subTest(bad=bad), self.assertRaises((ValueError, ValidationError)):
-                validate_catalog(self.doc)
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValidationError) as error:
+                    validate_catalog(doc)
+                self.assertEqual(list(error.exception.path)[:3], ["devices", 0, "blueprints"])
+        for bad, reason in (({"missing": ["zha"]}, "unmatched blueprints references"),
+                            ({key: ["mqtt"]}, "unsupported blueprint integration")):
+            device["blueprints"] = bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, reason):
+                validate_catalog(doc)
         from catalog_sources import unique_json_object
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             json.loads('{"link":["zha"],"link":["mqtt"]}', object_pairs_hook=unique_json_object)
 
     def test_paths(self):
         """Accept exact member names and reject URLs and traversal."""
-        # Resolve the optional upstream releases for this fixture.
-        validate_catalog(self.doc)
-        with self.assertRaises((ValueError, ValidationError)):
-            validate_package_catalog(self.doc)
-        for key, entry in self.doc["blueprints"].items():
+        # Validate both controls before swapping a single URL or archive path.
+        remote = self.doc
+        package = deepcopy(remote)
+        for key, entry in package["blueprints"].items():
             entry["import_url"] = f"blueprints/automation/sonoff/{key}.yaml"
-        for key, entry in self.doc["quirks"].items():
+        for key, entry in package["quirks"].items():
             entry["download_url"] = f"quirks/{key}/quirk.py"
-        for key, entry in self.doc["dashboard"].items():
+        for key, entry in package["dashboard"].items():
             entry.update(version="1.0.0", download_url=f"dashboard/upstream/{key}.js")
-        for device in self.doc["devices"]:
+        for device in package["devices"]:
             if "image" in device:
                 device["image"] = device["image"].split("/extensions/")[1]
-        validate_package_catalog(self.doc)
+        validate_catalog(remote)
+        validate_package_catalog(package)
+        for kind, field in (("blueprints", "import_url"), ("quirks", "download_url"), ("dashboard", "download_url")):
+            for key, entry in package[kind].items():
+                url = remote[kind][key][field] or f"https://example.org/{key}.js"
+                with self.subTest(kind=kind, key=key, source="package"), patch.dict(entry, {field: url}):
+                    with self.assertRaisesRegex(ValueError, f"invalid package resource: {key}"):
+                        validate_package_catalog(package)
+                with self.subTest(kind=kind, key=key, source="remote"), patch.dict(remote[kind][key], entry):
+                    with self.assertRaises(ValidationError) as error:
+                        validate_catalog(remote)
+                    self.assertEqual(list(error.exception.path), [kind, key, field])
         for bad in ("../devices/images/a.png", "devices/images/x.svg", "https://example.org/device.png"):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                validate_package_catalog({**self.doc, "devices": [dict(self.doc["devices"][0], image=bad),
-                                                                   *self.doc["devices"][1:]]})
-        with self.assertRaises(ValidationError):
-            validate_catalog(self.doc)
-        entry["download_url"] = "../other.js"
-        with self.assertRaises(ValueError):
-            validate_package_catalog(self.doc)
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "invalid package image"):
+                with patch.dict(package["devices"][0], image=bad):
+                    validate_package_catalog(package)
+        key = next(iter(package["dashboard"]))
+        package["dashboard"][key]["download_url"] = "../other.js"
+        with self.assertRaisesRegex(ValueError, f"invalid package resource: {key}"):
+            validate_package_catalog(package)
 
     def test_timestamp(self):
         """Require a real UTC second, while keeping existing snapshots readable."""
@@ -69,10 +93,16 @@ class PackageContractTest(TestCase):
         validate_catalog(self.doc)
         self.doc["built_at"] = "2026-12-18T07:30:42Z"
         validate_catalog(self.doc)
-        for bad in (None, "2026-02-29T00:00:00Z", "2026-01-01T00:00:00+00:00",
+        # Compare leap and non-leap years without depending on Python's error wording.
+        validate_catalog({**self.doc, "built_at": "2024-02-29T00:00:00Z"})
+        with self.assertRaises(ValueError):
+            validate_catalog({**self.doc, "built_at": "2026-02-29T00:00:00Z"})
+        for bad in (None, "2026-01-01T00:00:00+00:00",
                     "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00"):
-            with self.subTest(bad=bad), self.assertRaises((ValueError, ValidationError)):
-                validate_catalog({**self.doc, "built_at": bad})
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValidationError) as error:
+                    validate_catalog({**self.doc, "built_at": bad})
+                self.assertEqual(list(error.exception.path), ["built_at"])
         with self.assertRaises(ValidationError):
             validate_catalog({**self.doc, "unknown": 1})
 
@@ -111,4 +141,4 @@ class PackageContractTest(TestCase):
             with patch.object(sys, "argv", args), patch("generate_catalog.read_baseline", side_effect=[
                 (self.doc, False), ({**self.doc, "built_at": instant}, False)
             ]):
-                self.assertEqual(main(), 1)
+                self.assert_cli_error("rollback snapshot must differ from the current snapshot", main)

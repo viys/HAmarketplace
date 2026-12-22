@@ -254,6 +254,7 @@ def read_baseline(path: Path | None, url: str | None, initialize: bool) -> tuple
         raw = path.read_bytes() if path is not None else download(url)
     except HTTPError as error:
         if initialize and error.code == 404:
+            error.close()
             return {}, False
         raise
     baseline = json.loads(raw, object_pairs_hook=unique_json_object)
@@ -323,6 +324,10 @@ def published_files_missing(catalog: dict, pages_base: str) -> bool:
                 continue
             try:
                 download(url)
+            except HTTPError as error:
+                # The missing-file check consumes the response without reading its body.
+                error.close()
+                return True
             except (OSError, ValueError):
                 return True
     return False

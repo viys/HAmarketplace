@@ -72,7 +72,7 @@ class ReleaseMasterTests(unittest.TestCase):
         sha = self.tag_master("v1.2.3")
         self.tag_master("extensions-v2.0.0")
         hub = release_plan(self.repo, "v1.2.3", sha)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "stable version"):
             release_plan(self.repo, "extensions-v2.0.0", sha)
         self.assertEqual((hub["product"], hub["version"]), ("hub", "1.2.3"))
         self.assertEqual(self.remote_master(), sha)
@@ -86,10 +86,11 @@ class ReleaseMasterTests(unittest.TestCase):
         """The old fast-forward switch is rejected and writes no CI outputs."""
         sha = self.tag_master()
         output = self.root / "outputs"
-        with redirect_stderr(io.StringIO()):
+        with redirect_stderr(io.StringIO()) as log:
             result = main(["--repository", str(self.repo), "--tag", "v1.0.0", "--candidate", sha,
                            "--expected-master", sha, "--push", "--github-output", str(output)])
         self.assertEqual(result, 1)
+        self.assertIn("release tags do not move branches", log.getvalue())
         self.assertFalse(output.exists())
         self.assertEqual(self.remote_master(), sha)
 
@@ -130,7 +131,7 @@ class ReleaseMasterTests(unittest.TestCase):
     def test_invalid_tag_and_candidate_are_rejected_before_git(self):
         """Only stable semantic versions and full commit SHAs are accepted."""
         for tag in ("v1.0.0-rc.1", "v01.0.0", "v1.0", "latest", "extensions-v1.2", "extensions-v01.0.0"):
-            with self.subTest(tag=tag), self.assertRaises(ValueError):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "stable version"):
                 release_plan(self.repo, tag, self.base)
         with self.assertRaisesRegex(ValueError, "full commit SHA"):
             release_plan(self.repo, "v1.0.0", "HEAD")
@@ -139,13 +140,15 @@ class ReleaseMasterTests(unittest.TestCase):
         """Failed plans cannot make a later publish job look ready."""
         sha = self.tag_master("extensions-v1.0.0")
         output = self.root / "outputs"
-        with redirect_stderr(io.StringIO()):
+        with redirect_stderr(io.StringIO()) as log:
             result = main(["--repository", str(self.repo), "--tag", "extensions-v1.0.0",
                            "--candidate", sha, "--require-product", "hub", "--github-output", str(output)])
         self.assertEqual(result, 1)
+        self.assertIn("Use a stable version tag", log.getvalue())
         self.assertFalse(output.exists())
-        with redirect_stderr(io.StringIO()):
+        with redirect_stderr(io.StringIO()) as log:
             result = main(["--repository", str(self.repo), "--tag", "v1.0.0-rc.1",
                            "--candidate", self.base, "--github-output", str(output)])
         self.assertEqual(result, 1)
+        self.assertIn("Use a stable version tag", log.getvalue())
         self.assertFalse(output.exists())

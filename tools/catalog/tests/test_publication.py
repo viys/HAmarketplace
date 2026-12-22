@@ -6,8 +6,9 @@ from io import StringIO
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 from unittest.mock import patch
+
+from tools.catalog.tests.diagnostics import CatalogTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_sources import resolve_card
@@ -15,7 +16,7 @@ from generate_catalog import build_from_sources, current_digests, validate_catal
 from publication import KINDS, production_devices, publication_plan
 
 
-class PublicationTests(TestCase):
+class PublicationTests(CatalogTestCase):
     """Exercise mixed actions, including third-party fallback."""
 
     def test_platform_correction(self):
@@ -46,7 +47,8 @@ class PublicationTests(TestCase):
             # A repeat still warns on downgrade but cannot overwrite production.
             old[kind].pop("gone")
             old[kind].update(up=new[kind]["up"], first=new[kind]["first"])
-        for actions in publication_plan(old, new).values():
+        for kind, actions in publication_plan(old, new).items():
+            self.assert_diagnostic(f"{kind}/down 1.0.9 -> 1.0.8 hold-downgrade")
             self.assertEqual(set(actions.values()), {"keep", "hold-downgrade"})
 
     def test_external_release(self):
@@ -57,13 +59,20 @@ class PublicationTests(TestCase):
             url = f"https://github.com/org/repo/releases/download/{tag}/card.js"
             latest = dict(tag_name=tag, draft=False, prerelease=False, id=1,
                           assets=[dict(name="card.js", browser_download_url=url, size=1)])
-            with patch("catalog_sources.github_api", return_value=latest, side_effect=None if tag else TimeoutError()):
+            with patch("catalog_sources.github_api", return_value=latest, side_effect=None if tag else TimeoutError("offline")):
                 card = resolve_card("card", {"repository": "org/repo"}, old, Path("."))
             sources = dict(blueprints={}, quirks={}, dashboard={"card": card})
             plan = publication_plan({"dashboard": {"card": old}}, sources)
             self.assertEqual(plan["dashboard"]["card"], expected)
             if expected == "hold-unresolved":
-                with self.assertRaises(ValueError):
+                if tag is None:
+                    self.assert_diagnostic("WARNING: card: latest release not refreshed (offline)")
+                else:
+                    # A real release with a non-SemVer tag is resolved but cannot be promoted.
+                    self.assertEqual(card["release"]["tag"], tag)
+                    self.assertNotIn("version", card)
+                self.assert_diagnostic("dashboard/card 1.0.0 -> - hold-unresolved")
+                with self.assertRaisesRegex(ValueError, "unverified version: dashboard/card"):
                     publication_plan({}, sources)
 
     def test_artwork_changes_without_unlocking_associations(self):
@@ -124,7 +133,7 @@ class PublicationTests(TestCase):
             with self.subTest(tag=tag, blocked=blocked, latest=latest), patch(
                 "generate_catalog.load_cards", return_value={"card": source},
             ), patch(
-                "catalog_sources.github_api", return_value=release, side_effect=None if latest else TimeoutError(),
+                "catalog_sources.github_api", return_value=release, side_effect=None if latest else TimeoutError("offline"),
             ):
                 result, blobs = build_from_sources(old, repository="owner/repo", pages=base,
                                                    publish=True, host_on_pages=True, live={})
@@ -137,3 +146,8 @@ class PublicationTests(TestCase):
                 if expected is None:
                     digest = current_digests(result, blobs, base)["dashboard"]["card"]
                     self.assertEqual(digest, {"version": "", "sha256": sha256(b"").hexdigest()})
+        self.assert_diagnostic("WARNING: demo/demo blueprint.input uncertain integration")
+        self.assert_diagnostic("WARNING: card: latest release not refreshed (offline)")
+        self.assert_diagnostic("WARNING: card: latest release not refreshed (no allowed stable release)")
+        self.assert_diagnostic("dashboard/card - -> - hold-unresolved")
+        self.assert_diagnostic("dashboard/card stable -> 2.0.0 hold-unresolved")

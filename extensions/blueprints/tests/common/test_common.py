@@ -85,13 +85,14 @@ class BlueprintTests(unittest.TestCase):
         }
 
     def test_blueprint_structure(self):
-        """Require usable automation metadata and nonempty trigger/action lists."""
+        """Require automation metadata, an explicit trigger list and at least one action."""
         # This checks repository contracts, not the complete Home Assistant schema.
         for path, document in self.documents.items():
             with self.subTest(blueprint=path.name):
                 self.assertIsInstance(document, dict)
                 blueprint = document["blueprint"]
                 for field in ("name", "author", "description"):
+                    self.assertIn(field, blueprint)
                     self.assertIsInstance(blueprint[field], str)
                     self.assertTrue(blueprint[field].strip())
                 versions = re.findall(
@@ -102,8 +103,10 @@ class BlueprintTests(unittest.TestCase):
                 self.assertEqual(blueprint["domain"], "automation")
                 self.assertIsInstance(blueprint["input"], dict)
                 for field in ("triggers", "actions"):
+                    self.assertIn(field, document)
                     self.assertIsInstance(document[field], list)
-                    self.assertTrue(document[field])
+                # Manual automations explicitly declare triggers: [] and run actions on demand.
+                self.assertTrue(document["actions"])
                 self.assertIn(document.get("mode", "single"),
                               ("single", "restart", "queued", "parallel"))
                 minimum = blueprint.get("homeassistant", {}).get("min_version")

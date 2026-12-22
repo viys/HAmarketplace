@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import quote
+
+from tools.catalog.tests.diagnostics import CatalogTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_sources import resolve_card, resolve_quirk
@@ -34,7 +35,7 @@ def card_asset(key, source):
     return source.get("asset", f"{key}.js")
 
 
-class TestCatalogSources(TestCase):
+class TestCatalogSources(CatalogTestCase):
     """Check source verification and reuse of published assets."""
 
     pin = "1" * 40
@@ -85,6 +86,7 @@ class TestCatalogSources(TestCase):
         valve["blueprints"][key] = ["mqtt"]
         with self.assertRaisesRegex(ValueError, f"{key}/valve.*group.valve.*mqtt"):
             check_blueprint_inputs(key, inputs, [panel, valve])
+        self.assert_diagnostic("WARNING: demo/valve blueprint.input.group.valve candidate zha")
 
     def test_unrelated_selector_cannot_mask_conflict(self):
         """Limit incomplete evidence to the model and platform it could describe."""
@@ -102,6 +104,7 @@ class TestCatalogSources(TestCase):
             }
             with self.subTest(other=other), self.assertRaisesRegex(ValueError, "panel.*panel.*mqtt"):
                 check_blueprint_inputs(key, inputs, [panel])
+        self.assert_diagnostic("WARNING: demo/panel blueprint.input.panel candidate zha")
 
     def test_custom_selector_predicates(self):
         """Match custom model fields, including AND predicates and alternate rules."""
@@ -186,6 +189,7 @@ class TestCatalogSources(TestCase):
                 f"/feature/test/extensions/dashboard/sonoff/{card_asset(key, source)}",
             ))
         for key in upstream:
+            self.assert_diagnostic(f"WARNING: {key}: latest release not refreshed (offline)")
             self.assertIsNone(doc["dashboard"][key]["download_url"])
 
     def test_preview_links_follow_master_and_production_copies_files(self):
@@ -222,7 +226,9 @@ class TestCatalogSources(TestCase):
         self.assertTrue(any(f"/{sha}/extensions/blueprints/" in url for url in checked))
         self.assertTrue(any(f"/{sha}/extensions/dashboard/" in url for url in checked))
         self.assertFalse(any(path.startswith(("blueprints/", "dashboard/")) for path in preview_blobs))
-        _, local, _ = catalog_groups()
+        _, local, upstream = catalog_groups()
+        for key in upstream:
+            self.assert_diagnostic(f"WARNING: {key}: latest release not refreshed (offline)")
         for key, entry in preview["blueprints"].items():
             self.assertEqual(
                 entry["import_url"],
@@ -371,6 +377,7 @@ class TestCatalogSources(TestCase):
             )
         fallback = build(previous=doc, release=None, publish=True)
         for key in upstream:
+            self.assert_diagnostic(f"WARNING: {key}: latest release not refreshed (rate limited)")
             self.assertEqual(fallback["dashboard"][key]["download_url"], doc["dashboard"][key]["download_url"])
         self.assertTrue(build(missing={sample})["dashboard"][next(iter(local))]["download_url"].endswith("/" + sample))
         with self.assertRaisesRegex(ValueError, "could not read"):
@@ -398,7 +405,7 @@ class TestCatalogSources(TestCase):
             ), patch("catalog_sources.download", side_effect=lambda url, headers=None: body(url, missing={sample})), patch(
                 "generate_catalog.download", side_effect=lambda url, headers=None: body(url, missing={sample}),
             ):
-                self.assertEqual(main(), 1)
+                self.assert_cli_error(f"could not read published file {REPO_ROOT / sample}: missing", main)
             self.assertEqual(output.read_text(encoding="utf-8"), "keep\n")
 
     def test_remote_file_missing_or_different_fails(self):
@@ -436,7 +443,7 @@ class TestCatalogSources(TestCase):
     def test_invalid_pin_path_and_model_fail(self):
         """Reject unsafe paths, unrelated commits, and mismatched model literals."""
         for source in ({"commit": "bad"}, {"file": "../quirk.py"}):
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "invalid Quirk source or device reference"):
                 resolve_quirk("sonoff.test", {**self.quirk, "pr": 17, **source}, self.models)
         with patch("catalog_sources.github_api", side_effect=[{"commit": {"sha": self.tip}}, {"status": "diverged"}]):
             with self.assertRaisesRegex(ValueError, "does not belong"):
@@ -462,6 +469,8 @@ class TestCatalogSources(TestCase):
             self.assertIsNone(resolve_card("test", {**card, "asset": "other.js"}, released, Path())["release"])
             # A v3 baseline stores only the resolved URL, not the Release object.
             retained = resolve_card("test", card, {"download_url": url, "version": "1.2.0"}, Path())
+        self.assert_diagnostic("WARNING: test: latest release not refreshed (missing or invalid asset test.js)")
+        self.assert_diagnostic("WARNING: test: latest release not refreshed (rate limited)")
         self.assertEqual(retained["release"]["url"], url)
         self.assertEqual(retained["version"], "1.2.0")
 
@@ -591,7 +600,7 @@ class TestCatalogSources(TestCase):
             with patch.object(sys, "argv", [*args, "--rollback"]), patch(
                 "generate_catalog.read_baseline", side_effect=[(previous, False), (previous, False)],
             ), patch("generate_catalog.validate_catalog"), patch("generate_catalog.stage_quirks") as stage:
-                self.assertEqual(main(), 1)
+                self.assert_cli_error("rollback snapshot must differ from the current snapshot", main)
                 stage.assert_not_called()
                 self.assertEqual(output.read_bytes(), kept)
 
@@ -599,6 +608,8 @@ class TestCatalogSources(TestCase):
         """Republish when the catalog JSON matches but its quirk file is gone."""
         url = "https://example.com/catalog.json"
         relative = "quirks/demo-quirk/quirk.py"
+        missing = HTTPError(f"https://example.com/{relative}", 404, "missing", hdrs=None, fp=None)
+        self.addCleanup(missing.close)
         catalog = {
             "schema_version": 1, "devices": [],
             "quirks": {"demo-quirk": {
@@ -617,10 +628,10 @@ class TestCatalogSources(TestCase):
                 "generate_catalog.read_baseline", return_value=(catalog, False),
             ), patch("generate_catalog.build_from_sources", return_value=(catalog, {relative: b"print('demo')\n"})), patch(
                 "generate_catalog.validate_catalog",
-            ), patch("generate_catalog.download", side_effect=HTTPError(
-                "https://example.com/quirks/demo-quirk/quirk.py", 404, "missing", hdrs=None, fp=None,
-            )):
+            ), patch("generate_catalog.download", side_effect=missing) as download:
                 self.assertEqual(main(), 0)
+            download.assert_called_once_with(missing.url)
+            self.assertTrue(missing.closed)
             self.assertEqual((root / relative).read_bytes(), b"print('demo')\n")
             self.assertIn("changed=true", flag.read_text(encoding="utf-8"))
 

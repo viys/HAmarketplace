@@ -5,8 +5,9 @@ from hashlib import sha256
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 from unittest.mock import patch
+
+from tools.catalog.tests.diagnostics import CatalogTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from generate_catalog import current_digests, main, reject_version_reuse
@@ -17,17 +18,22 @@ BLOB = b"print(1)\n"
 
 
 def catalog():
-    """Return a catalog small enough for the version lock and not for schema validation."""
+    """Return a valid production baseline with one pinned Quirk."""
     return {
         "schema_version": 1,
-        "devices": [{"id": "demo"}],
+        "devices": [{
+            "id": "demo", "manufacturer": "SONOFF", "model": "DEMO",
+            "match_rules": [{"id": "demo-zha", "integration": "zha",
+                             "predicates": {"manufacturer": "SONOFF", "model": "DEMO"}}],
+            "blueprints": {}, "quirks": ["demo"],
+        }],
         "blueprints": {},
         "dashboard": {},
         "quirks": {"demo": {"version": "1.0.0", "download_url": "https://pages.example/" + QUIRK}},
     }
 
 
-class VersionLockTests(TestCase):
+class VersionLockTests(CatalogTestCase):
     """The recorded production digest refuses changed bytes at the same version."""
 
     def test_same_version_with_a_different_hash_is_rejected(self):
@@ -44,7 +50,9 @@ class VersionLockTests(TestCase):
     def test_tampered_baseline_blocks_before_staging(self):
         """A different sha256 for the same version stops the snapshot before any file is written."""
         published = catalog()
-        recorded = {"quirks": {"demo": {"version": "1.0.0", "sha256": "0" * 64}}}
+        # Keep every group intact so only the recorded hash differs.
+        recorded = current_digests(published, {QUIRK: BLOB}, "https://pages.example")
+        recorded["quirks"]["demo"]["sha256"] = "0" * 64
         with TemporaryDirectory() as directory:
             output = Path(directory) / "catalog.json"
             args = [
@@ -56,9 +64,9 @@ class VersionLockTests(TestCase):
             files = {"catalog.json": json.dumps(published).encode(), QUIRK: BLOB,
                      "resource-digests.json": json.dumps(recorded).encode()}
             with patch.object(sys, "argv", args), patch("generate_catalog.preserve_prefix", return_value=files), patch(
-                "generate_catalog.validate_catalog",
-            ), patch("generate_catalog.build_from_sources") as build:
-                self.assertEqual(main(), 1)
+                "generate_catalog.build_from_sources",
+            ) as build:
+                self.assert_cli_error("production baseline digest mismatch", main)
                 build.assert_not_called()
             self.assertFalse(output.exists())
 
@@ -76,7 +84,7 @@ class VersionLockTests(TestCase):
                 "generate_catalog.preserve_prefix", return_value=None,
             ), patch("generate_catalog.build_from_sources", return_value=(catalog(), {QUIRK: BLOB})):
                 args.remove("--initialize")
-                self.assertEqual(main(), 1)
+                self.assert_cli_error("production baseline missing, explicit initialization required", main)
                 args.append("--initialize")
                 self.assertEqual(main(), 0)
             self.assertEqual((output.parent / "changed.txt").read_text(encoding="ascii"), "true\n")
