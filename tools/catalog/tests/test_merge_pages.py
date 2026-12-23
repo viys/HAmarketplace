@@ -132,6 +132,35 @@ class MergePagesTests(CatalogTestCase):
             self.assertFalse(changed)
             self.assertFalse(public.exists())
 
+    def test_production_only_deployment(self):
+        """Publish, verify and restore Production without any Preview requests."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, public = root / "snapshot", root / "public"
+            previous = b'{"schema_version":1,"quirks":{}}'
+            write_snapshot(source, b"new", previous=previous)
+            args = ["--source", str(source), "--destination", str(public), "--production-url", PRODUCTION]
+            # Only the live production catalog exists before deployment.
+            def production_download(url):
+                """Reject Preview reads even when a missing catalog would be tolerated."""
+                # Simulate a production site without optional metadata.
+                self.assertNotIn("/preview/", url)
+                if url != PRODUCTION:
+                    raise http_error(url, 404)
+                return previous
+
+            with patch("merge_pages.download", side_effect=production_download):
+                self.assertEqual(main(["--update", "production", *args]), 0)
+            self.assertFalse((public / "preview").exists())
+            self.assertFalse((source / "previous-site/preview").exists())
+            self.assertEqual((public / RELATIVE).read_bytes(), b"new")
+            with patch("merge_pages.download", side_effect=[(public / "catalog.json").read_bytes(), b"new"]):
+                verify_published(PRODUCTION, source)
+            with patch("merge_pages.download", side_effect=AssertionError("offline restore")):
+                self.assertEqual(main(["--rollback", "production", *args]), 0)
+            self.assertEqual((public / "catalog.json").read_bytes(), previous)
+            self.assertFalse((public / "preview").exists())
+
     def test_production_rollback_restores_the_previous_catalog_and_keeps_preview(self):
         """Restore uses the previous snapshot and does not drop the live preview prefix."""
         with TemporaryDirectory() as directory:
@@ -159,6 +188,11 @@ class MergePagesTests(CatalogTestCase):
             self.assertFalse((public / RELATIVE).exists())
             self.assertEqual((public / "LICENSE").read_bytes(), b"old license")
             self.assertEqual((public / "preview" / "catalog.json").read_bytes(), pages[PREVIEW])
+            # A production-only rollback ignores Preview even in a dual-prefix backup.
+            rollback(update="production", source=source, production_url=PRODUCTION,
+                     preview_url=None, destination=public)
+            self.assertEqual((public / "catalog.json").read_bytes(), previous)
+            self.assertFalse((public / "preview").exists())
 
     def test_verify_requires_the_live_catalog_to_match(self):
         """An online mismatch is a failed publish."""

@@ -13,7 +13,7 @@ Some documents exist in English and in Chinese. The language link at the top of 
 - The integration, management panel, device matching, catalog client, and shared catalog contract live under `custom_components/sonoff_device_hub`. Panel source is `frontend/`. Hub tests are `tests/`.
 - Device matching data, automation Blueprints, ZHA Quirk sources, and Dashboard cards live under `extensions/`. Offline tooling lives under `tools/`.
 - The catalog `schema_version` is 1. Hub reads one catalog URL. Until version 1.0.0, do not keep compatibility with earlier catalog protocols, file layouts, cache shapes, or unpublished snapshots, including drafts of this protocol. Version 1.0.0 and later counts as released.
-- The published catalog URL is `https://viys.github.io/HAmarketplace/catalog.json`. The preview paste URL is `https://viys.github.io/HAmarketplace/preview/catalog.json`.
+- The published catalog URL is `https://viys.github.io/HAmarketplace/catalog.json`. The retired Preview URL is `https://viys.github.io/HAmarketplace/preview/catalog.json`.
 - Hosting defaults live in `custom_components/sonoff_device_hub/runtime/const.py`. Change `DEFAULT_HUB_REPOSITORY` and `DEFAULT_EXTENSIONS_REPOSITORY` together. The integration domain stays `sonoff_device_hub`. The display name is Sonoff Device Hub. Manufacturer matching stays `SONOFF`.
 - Keep the README focused on installation, usage, and commands that work with the current checkout.
 
@@ -89,9 +89,9 @@ Production and preview publish different addresses. The version stays in the cat
 - `dashboard/sonoff/<file>.js`
 - `quirks/<id>/quirk.py`
 
-Preview updates `preview/catalog.json` after master CI succeeds and does not copy those files. Preview Blueprint links use `blob/master` in this repository. Preview official SONOFF Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
+Automatic Preview updates are paused. Production deployment and rollback omit Preview. The next deployment removes `preview/catalog.json` from Pages. Preview Blueprint links use `blob/master` in this repository. Preview official SONOFF Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
 
-Verify new resources on a GitLab branch before merging. After master CI succeeds, Preview follows master. Production publishes new IDs and higher numeric versions independently. Equal or lower versions retain their live files, metadata and device links. For an existing Blueprint link, a same-version platform correction is allowed when the source matches the published file. Downgrades generate warnings. Removing a declaration and its references retires the resource and its hosted file. Renaming an ID removes the old one and adds the new one. Upstream cards use the latest valid Release observed during the run. Keep existing entries on network failures or incomparable legacy tags. A valid release can fill an empty entry. If the published tag is listed in `blocked_tags` and no upgrade is available, clear its version and download URL while retaining device links. Check the publication log for each decision.
+Verify new resources on a GitLab branch before merging. After master CI succeeds, Production publishes new IDs and higher numeric versions independently. Equal or lower versions retain their live files, metadata and device links. For an existing Blueprint link, a same-version platform correction is allowed when the source matches the published file. Downgrades generate warnings. Removing a declaration and its references retires the resource and its hosted file. Renaming an ID removes the old one and adds the new one. Upstream cards use the latest valid Release observed during the run. Keep existing entries on network failures or incomparable legacy tags. A valid release can fill an empty entry. If the published tag is listed in `blocked_tags` and no upgrade is available, clear its version and download URL while retaining device links. Check the publication log for each decision.
 
 ## Panel
 
@@ -168,4 +168,4 @@ Only Hub uses a release tag. `vX.Y.Z` must point at the current master tip and p
 
 CI also runs the Hub Python suite in an isolated HA image and the panel type, lint and Chromium checks. Manual acceptance requires the latest successful master CI result for the current tip. Pages and Hub releases use separate queues. Verify restores and keep the failed run visible. See [publication checks](docs/development.md#ci-and-publication-checks).
 
-Pages backs up both live catalogs and their hosted files before deployment. Skip stale preview SHAs. Only repeated live mismatches or missing files trigger automatic rollback. Report runner and network failures without changing the deployed site.
+Pages backs up the live Production catalog and its hosted files before deployment. Skip stale production SHAs. Only repeated live mismatches or missing files trigger automatic rollback. Report runner and network failures without changing the deployed site.

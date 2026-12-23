@@ -1,0 +1,26 @@
+hub-python:
+  image:
+    name: ghcr.io/home-assistant/home-assistant@sha256:6785d1eca68747a524c156faae1b139ed415c07357386ae6fe17291986e59e82
+    entrypoint: [""]
+  script:
+    - python -B -m unittest discover -s tests -v
+
+frontend:
+  image: node:24-bookworm
+  script:
+    - cd frontend
+    - npm ci
+    - npm run typecheck
+    - npm run lint
+    - npm run build
+    - npx --no-install playwright install --with-deps chromium
+    - npm test
+
+release-safeguards:
+  extends: .python-tests
+  script:
+    - python -B -m unittest discover -s tests/unit -p test_release_master.py
+    - python -B -m unittest discover -s tests/unit -p test_publish_release.py
+    - python -B -m unittest discover -s tests/unit -p test_fetch_acceptance.py
+    - python -B -m unittest discover -s tools/catalog/tests -p test_release_master.py
+    - python -B -m unittest discover -s tools/gitlab/tests -v

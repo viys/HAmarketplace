@@ -13,7 +13,7 @@
 - 集成、管理面板、设备匹配、目录客户端和共享目录契约在 `custom_components/sonoff_device_hub`。面板源码在 `frontend/`。Hub 测试在 `tests/`。
 - 设备匹配数据、自动化蓝图、ZHA Quirk 来源和 Dashboard 卡片在 `extensions/`。离线工具在 `tools/`。
 - 目录 `schema_version` 为 1。Hub 读取一个目录 URL。1.0.0 之前，不要兼容更早的目录协议、文件布局、缓存形态或未发布快照，包括本协议的草稿。1.0.0 及之后视为已发布。
-- 已发布目录地址是 `https://viys.github.io/HAmarketplace/catalog.json`。预览粘贴地址是 `https://viys.github.io/HAmarketplace/preview/catalog.json`。
+- 已发布目录地址是 `https://viys.github.io/HAmarketplace/catalog.json`。已停用的预览地址是 `https://viys.github.io/HAmarketplace/preview/catalog.json`。
 - 托管默认值在 `custom_components/sonoff_device_hub/runtime/const.py`。修改 `DEFAULT_HUB_REPOSITORY` 和 `DEFAULT_EXTENSIONS_REPOSITORY` 时一起改。集成 domain 保持 `sonoff_device_hub`。显示名称是 Sonoff Device Hub。制造商匹配保持 `SONOFF`。
 - README 只写当前检出可以执行的安装、使用和命令。
 
@@ -89,9 +89,9 @@ python -B -m unittest discover -s tools/catalog/tests
 - `dashboard/sonoff/<file>.js`
 - `quirks/<id>/quirk.py`
 
-主线 CI 通过后，预览站更新 `preview/catalog.json`，不复制这些文件。预览蓝图使用本仓库的 `blob/master` 链接。预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
+预览站已暂停自动更新。正式发布和回滚均不读取或保留预览目录。下次实际部署后，`preview/catalog.json` 将不再可用。预览蓝图使用本仓库的 `blob/master` 链接。预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
 
-新资源合并前先在 GitLab 个人分支验证。master CI 通过后，预览跟随主线，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。已有蓝图关联在同版本且源文件与发布文件一致时允许修正平台标注。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。第三方卡片按本次运行查到的有效上游 Release 升版，网络异常或历史标签无法比较时保留原条目。空条目可在获取有效版本后恢复。若 `blocked_tags` 禁用了线上标签，且没有可用的升级版本，清空该卡片的版本和下载地址，保留设备关联。各项结果见发布日志。
+新资源合并前先在 GitLab 个人分支验证。master CI 通过后，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。已有蓝图关联在同版本且源文件与发布文件一致时允许修正平台标注。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。第三方卡片按本次运行查到的有效上游 Release 升版，网络异常或历史标签无法比较时保留原条目。空条目可在获取有效版本后恢复。若 `blocked_tags` 禁用了线上标签，且没有可用的升级版本，清空该卡片的版本和下载地址，保留设备关联。各项结果见发布日志。
 
 ## 面板
 
@@ -168,4 +168,4 @@ Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览�
 
 CI 同时运行隔离 HA 镜像中的完整 Hub Python 测试及面板类型、规范和 Chromium 检查。手动验收要求当前 master 顶端提交的最新 CI 成功。Pages 与 Hub 发布分别排队。恢复后再次验证，并保留原运行的失败状态。详见[发布检查](development.zh-CN.md#ci-与发布检查)。
 
-Pages 部署前备份两个线上目录及其托管文件。跳过过期的预览提交。只有线上内容持续不一致或文件持续缺失才触发自动回滚。运行环境或网络故障只报告失败，保留当前部署。
+Pages 部署前备份线上生产目录及其托管文件。跳过过期的生产提交。只有线上内容持续不一致或文件持续缺失才触发自动回滚。运行环境或网络故障只报告失败，保留当前部署。

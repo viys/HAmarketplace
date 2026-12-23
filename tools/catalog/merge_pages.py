@@ -1,8 +1,6 @@
-"""Publish one Pages prefix while keeping the other prefix's live bytes.
+"""Publish Production alone or preserve both Pages prefixes with --preview-url.
 
-Production and preview are deployed as one site. Updating one side copies the
-other side from Pages. A missing catalog is left absent. Any other read error
-stops the publish so a partial site cannot replace a live one.
+Omitting the preview URL excludes Preview from deployment, backup and recovery.
 """
 
 from __future__ import annotations
@@ -154,7 +152,7 @@ def _write_site(destination: Path, root: dict[str, bytes], preview: dict[str, by
         _write(destination / "preview", relative, raw)
 
 
-def merge(*, update: str, source: Path, production_url: str, preview_url: str, destination: Path,
+def merge(*, update: str, source: Path, production_url: str, preview_url: str | None, destination: Path,
           require_counterpart: bool = False) -> bool:
     """Build a site that changes only the requested prefix."""
     if update not in {"production", "preview"}:
@@ -165,9 +163,9 @@ def merge(*, update: str, source: Path, production_url: str, preview_url: str, d
     current_url = preview_url if update == "preview" else production_url
     _check_tree(source_files, current_url)
 
-    # Inside the shared Pages queue, capture both live prefixes before replacing either.
+    # Back up only the prefixes included in this deployment.
     root = preserve_prefix(production_url) or {}
-    preview = preserve_prefix(preview_url) or {}
+    preview = (preserve_prefix(preview_url) or {}) if preview_url else {}
     # An automatic deploy replaces the whole site, even when updating just one prefix.
     if require_counterpart and not (root if update == "preview" else preview):
         raise ValueError("cannot preserve the other Pages prefix")
@@ -220,7 +218,7 @@ def _check_tree(files: dict[str, bytes], catalog_url: str) -> None:
                 raise ValueError(f"resource digest mismatch: {path}")
 
 
-def rollback(*, update: str, source: Path, production_url: str, preview_url: str, destination: Path) -> None:
+def rollback(*, update: str, source: Path, production_url: str, preview_url: str | None, destination: Path) -> None:
     """Restore the exact pre-deploy site without reading from the failed deployment."""
     manifest = source / "rollback.json"
     if not manifest.is_file():
@@ -232,6 +230,9 @@ def rollback(*, update: str, source: Path, production_url: str, preview_url: str
     backup = source / "previous-site"
     # Rebuild strictly from the saved inventory so newly added paths cannot leak through.
     for relative, digest in record["files"].items():
+        # Older snapshots may also contain a retired Preview tree.
+        if not preview_url and relative.startswith("preview/"):
+            continue
         path = backup / relative
         if not path.resolve().is_relative_to(backup.resolve()) or not path.is_file():
             raise ValueError(f"invalid rollback file: {relative}")
@@ -323,8 +324,10 @@ def main(argv=None) -> int:
                 raise
             print("verified")
             return 0
-        if not args.destination or not args.production_url or not args.preview_url:
-            parser.error("a site update requires --destination, --production-url, and --preview-url")
+        if not args.destination or not args.production_url:
+            parser.error("a site update requires --destination and --production-url")
+        if (args.update == "preview" or args.rollback == "preview" or args.require_counterpart) and not args.preview_url:
+            parser.error("preview operations and --require-counterpart require --preview-url")
         if args.rollback:
             rollback(update=args.rollback, source=args.source, production_url=args.production_url,
                      preview_url=args.preview_url, destination=args.destination)

@@ -1,6 +1,6 @@
 name: Pages
 
-# Preview and production share this workflow so their deploys cannot overwrite each other.
+# Preview publishing is paused. Restore the commented jobs, dependency and condition together.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -19,222 +19,222 @@ env:
   INITIALIZE_PAGES: ${{ github.event.workflow_run.event == 'workflow_dispatch' && vars.PAGES_INITIALIZE_SHA == github.event.workflow_run.head_sha }}
 
 jobs:
-  preview-build:
-    name: Build preview
-    if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'master' &&
-      github.event.workflow_run.event != 'pull_request' &&
-      github.event.repository.fork == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: write
-    outputs:
-      changed: ${{ steps.prepare.outputs.changed }}
-      sha: ${{ steps.prepare.outputs.sha }}
-      production: ${{ steps.prepare.outputs.production }}
-      preview: ${{ steps.prepare.outputs.preview }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: config/testing/requirements.txt
-      - run: python -m pip install -r config/testing/requirements.txt
-      - id: prepare
-        name: Build the preview tree and keep production bytes
-        env:
-          ACCEPTED_SHA: ${{ github.event.workflow_run.head_sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # A late CI rerun must not replace a newer preview.
-          tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')"
-          [[ "$tip" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$tip" != "$ACCEPTED_SHA" ]]; then
-            echo "::notice::Skipping obsolete preview $ACCEPTED_SHA (master is $tip)"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/}"
-          base="https://${owner}.github.io/${name}"
-          production="$base/catalog.json"
-          preview="$base/preview/catalog.json"
-          preserve=(--require-counterpart)
-          if [[ "$INITIALIZE_PAGES" == true ]]; then
-            preserve=()
-          fi
-          mkdir -p snapshot
-          python tools/catalog/generate_catalog.py \
-            --repository "$GITHUB_REPOSITORY" \
-            --ref "$ACCEPTED_SHA" \
-            --link-ref master \
-            --output snapshot/catalog.json \
-            --published-url "$preview" \
-            --initialize \
-            --acceptance
-          python tools/catalog/merge_pages.py \
-            --update preview \
-            --source snapshot \
-            "${preserve[@]}" \
-            --destination public \
-            --production-url "$production" \
-            --preview-url "$preview"
-          {
-            echo "sha=$ACCEPTED_SHA"
-            echo "production=$production"
-            echo "preview=$preview"
-          } >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.prepare.outputs.changed == 'true'
-        with:
-          name: pages-snapshot
-          path: snapshot/
-          if-no-files-found: error
-          retention-days: 1
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
-        if: steps.prepare.outputs.changed == 'true'
-        with:
-          path: public
+  # preview-build:
+  #   name: Build preview
+  #   if: >-
+  #     github.event_name == 'workflow_run' &&
+  #     github.event.workflow_run.conclusion == 'success' &&
+  #     github.event.workflow_run.head_branch == 'master' &&
+  #     github.event.workflow_run.event != 'pull_request' &&
+  #     github.event.repository.fork == false
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 20
+  #   permissions:
+  #     contents: read
+  #     actions: write
+  #   outputs:
+  #     changed: ${{ steps.prepare.outputs.changed }}
+  #     sha: ${{ steps.prepare.outputs.sha }}
+  #     production: ${{ steps.prepare.outputs.production }}
+  #     preview: ${{ steps.prepare.outputs.preview }}
+  #   steps:
+  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  #       with:
+  #         ref: ${{ github.event.workflow_run.head_sha }}
+  #         fetch-depth: 1
+  #     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+  #       with:
+  #         python-version: "3.13"
+  #         cache: pip
+  #         cache-dependency-path: config/testing/requirements.txt
+  #     - run: python -m pip install -r config/testing/requirements.txt
+  #     - id: prepare
+  #       name: Build the preview tree and keep production bytes
+  #       env:
+  #         ACCEPTED_SHA: ${{ github.event.workflow_run.head_sha }}
+  #         GH_TOKEN: ${{ github.token }}
+  #       run: |
+  #         set -euo pipefail
+  #         # A late CI rerun must not replace a newer preview.
+  #         tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')"
+  #         [[ "$tip" =~ ^[0-9a-f]{40}$ ]]
+  #         if [[ "$tip" != "$ACCEPTED_SHA" ]]; then
+  #           echo "::notice::Skipping obsolete preview $ACCEPTED_SHA (master is $tip)"
+  #           echo "changed=false" >> "$GITHUB_OUTPUT"
+  #           exit 0
+  #         fi
+  #         owner="${GITHUB_REPOSITORY%%/*}"
+  #         name="${GITHUB_REPOSITORY#*/}"
+  #         base="https://${owner}.github.io/${name}"
+  #         production="$base/catalog.json"
+  #         preview="$base/preview/catalog.json"
+  #         preserve=(--require-counterpart)
+  #         if [[ "$INITIALIZE_PAGES" == true ]]; then
+  #           preserve=()
+  #         fi
+  #         mkdir -p snapshot
+  #         python tools/catalog/generate_catalog.py \
+  #           --repository "$GITHUB_REPOSITORY" \
+  #           --ref "$ACCEPTED_SHA" \
+  #           --link-ref master \
+  #           --output snapshot/catalog.json \
+  #           --published-url "$preview" \
+  #           --initialize \
+  #           --acceptance
+  #         python tools/catalog/merge_pages.py \
+  #           --update preview \
+  #           --source snapshot \
+  #           "${preserve[@]}" \
+  #           --destination public \
+  #           --production-url "$production" \
+  #           --preview-url "$preview"
+  #         {
+  #           echo "sha=$ACCEPTED_SHA"
+  #           echo "production=$production"
+  #           echo "preview=$preview"
+  #         } >> "$GITHUB_OUTPUT"
+  #     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  #       if: steps.prepare.outputs.changed == 'true'
+  #       with:
+  #         name: pages-snapshot
+  #         path: snapshot/
+  #         if-no-files-found: error
+  #         retention-days: 1
+  #     - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+  #       if: steps.prepare.outputs.changed == 'true'
+  #       with:
+  #         path: public
 
-  preview-deploy:
-    name: Deploy preview
-    needs: preview-build
-    if: needs.preview-build.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    outputs:
-      deployed: ${{ steps.deploy.outcome == 'success' }}
-    steps:
-      - id: tip
-        name: Recheck master immediately before deploying preview
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ACCEPTED_SHA: ${{ needs.preview-build.outputs.sha }}
-        run: |
-          set -euo pipefail
-          tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')"
-          [[ "$tip" =~ ^[0-9a-f]{40}$ ]]
-          if [[ "$tip" == "$ACCEPTED_SHA" ]]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Skipping obsolete preview $ACCEPTED_SHA (master is $tip)"
-          fi
-      - id: deploy
-        if: steps.tip.outputs.current == 'true'
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+  # preview-deploy:
+  #   name: Deploy preview
+  #   needs: preview-build
+  #   if: needs.preview-build.outputs.changed == 'true'
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 15
+  #   permissions:
+  #     contents: read
+  #     actions: read
+  #     pages: write
+  #     id-token: write
+  #   environment:
+  #     name: github-pages
+  #     url: ${{ steps.deploy.outputs.page_url }}
+  #   outputs:
+  #     deployed: ${{ steps.deploy.outcome == 'success' }}
+  #   steps:
+  #     - id: tip
+  #       name: Recheck master immediately before deploying preview
+  #       env:
+  #         GH_TOKEN: ${{ github.token }}
+  #         ACCEPTED_SHA: ${{ needs.preview-build.outputs.sha }}
+  #       run: |
+  #         set -euo pipefail
+  #         tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')"
+  #         [[ "$tip" =~ ^[0-9a-f]{40}$ ]]
+  #         if [[ "$tip" == "$ACCEPTED_SHA" ]]; then
+  #           echo "current=true" >> "$GITHUB_OUTPUT"
+  #         else
+  #           echo "::notice::Skipping obsolete preview $ACCEPTED_SHA (master is $tip)"
+  #         fi
+  #     - id: deploy
+  #       if: steps.tip.outputs.current == 'true'
+  #       uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 
-  preview-verify:
-    name: Verify preview
-    needs: [preview-build, preview-deploy]
-    if: needs.preview-deploy.result == 'success' && needs.preview-deploy.outputs.deployed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      restore: ${{ steps.verify.outputs.restore }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.preview-build.outputs.sha }}
-          fetch-depth: 1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: config/testing/requirements.txt
-      - run: python -m pip install -r config/testing/requirements.txt
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pages-snapshot
-          path: snapshot
-      - id: verify
-        name: Verify the preview site
-        run: |
-          python tools/catalog/merge_pages.py --verify \
-            --url "${{ needs.preview-build.outputs.preview }}" \
-            --source snapshot --attempts 30
+  # preview-verify:
+  #   name: Verify preview
+  #   needs: [preview-build, preview-deploy]
+  #   if: needs.preview-deploy.result == 'success' && needs.preview-deploy.outputs.deployed == 'true'
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 15
+  #   permissions:
+  #     contents: read
+  #     actions: read
+  #   outputs:
+  #     restore: ${{ steps.verify.outputs.restore }}
+  #   steps:
+  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  #       with:
+  #         ref: ${{ needs.preview-build.outputs.sha }}
+  #         fetch-depth: 1
+  #     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+  #       with:
+  #         python-version: "3.13"
+  #         cache: pip
+  #         cache-dependency-path: config/testing/requirements.txt
+  #     - run: python -m pip install -r config/testing/requirements.txt
+  #     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+  #       with:
+  #         name: pages-snapshot
+  #         path: snapshot
+  #     - id: verify
+  #       name: Verify the preview site
+  #       run: |
+  #         python tools/catalog/merge_pages.py --verify \
+  #           --url "${{ needs.preview-build.outputs.preview }}" \
+  #           --source snapshot --attempts 30
 
-  restore-preview:
-    name: Restore preview
-    needs: [preview-build, preview-verify]
-    if: failure() && needs.preview-verify.result == 'failure' && needs.preview-verify.outputs.restore == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.preview-build.outputs.sha }}
-          fetch-depth: 1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: config/testing/requirements.txt
-      - run: python -m pip install -r config/testing/requirements.txt
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: pages-snapshot
-          path: snapshot
-      - name: Restore the previous preview snapshot
-        run: |
-          python tools/catalog/merge_pages.py --rollback preview \
-            --source snapshot \
-            --destination rollback-public \
-            --production-url "${{ needs.preview-build.outputs.production }}" \
-            --preview-url "${{ needs.preview-build.outputs.preview }}"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
-        with:
-          name: github-pages-rollback
-          path: rollback-public
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
-        with:
-          artifact_name: github-pages-rollback
-      - name: Verify the restored site
-        run: |
-          python tools/catalog/merge_pages.py --verify \
-            --url "${{ needs.preview-build.outputs.preview }}" \
-            --source rollback-public/preview --attempts 30
-      - name: Keep the preview publish failed
-        run: |
-          echo "Preview verification failed. A restore of the previous preview snapshot was attempted."
-          exit 1
+  # restore-preview:
+  #   name: Restore preview
+  #   needs: [preview-build, preview-verify]
+  #   if: failure() && needs.preview-verify.result == 'failure' && needs.preview-verify.outputs.restore == 'true'
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 20
+  #   permissions:
+  #     contents: read
+  #     actions: read
+  #     pages: write
+  #     id-token: write
+  #   environment:
+  #     name: github-pages
+  #   steps:
+  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  #       with:
+  #         ref: ${{ needs.preview-build.outputs.sha }}
+  #         fetch-depth: 1
+  #     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+  #       with:
+  #         python-version: "3.13"
+  #         cache: pip
+  #         cache-dependency-path: config/testing/requirements.txt
+  #     - run: python -m pip install -r config/testing/requirements.txt
+  #     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+  #       with:
+  #         name: pages-snapshot
+  #         path: snapshot
+  #     - name: Restore the previous preview snapshot
+  #       run: |
+  #         python tools/catalog/merge_pages.py --rollback preview \
+  #           --source snapshot \
+  #           --destination rollback-public \
+  #           --production-url "${{ needs.preview-build.outputs.production }}" \
+  #           --preview-url "${{ needs.preview-build.outputs.preview }}"
+  #     - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+  #       with:
+  #         name: github-pages-rollback
+  #         path: rollback-public
+  #     - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+  #       with:
+  #         artifact_name: github-pages-rollback
+  #     - name: Verify the restored site
+  #       run: |
+  #         python tools/catalog/merge_pages.py --verify \
+  #           --url "${{ needs.preview-build.outputs.preview }}" \
+  #           --source rollback-public/preview --attempts 30
+  #     - name: Keep the preview publish failed
+  #       run: |
+  #         echo "Preview verification failed. A restore of the previous preview snapshot was attempted."
+  #         exit 1
 
   production-build:
     name: Stage extensions
-    needs: [preview-build, preview-deploy, preview-verify]
-    # A build failure cannot have changed the live site. Never race a deployment or recovery.
+  #   needs: [preview-build, preview-deploy, preview-verify]
+    # To resume Preview, move the following check just after !cancelled() in the condition below.
+  #     ((needs.preview-deploy.result == 'skipped' &&
+  #       (needs.preview-build.result == 'failure' ||
+  #        (needs.preview-build.result == 'success' && needs.preview-build.outputs.changed == 'false'))) ||
+  #      needs.preview-verify.result == 'success') &&
     if: >-
       !cancelled() &&
-      ((needs.preview-deploy.result == 'skipped' &&
-        (needs.preview-build.result == 'failure' ||
-         (needs.preview-build.result == 'success' && needs.preview-build.outputs.changed == 'false'))) ||
-       needs.preview-verify.result == 'success') &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_branch == 'master' &&
@@ -249,7 +249,7 @@ jobs:
       changed: ${{ steps.prepare.outputs.changed }}
       sha: ${{ steps.prepare.outputs.sha }}
       production: ${{ steps.prepare.outputs.production }}
-      preview: ${{ steps.prepare.outputs.preview }}
+      # preview: ${{ steps.prepare.outputs.preview }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,7 +261,7 @@ jobs:
           cache-dependency-path: config/testing/requirements.txt
       - run: python -m pip install -r config/testing/requirements.txt
       - id: prepare
-        name: Select production resources and preserve preview
+        name: Select production resources
         env:
           ACCEPTED_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ github.token }}
@@ -279,7 +279,7 @@ jobs:
           name="${GITHUB_REPOSITORY#*/}"
           base="https://${owner}.github.io/${name}"
           production="$base/catalog.json"
-          preview="$base/preview/catalog.json"
+          # preview="$base/preview/catalog.json"
           initialize=()
           if [[ "$INITIALIZE_PAGES" == true ]]; then
             initialize=(--initialize)
@@ -294,17 +294,16 @@ jobs:
             --published-url "$production" \
             --enforce-version-lock \
             --acceptance
+          # When Preview resumes, append --require-counterpart --preview-url "$preview".
           python tools/catalog/merge_pages.py \
             --update production \
             --source snapshot \
-            --require-counterpart \
             --destination public \
-            --production-url "$production" \
-            --preview-url "$preview"
+            --production-url "$production"
           {
             echo "sha=$ACCEPTED_SHA"
             echo "production=$production"
-            echo "preview=$preview"
+            # echo "preview=$preview"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.prepare.outputs.changed == 'true'
@@ -421,12 +420,12 @@ jobs:
           name: production-snapshot
           path: snapshot
       - name: Restore the previous production snapshot
+        # When Preview resumes, append --preview-url "${{ needs.production-build.outputs.preview }}".
         run: |
           python tools/catalog/merge_pages.py --rollback production \
             --source snapshot \
             --destination rollback-public \
-            --production-url "${{ needs.production-build.outputs.production }}" \
-            --preview-url "${{ needs.production-build.outputs.preview }}"
+            --production-url "${{ needs.production-build.outputs.production }}"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           name: production-pages-rollback

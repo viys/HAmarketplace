@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import yaml
 
-from tools.gitlab import sync
+from tools.gitlab import sync, test_pipeline
 from tools.release_tag import git
 
 
@@ -38,6 +38,51 @@ class SyncTests(unittest.TestCase):
         """Create a commit even when no product files exist."""
         git(self.repo, "commit", "--allow-empty", "-m", message)
         return git(self.repo, "rev-parse", "HEAD").stdout.strip()
+
+    def test_pipeline_scope(self):
+        """Check push, first push and MR selection with real Git trees."""
+        # Start with an extension-only branch, then add a document in a second push.
+        env = dict(CI_PIPELINE_SOURCE="push", CI_COMMIT_BRANCH="topic",
+                   CI_COMMIT_BEFORE_SHA="0" * 40, CI_COMMIT_SHA=self.tip)
+        extension = self.repo / "extensions" / "example.yaml"
+        extension.parent.mkdir()
+        extension.write_text("example")
+        git(self.repo, "add", ".")
+        first = self.commit("extension")
+        env["CI_COMMIT_SHA"] = first
+        small = yaml.safe_load(test_pipeline.generate(self.repo, env))
+        self.assertEqual(small["variables"]["BASE_SHA"], self.tip)
+        self.assertEqual(small["workflow"]["rules"], [{"if": '$CI_PIPELINE_SOURCE == "parent_pipeline"'}])
+        self.assertEqual(set(small) - {"variables", "workflow", ".python-tests"},
+                         {"blueprints", "blueprint-coverage", "dashboard", "catalog"})
+        env["CI_COMMIT_BEFORE_SHA"] = self.tip
+        self.assertEqual(yaml.safe_load(test_pipeline.generate(self.repo, env)), small)
+
+        doc = self.repo / "README.md"
+        doc.write_text("document")
+        git(self.repo, "add", ".")
+        second = self.commit("docs")
+        env.update(CI_COMMIT_BEFORE_SHA=first, CI_COMMIT_SHA=second)
+        full = yaml.safe_load(test_pipeline.generate(self.repo, env))
+        self.assertEqual(full["workflow"], small["workflow"])
+        self.assertEqual(set(full) - set(small), {"hub-python", "frontend", "release-safeguards"})
+
+        # Moving a file into extensions also removes its original path.
+        doc.rename(extension.parent / "README.md")
+        git(self.repo, "add", "-A")
+        third = self.commit("move")
+        env.update(CI_COMMIT_BEFORE_SHA=second, CI_COMMIT_SHA=third)
+        self.assertEqual(set(yaml.safe_load(test_pipeline.generate(self.repo, env))), set(full))
+        # MR parents must generate the same runnable child configuration for each scope.
+        env.update(CI_PIPELINE_SOURCE="merge_request_event", CI_MERGE_REQUEST_DIFF_BASE_SHA=self.tip,
+                   CI_COMMIT_BEFORE_SHA="0" * 40, CI_COMMIT_SHA=first)
+        self.assertEqual(yaml.safe_load(test_pipeline.generate(self.repo, env)), small)
+        env.update(CI_MERGE_REQUEST_DIFF_BASE_SHA=first, CI_COMMIT_SHA=second)
+        self.assertEqual(yaml.safe_load(test_pipeline.generate(self.repo, env)), full)
+        for base in (self.tip, second, ""):
+            # Mixed, empty and unavailable diffs must all keep the full suite.
+            env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = base
+            self.assertEqual(set(yaml.safe_load(test_pipeline.generate(self.repo, env))), set(full))
 
     def test_fast_forward_and_repeat(self):
         """Preserve other branches and suppress automatic tag following."""
@@ -122,7 +167,11 @@ class RulesTests(unittest.TestCase):
         config = yaml.safe_load((Path(__file__).resolve().parents[3] / ".gitlab-ci.yml").read_text())
         job = config["sync-master"]
         shared = config[job["extends"]]
-        self.assertEqual(config["stages"], ["record", "sync"])
+        self.assertEqual(config["stages"], ["record", "test", "sync"])
+        # Wait for child tests before allowing the sync stage to start.
+        self.assertEqual(config["tests"]["stage"], "test")
+        self.assertEqual(config["tests"]["trigger"]["strategy"], "depend")
+        self.assertEqual(config["tests"]["rules"], config["workflow"]["rules"][:2])
         self.assertEqual(config["commit-info"]["stage"], "record")
         self.assertEqual(config["commit-info"]["rules"], config["workflow"]["rules"][:2])
         self.assertEqual(shared["script"], ["python3 -B -m tools.gitlab.sync"])
