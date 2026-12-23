@@ -15,8 +15,15 @@ snzb-02ul:
   integrations:
   - zha
   - mqtt
+  blueprints:
+    ha_pages_snzb02ul: [zha, mqtt]
+    remote_sources_snzb02ul: [zha, mqtt]
+    send_memo_manual_15_snzb02ul: [zha]
+    weather_response_snzb02ul: [zha, mqtt]
   quirks:
   - snzb-02ul-quirk
+  dashboard:
+  - snzb-02ul-memo-card
 
 swv-zf2:
   model: SWV-ZF2

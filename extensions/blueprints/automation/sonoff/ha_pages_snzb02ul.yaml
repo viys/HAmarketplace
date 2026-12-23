@@ -1,0 +1,1641 @@
+blueprint:
+  name: SNZB-02UL HA Custom Screens
+  author: Sonoff
+  description: |-
+    SONOFF water valves show consumption since the start of the current hour. Select liters or gallons for small amounts.
+    Sync changed slots and refresh valid helper sensors and recently reported sources every 30 minutes. Unavailable sources stay bound. Slots expire after two hours without data.
+    Use the matching ZHA quirk or the original Z2M converter and full state topic. Wake the screen and run once after editing the layout. Use one automation per device.
+
+    version: 1.0.1
+  domain: automation
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    target_device:
+      name: Target SNZB-02UL
+      selector:
+        device:
+          filter:
+          - integration: zha
+            manufacturer: SONOFF
+            model: SNZB-02UL
+          - integration: mqtt
+            manufacturer: SONOFF
+            model_id: SNZB-02UL
+      description: Select the SNZB-02UL that will receive the data over ZHA or MQTT.
+    column_1:
+      name: HA Screen 1 · Left column
+      icon: mdi:view-column
+      collapsed: true
+      description: Sensors and lights use one slot each. A thermostat or thermostatic radiator valve (TRV) uses both slots. Select it in the top slot and leave the bottom slot empty. Clearing a source removes its previous binding.
+      input:
+        slot_1:
+          name: Top source (ID 1)
+          description: A thermostat or TRV uses both slots to show the current and target temperatures, valve opening and operating mode.
+          default: []
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                device_class:
+                - temperature
+                - humidity
+                - pressure
+                - atmospheric_pressure
+                - carbon_dioxide
+                - pm25
+                - pm10
+                - volatile_organic_compounds_parts
+                - volatile_organic_compounds
+                - moisture
+                - power
+                - water
+                - volume
+                - voltage
+                - current
+                - battery
+                - energy
+              - domain: light
+              - domain: climate
+        type_1:
+          name: Top data type
+          description: Home Assistant detects lights and thermostats automatically. For a numeric sensor without a device class, enter its entity ID in the automation YAML and select the data type here.
+          default: auto
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: auto
+                label: Auto-detect (device_class)
+              - value: temperature
+                label: Temperature
+              - value: humidity
+                label: Humidity
+              - value: pressure
+                label: Atmospheric pressure
+              - value: carbon_dioxide
+                label: CO₂
+              - value: pm25
+                label: PM2.5
+              - value: pm10
+                label: PM10
+              - value: volatile_organic_compounds_parts
+                label: TVOC (ppm/ppb/mg/m³)
+              - value: moisture
+                label: Soil moisture
+              - value: power
+                label: Power
+              - value: water
+                label: Water consumption
+              - value: voltage
+                label: Voltage
+              - value: current
+                label: Current
+              - value: battery
+                label: Battery level
+              - value: energy
+                label: Energy consumption
+        display_unit_1:
+          name: Top display unit
+          description: Choose a unit that matches the data type. The device uses this unit for transmission and display. Thermostats always use °C. Keep the default for types with a fixed unit.
+          default: '0'
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: '0'
+                label: Default for this data type
+              - value: '1'
+                label: °C (temperature)
+              - value: '2'
+                label: °F (temperature)
+              - value: '3'
+                label: hPa (atmospheric pressure)
+              - value: '12'
+                label: mmHg (atmospheric pressure)
+              - value: '6'
+                label: W (power)
+              - value: '7'
+                label: kW (power)
+              - value: '8'
+                label: m³ (water consumption)
+              - value: '9'
+                label: L (water consumption)
+              - value: '10'
+                label: kWh (energy consumption)
+              - value: '11'
+                label: Wh (energy consumption)
+              - value: '4'
+                label: kPa (atmospheric pressure)
+              - value: '13'
+                label: mg/m³ (PM2.5/PM10/TVOC)
+              - value: '14'
+                label: ppb (TVOC)
+              - value: '15'
+                label: US gallons (water consumption)
+              - value: '16'
+                label: Imperial gallons (water consumption)
+              - value: '17'
+                label: mV (voltage)
+              - value: '18'
+                label: mA (current)
+              - value: '19'
+                label: MWh (energy consumption)
+        slot_3:
+          name: Bottom source (ID 3)
+          description: Leave this slot empty if the top slot contains a thermostat or TRV.
+          default: []
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                device_class:
+                - temperature
+                - humidity
+                - pressure
+                - atmospheric_pressure
+                - carbon_dioxide
+                - pm25
+                - pm10
+                - volatile_organic_compounds_parts
+                - volatile_organic_compounds
+                - moisture
+                - power
+                - water
+                - volume
+                - voltage
+                - current
+                - battery
+                - energy
+              - domain: light
+        type_3:
+          name: Bottom data type
+          description: Home Assistant detects lights and thermostats automatically. For a numeric sensor without a device class, enter its entity ID in the automation YAML and select the data type here.
+          default: auto
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: auto
+                label: Auto-detect (device_class)
+              - value: temperature
+                label: Temperature
+              - value: humidity
+                label: Humidity
+              - value: pressure
+                label: Atmospheric pressure
+              - value: carbon_dioxide
+                label: CO₂
+              - value: pm25
+                label: PM2.5
+              - value: pm10
+                label: PM10
+              - value: volatile_organic_compounds_parts
+                label: TVOC (ppm/ppb/mg/m³)
+              - value: moisture
+                label: Soil moisture
+              - value: power
+                label: Power
+              - value: water
+                label: Water consumption
+              - value: voltage
+                label: Voltage
+              - value: current
+                label: Current
+              - value: battery
+                label: Battery level
+              - value: energy
+                label: Energy consumption
+        display_unit_3:
+          name: Bottom display unit
+          description: Choose a unit that matches the data type. The device uses this unit for transmission and display. Thermostats always use °C. Keep the default for types with a fixed unit.
+          default: '0'
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: '0'
+                label: Default for this data type
+              - value: '1'
+                label: °C (temperature)
+              - value: '2'
+                label: °F (temperature)
+              - value: '3'
+                label: hPa (atmospheric pressure)
+              - value: '12'
+                label: mmHg (atmospheric pressure)
+              - value: '6'
+                label: W (power)
+              - value: '7'
+                label: kW (power)
+              - value: '8'
+                label: m³ (water consumption)
+              - value: '9'
+                label: L (water consumption)
+              - value: '10'
+                label: kWh (energy consumption)
+              - value: '11'
+                label: Wh (energy consumption)
+              - value: '4'
+                label: kPa (atmospheric pressure)
+              - value: '13'
+                label: mg/m³ (PM2.5/PM10/TVOC)
+              - value: '14'
+                label: ppb (TVOC)
+              - value: '15'
+                label: US gallons (water consumption)
+              - value: '16'
+                label: Imperial gallons (water consumption)
+              - value: '17'
+                label: mV (voltage)
+              - value: '18'
+                label: mA (current)
+              - value: '19'
+                label: MWh (energy consumption)
+    column_2:
+      name: HA Screen 1 · Right column
+      icon: mdi:view-column
+      collapsed: true
+      description: Sensors and lights use one slot each. A thermostat or thermostatic radiator valve (TRV) uses both slots. Select it in the top slot and leave the bottom slot empty. Clearing a source removes its previous binding.
+      input:
+        slot_2:
+          name: Top source (ID 2)
+          description: A thermostat or TRV uses both slots to show the current and target temperatures, valve opening and operating mode.
+          default: []
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                device_class:
+                - temperature
+                - humidity
+                - pressure
+                - atmospheric_pressure
+                - carbon_dioxide
+                - pm25
+                - pm10
+                - volatile_organic_compounds_parts
+                - volatile_organic_compounds
+                - moisture
+                - power
+                - water
+                - volume
+                - voltage
+                - current
+                - battery
+                - energy
+              - domain: light
+              - domain: climate
+        type_2:
+          name: Top data type
+          description: Home Assistant detects lights and thermostats automatically. For a numeric sensor without a device class, enter its entity ID in the automation YAML and select the data type here.
+          default: auto
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: auto
+                label: Auto-detect (device_class)
+              - value: temperature
+                label: Temperature
+              - value: humidity
+                label: Humidity
+              - value: pressure
+                label: Atmospheric pressure
+              - value: carbon_dioxide
+                label: CO₂
+              - value: pm25
+                label: PM2.5
+              - value: pm10
+                label: PM10
+              - value: volatile_organic_compounds_parts
+                label: TVOC (ppm/ppb/mg/m³)
+              - value: moisture
+                label: Soil moisture
+              - value: power
+                label: Power
+              - value: water
+                label: Water consumption
+              - value: voltage
+                label: Voltage
+              - value: current
+                label: Current
+              - value: battery
+                label: Battery level
+              - value: energy
+                label: Energy consumption
+        display_unit_2:
+          name: Top display unit
+          description: Choose a unit that matches the data type. The device uses this unit for transmission and display. Thermostats always use °C. Keep the default for types with a fixed unit.
+          default: '0'
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: '0'
+                label: Default for this data type
+              - value: '1'
+                label: °C (temperature)
+              - value: '2'
+                label: °F (temperature)
+              - value: '3'
+                label: hPa (atmospheric pressure)
+              - value: '12'
+                label: mmHg (atmospheric pressure)
+              - value: '6'
+                label: W (power)
+              - value: '7'
+                label: kW (power)
+              - value: '8'
+                label: m³ (water consumption)
+              - value: '9'
+                label: L (water consumption)
+              - value: '10'
+                label: kWh (energy consumption)
+              - value: '11'
+                label: Wh (energy consumption)
+              - value: '4'
+                label: kPa (atmospheric pressure)
+              - value: '13'
+                label: mg/m³ (PM2.5/PM10/TVOC)
+              - value: '14'
+                label: ppb (TVOC)
+              - value: '15'
+                label: US gallons (water consumption)
+              - value: '16'
+                label: Imperial gallons (water consumption)
+              - value: '17'
+                label: mV (voltage)
+              - value: '18'
+                label: mA (current)
+              - value: '19'
+                label: MWh (energy consumption)
+        slot_4:
+          name: Bottom source (ID 4)
+          description: Leave this slot empty if the top slot contains a thermostat or TRV.
+          default: []
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                device_class:
+                - temperature
+                - humidity
+                - pressure
+                - atmospheric_pressure
+                - carbon_dioxide
+                - pm25
+                - pm10
+                - volatile_organic_compounds_parts
+                - volatile_organic_compounds
+                - moisture
+                - power
+                - water
+                - volume
+                - voltage
+                - current
+                - battery
+                - energy
+              - domain: light
+        type_4:
+          name: Bottom data type
+          description: Home Assistant detects lights and thermostats automatically. For a numeric sensor without a device class, enter its entity ID in the automation YAML and select the data type here.
+          default: auto
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: auto
+                label: Auto-detect (device_class)
+              - value: temperature
+                label: Temperature
+              - value: humidity
+                label: Humidity
+              - value: pressure
+                label: Atmospheric pressure
+              - value: carbon_dioxide
+                label: CO₂
+              - value: pm25
+                label: PM2.5
+              - value: pm10
+                label: PM10
+              - value: volatile_organic_compounds_parts
+                label: TVOC (ppm/ppb/mg/m³)
+              - value: moisture
+                label: Soil moisture
+              - value: power
+                label: Power
+              - value: water
+                label: Water consumption
+              - value: voltage
+                label: Voltage
+              - value: current
+                label: Current
+              - value: battery
+                label: Battery level
+              - value: energy
+                label: Energy consumption
+        display_unit_4:
+          name: Bottom display unit
+          description: Choose a unit that matches the data type. The device uses this unit for transmission and display. Thermostats always use °C. Keep the default for types with a fixed unit.
+          default: '0'
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: '0'
+                label: Default for this data type
+              - value: '1'
+                label: °C (temperature)
+              - value: '2'
+                label: °F (temperature)
+              - value: '3'
+                label: hPa (atmospheric pressure)
+              - value: '12'
+                label: mmHg (atmospheric pressure)
+              - value: '6'
+                label: W (power)
+              - value: '7'
+                label: kW (power)
+              - value: '8'
+                label: m³ (water consumption)
+              - value: '9'
+                label: L (water consumption)
+              - value: '10'
+                label: kWh (energy consumption)
+              - value: '11'
+                label: Wh (energy consumption)
+              - value: '4'
+                label: kPa (atmospheric pressure)
+              - value: '13'
+                label: mg/m³ (PM2.5/PM10/TVOC)
+              - value: '14'
+                label: ppb (TVOC)
+              - value: '15'
+                label: US gallons (water consumption)
+              - value: '16'
+                label: Imperial gallons (water consumption)
+              - value: '17'
+                label: mV (voltage)
+              - value: '18'
+                label: mA (current)
+              - value: '19'
+                label: MWh (energy consumption)
+    column_5:
+      name: HA Screen 2 · Left column
+      icon: mdi:view-column
+      collapsed: true
+      description: Sensors and lights use one slot each. A thermostat or thermostatic radiator valve (TRV) uses both slots. Select it in the top slot and leave the bottom slot empty. Clearing a source removes its previous binding.
+      input:
+        slot_5:
+          name: Top source (ID 5)
+          description: A thermostat or TRV uses both slots to show the current and target temperatures, valve opening and operating mode.
+          default: []
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                device_class:
+                - temperature
+                - humidity
+                - pressure
+                - atmospheric_pressure
+                - carbon_dioxide
+                - pm25
+                - pm10
+                - volatile_organic_compounds_parts
+                - volatile_organic_compounds
+                - moisture
+                - power
+                - water
+                - volume
+                - voltage
+                - current
+                - battery
+                - energy
+              - domain: light
+              - domain: climate
+        type_5:
+          name: Top data type
+          description: Home Assistant detects lights and thermostats automatically. For a numeric sensor without a device class, enter its entity ID in the automation YAML and select the data type here.
+          default: auto
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: auto
+                label: Auto-detect (device_class)
+              - value: temperature
+                label: Temperature
+              - value: humidity
+                label: Humidity
+              - value: pressure
+                label: Atmospheric pressure
+              - value: carbon_dioxide
+                label: CO₂
+              - value: pm25
+                label: PM2.5
+              - value: pm10
+                label: PM10
+              - value: volatile_organic_compounds_parts
+                label: TVOC (ppm/ppb/mg/m³)
+              - value: moisture
+                label: Soil moisture
+              - value: power
+                label: Power
+              - value: water
+                label: Water consumption
+              - value: voltage
+                label: Voltage
+              - value: current
+                label: Current
+              - value: battery
+                label: Battery level
+              - value: energy
+                label: Energy consumption
+        display_unit_5:
+          name: Top display unit
+          description: Choose a unit that matches the data type. The device uses this unit for transmission and display. Thermostats always use °C. Keep the default for types with a fixed unit.
+          default: '0'
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: '0'
+                label: Default for this data type
+              - value: '1'
+                label: °C (temperature)
+              - value: '2'
+                label: °F (temperature)
+              - value: '3'
+                label: hPa (atmospheric pressure)
+              - value: '12'
+                label: mmHg (atmospheric pressure)
+              - value: '6'
+                label: W (power)
+              - value: '7'
+                label: kW (power)
+              - value: '8'
+                label: m³ (water consumption)
+              - value: '9'
+                label: L (water consumption)
+              - value: '10'
+                label: kWh (energy consumption)
+              - value: '11'
+                label: Wh (energy consumption)
+              - value: '4'
+                label: kPa (atmospheric pressure)
+              - value: '13'
+                label: mg/m³ (PM2.5/PM10/TVOC)
+              - value: '14'
+                label: ppb (TVOC)
+              - value: '15'
+                label: US gallons (water consumption)
+              - value: '16'
+                label: Imperial gallons (water consumption)
+              - value: '17'
+                label: mV (voltage)
+              - value: '18'
+                label: mA (current)
+              - value: '19'
+                label: MWh (energy consumption)
+        slot_7:
+          name: Bottom source (ID 7)
+          description: Leave this slot empty if the top slot contains a thermostat or TRV.
+          default: []
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                device_class:
+                - temperature
+                - humidity
+                - pressure
+                - atmospheric_pressure
+                - carbon_dioxide
+                - pm25
+                - pm10
+                - volatile_organic_compounds_parts
+                - volatile_organic_compounds
+                - moisture
+                - power
+                - water
+                - volume
+                - voltage
+                - current
+                - battery
+                - energy
+              - domain: light
+        type_7:
+          name: Bottom data type
+          description: Home Assistant detects lights and thermostats automatically. For a numeric sensor without a device class, enter its entity ID in the automation YAML and select the data type here.
+          default: auto
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: auto
+                label: Auto-detect (device_class)
+              - value: temperature
+                label: Temperature
+              - value: humidity
+                label: Humidity
+              - value: pressure
+                label: Atmospheric pressure
+              - value: carbon_dioxide
+                label: CO₂
+              - value: pm25
+                label: PM2.5
+              - value: pm10
+                label: PM10
+              - value: volatile_organic_compounds_parts
+                label: TVOC (ppm/ppb/mg/m³)
+              - value: moisture
+                label: Soil moisture
+              - value: power
+                label: Power
+              - value: water
+                label: Water consumption
+              - value: voltage
+                label: Voltage
+              - value: current
+                label: Current
+              - value: battery
+                label: Battery level
+              - value: energy
+                label: Energy consumption
+        display_unit_7:
+          name: Bottom display unit
+          description: Choose a unit that matches the data type. The device uses this unit for transmission and display. Thermostats always use °C. Keep the default for types with a fixed unit.
+          default: '0'
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: '0'
+                label: Default for this data type
+              - value: '1'
+                label: °C (temperature)
+              - value: '2'
+                label: °F (temperature)
+              - value: '3'
+                label: hPa (atmospheric pressure)
+              - value: '12'
+                label: mmHg (atmospheric pressure)
+              - value: '6'
+                label: W (power)
+              - value: '7'
+                label: kW (power)
+              - value: '8'
+                label: m³ (water consumption)
+              - value: '9'
+                label: L (water consumption)
+              - value: '10'
+                label: kWh (energy consumption)
+              - value: '11'
+                label: Wh (energy consumption)
+              - value: '4'
+                label: kPa (atmospheric pressure)
+              - value: '13'
+                label: mg/m³ (PM2.5/PM10/TVOC)
+              - value: '14'
+                label: ppb (TVOC)
+              - value: '15'
+                label: US gallons (water consumption)
+              - value: '16'
+                label: Imperial gallons (water consumption)
+              - value: '17'
+                label: mV (voltage)
+              - value: '18'
+                label: mA (current)
+              - value: '19'
+                label: MWh (energy consumption)
+    column_6:
+      name: HA Screen 2 · Right column
+      icon: mdi:view-column
+      collapsed: true
+      description: Sensors and lights use one slot each. A thermostat or thermostatic radiator valve (TRV) uses both slots. Select it in the top slot and leave the bottom slot empty. Clearing a source removes its previous binding.
+      input:
+        slot_6:
+          name: Top source (ID 6)
+          description: A thermostat or TRV uses both slots to show the current and target temperatures, valve opening and operating mode.
+          default: []
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                device_class:
+                - temperature
+                - humidity
+                - pressure
+                - atmospheric_pressure
+                - carbon_dioxide
+                - pm25
+                - pm10
+                - volatile_organic_compounds_parts
+                - volatile_organic_compounds
+                - moisture
+                - power
+                - water
+                - volume
+                - voltage
+                - current
+                - battery
+                - energy
+              - domain: light
+              - domain: climate
+        type_6:
+          name: Top data type
+          description: Home Assistant detects lights and thermostats automatically. For a numeric sensor without a device class, enter its entity ID in the automation YAML and select the data type here.
+          default: auto
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: auto
+                label: Auto-detect (device_class)
+              - value: temperature
+                label: Temperature
+              - value: humidity
+                label: Humidity
+              - value: pressure
+                label: Atmospheric pressure
+              - value: carbon_dioxide
+                label: CO₂
+              - value: pm25
+                label: PM2.5
+              - value: pm10
+                label: PM10
+              - value: volatile_organic_compounds_parts
+                label: TVOC (ppm/ppb/mg/m³)
+              - value: moisture
+                label: Soil moisture
+              - value: power
+                label: Power
+              - value: water
+                label: Water consumption
+              - value: voltage
+                label: Voltage
+              - value: current
+                label: Current
+              - value: battery
+                label: Battery level
+              - value: energy
+                label: Energy consumption
+        display_unit_6:
+          name: Top display unit
+          description: Choose a unit that matches the data type. The device uses this unit for transmission and display. Thermostats always use °C. Keep the default for types with a fixed unit.
+          default: '0'
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: '0'
+                label: Default for this data type
+              - value: '1'
+                label: °C (temperature)
+              - value: '2'
+                label: °F (temperature)
+              - value: '3'
+                label: hPa (atmospheric pressure)
+              - value: '12'
+                label: mmHg (atmospheric pressure)
+              - value: '6'
+                label: W (power)
+              - value: '7'
+                label: kW (power)
+              - value: '8'
+                label: m³ (water consumption)
+              - value: '9'
+                label: L (water consumption)
+              - value: '10'
+                label: kWh (energy consumption)
+              - value: '11'
+                label: Wh (energy consumption)
+              - value: '4'
+                label: kPa (atmospheric pressure)
+              - value: '13'
+                label: mg/m³ (PM2.5/PM10/TVOC)
+              - value: '14'
+                label: ppb (TVOC)
+              - value: '15'
+                label: US gallons (water consumption)
+              - value: '16'
+                label: Imperial gallons (water consumption)
+              - value: '17'
+                label: mV (voltage)
+              - value: '18'
+                label: mA (current)
+              - value: '19'
+                label: MWh (energy consumption)
+        slot_8:
+          name: Bottom source (ID 8)
+          description: Leave this slot empty if the top slot contains a thermostat or TRV.
+          default: []
+          selector:
+            entity:
+              filter:
+              - domain: sensor
+                device_class:
+                - temperature
+                - humidity
+                - pressure
+                - atmospheric_pressure
+                - carbon_dioxide
+                - pm25
+                - pm10
+                - volatile_organic_compounds_parts
+                - volatile_organic_compounds
+                - moisture
+                - power
+                - water
+                - volume
+                - voltage
+                - current
+                - battery
+                - energy
+              - domain: light
+        type_8:
+          name: Bottom data type
+          description: Home Assistant detects lights and thermostats automatically. For a numeric sensor without a device class, enter its entity ID in the automation YAML and select the data type here.
+          default: auto
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: auto
+                label: Auto-detect (device_class)
+              - value: temperature
+                label: Temperature
+              - value: humidity
+                label: Humidity
+              - value: pressure
+                label: Atmospheric pressure
+              - value: carbon_dioxide
+                label: CO₂
+              - value: pm25
+                label: PM2.5
+              - value: pm10
+                label: PM10
+              - value: volatile_organic_compounds_parts
+                label: TVOC (ppm/ppb/mg/m³)
+              - value: moisture
+                label: Soil moisture
+              - value: power
+                label: Power
+              - value: water
+                label: Water consumption
+              - value: voltage
+                label: Voltage
+              - value: current
+                label: Current
+              - value: battery
+                label: Battery level
+              - value: energy
+                label: Energy consumption
+        display_unit_8:
+          name: Bottom display unit
+          description: Choose a unit that matches the data type. The device uses this unit for transmission and display. Thermostats always use °C. Keep the default for types with a fixed unit.
+          default: '0'
+          selector:
+            select:
+              mode: dropdown
+              options:
+              - value: '0'
+                label: Default for this data type
+              - value: '1'
+                label: °C (temperature)
+              - value: '2'
+                label: °F (temperature)
+              - value: '3'
+                label: hPa (atmospheric pressure)
+              - value: '12'
+                label: mmHg (atmospheric pressure)
+              - value: '6'
+                label: W (power)
+              - value: '7'
+                label: kW (power)
+              - value: '8'
+                label: m³ (water consumption)
+              - value: '9'
+                label: L (water consumption)
+              - value: '10'
+                label: kWh (energy consumption)
+              - value: '11'
+                label: Wh (energy consumption)
+              - value: '4'
+                label: kPa (atmospheric pressure)
+              - value: '13'
+                label: mg/m³ (PM2.5/PM10/TVOC)
+              - value: '14'
+                label: ppb (TVOC)
+              - value: '15'
+                label: US gallons (water consumption)
+              - value: '16'
+                label: Imperial gallons (water consumption)
+              - value: '17'
+                label: mV (voltage)
+              - value: '18'
+                label: mA (current)
+              - value: '19'
+                label: MWh (energy consumption)
+    z2m_topic:
+      name: Z2M state topic (required for MQTT only)
+      description: Copy the full state topic (base_topic/friendly_name) from the target device in Zigbee2MQTT. Omit /set, /get and any trailing slash. Leave blank for ZHA.
+      default: ''
+      selector:
+        text: {}
+trigger_variables:
+  page_z2m_topic: !input 'z2m_topic'
+variables:
+  target_device: !input 'target_device'
+  slot_1: !input 'slot_1'
+  type_1: !input 'type_1'
+  display_unit_1: !input 'display_unit_1'
+  slot_2: !input 'slot_2'
+  type_2: !input 'type_2'
+  display_unit_2: !input 'display_unit_2'
+  slot_3: !input 'slot_3'
+  type_3: !input 'type_3'
+  display_unit_3: !input 'display_unit_3'
+  slot_4: !input 'slot_4'
+  type_4: !input 'type_4'
+  display_unit_4: !input 'display_unit_4'
+  slot_5: !input 'slot_5'
+  type_5: !input 'type_5'
+  display_unit_5: !input 'display_unit_5'
+  slot_6: !input 'slot_6'
+  type_6: !input 'type_6'
+  display_unit_6: !input 'display_unit_6'
+  slot_7: !input 'slot_7'
+  type_7: !input 'type_7'
+  display_unit_7: !input 'display_unit_7'
+  slot_8: !input 'slot_8'
+  type_8: !input 'type_8'
+  display_unit_8: !input 'display_unit_8'
+  sources: '{{ [slot_1, slot_2, slot_3, slot_4, slot_5, slot_6, slot_7, slot_8] }}'
+  source_types: '{{ [type_1, type_2, type_3, type_4, type_5, type_6, type_7, type_8] }}'
+  display_units: '{{ [display_unit_1, display_unit_2, display_unit_3, display_unit_4, display_unit_5, display_unit_6,
+    display_unit_7, display_unit_8] }}'
+  target_ieee: |-
+    {%- for identifier in (device_attr(target_device, 'identifiers') or []) -%}
+      {%- if identifier[0] == 'zha' -%}{{ identifier[1] }}{%- endif -%}
+    {%- endfor -%}
+  target_backend: |-
+    {%- set ns = namespace(zha=false, mqtt=false) -%}
+    {%- for item in device_attr(target_device, 'identifiers') or [] -%}
+    {%- if item[0] == 'zha' -%}{%- set ns.zha = true -%}{%- endif -%}
+    {%- if item[0] == 'mqtt' -%}{%- set ns.mqtt = true -%}{%- endif -%}
+    {%- endfor -%}{{- 'zha' if ns.zha and not ns.mqtt else 'mqtt' if ns.mqtt and not ns.zha else '' -}}
+  mqtt_state_topic: !input 'z2m_topic'
+  page_sources: |-
+    {%- set reason = trigger.id | default('') if trigger is defined else '' -%}
+    {%- if reason == 'zha_rejoin' -%}
+      {{- sources if target_backend == 'zha' and target_ieee and trigger.event.data.get('device_ieee') == target_ieee else [] -}}
+    {%- elif reason == 'mqtt_rejoin' -%}
+      {%- set msg = trigger.payload_json | default({}) -%}
+      {%- set info = msg.get('data') if msg is mapping else none -%}
+      {{- sources if target_backend == 'mqtt' and info is mapping and msg.get('type') in ['device_announce','device_joined']
+          and info.get('friendly_name') and (trigger.topic.removesuffix('/bridge/event') ~ '/' ~ info.friendly_name) == (mqtt_state_topic | trim) else [] -}}
+    {%- elif reason == 'keepalive' -%}
+      {# A cached physical reading alone must not renew the firmware's two-hour timer. #}
+      {%- set tick = as_timestamp(trigger.now) -%}
+      {%- set ns = namespace(selected=[]) -%}
+      {%- for entity in sources if entity is string and entity and entity not in ns.selected -%}
+        {%- set item = states[entity] -%}
+        {%- if item is not none and item.state not in ['unknown','unavailable',''] and (not entity.startswith('sensor.') or is_number(item.state)) -%}
+          {%- set entry = config_entry_id(entity) -%}
+          {%- set helper = entity.startswith('sensor.') and (
+              (entry and config_entry_attr(entry, 'domain') in ['template','statistics','min_max','derivative','integration','utility_meter','random'])
+              or (not entry and entity in integration_entities('template'))) -%}
+          {%- set owner = device_id(entity) if not helper else none -%}
+          {%- set link = namespace(offline=false, seen=state_attr(entity, 'last_seen'),
+              recent=item.last_reported is defined and 0 <= tick - as_timestamp(item.last_reported) < 1800) -%}
+          {# Only count telemetry from the same device and integration. Ignore settings and unrelated helpers. #}
+          {%- for sensor in (device_entities(owner) if owner else []) if sensor.startswith(('binary_sensor.', 'sensor.')) -%}
+            {%- set peer = states[sensor] -%}
+            {%- if peer is not none and peer.state not in ['unknown','unavailable',''] -%}
+              {%- set kind = state_attr(sensor, 'device_class') -%}
+              {%- if sensor.startswith('binary_sensor.') and kind == 'connectivity' -%}
+                {%- set link.offline = link.offline or peer.state == 'off' -%}
+                {# A permanent "on" must not renew a silent device indefinitely. #}
+                {%- if peer.state == 'on' and peer.last_changed is defined and 0 <= tick - as_timestamp(peer.last_changed) < 1800 -%}
+                  {%- set link.recent = true -%}
+                {%- endif -%}
+              {%- elif entry and config_entry_id(sensor) == entry and sensor.startswith('sensor.') -%}
+                {%- if sensor is match('^sensor[.](?:.*_)?last_seen(?:_[0-9]+)?$') -%}
+                  {%- set link.seen = peer.state -%}
+                {%- elif kind in ['temperature','humidity','battery','voltage','current','power','pressure','atmospheric_pressure','carbon_dioxide','illuminance','moisture']
+                    or sensor is match('^sensor[.](?:.*_)?(?:valve_opening(?:_ratio)?|linkquality|rssi)(?:_[0-9]+)?$') -%}
+                  {%- if is_number(peer.state) and peer.last_reported is defined and 0 <= tick - as_timestamp(peer.last_reported) < 1800 -%}
+                    {%- set link.recent = true -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {# Prefer the actual radio timestamp over HA writes, including startup cache replay. #}
+          {%- set seen = link.seen | float if is_number(link.seen) else as_timestamp(link.seen, none) if link.seen else none -%}
+          {%- if seen is not none -%}
+            {%- set seen = seen / 1000 if seen >= 1000000000000 else seen -%}
+            {%- set link.recent = 0 <= tick - seen < 1800 -%}
+          {%- endif -%}
+          {%- if helper or (not link.offline and link.recent) -%}
+            {%- set ns.selected = ns.selected + [entity] -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{- ns.selected -}}
+    {%- elif reason != 'source_changed' -%}
+      {{- sources -}}
+    {%- else -%}
+      {%- set data = trigger.event.data -%}
+      {%- set changed = data.entity_id -%}
+      {%- set old = data.old_state -%}
+      {%- set new = data.new_state -%}
+      {%- set before = old.attributes if old is not none else {} -%}
+      {%- set after = new.attributes if new is not none else {} -%}
+      {%- set ns = namespace(selected=[changed] if changed in sources else [], changed=old is none or new is none or old.state != new.state) -%}
+      {%- if changed.startswith('sensor.') and (after.get('unit_of_measurement') == '%' or before.get('unit_of_measurement') == '%') -%}
+        {%- set owner = device_id(changed) -%}
+        {%- for source in sources if source is string and source.startswith('climate.') -%}
+          {%- if owner and owner == device_id(source) -%}
+            {%- set device_name = (device_attr(owner, 'name') or '') | lower -%}
+            {%- set user_name = (device_attr(owner, 'name_by_user') or '') | lower -%}
+            {%- if changed is match('^sensor[.](?:.*_)?valve_opening(?:_ratio)?(?:_[0-9]+)?$') and not changed is match('.*_(?:heating|idle)_valve_opening(?:_[0-9]+)?$') -%}
+              {%- set ns.selected = ns.selected + [source] -%}
+            {%- endif -%}
+            {%- for name in [(before.get('friendly_name') or '') | lower, (after.get('friendly_name') or '') | lower] -%}
+              {%- for label in ['valve opening', 'valve opening ratio', '阀门开度比例', '阀门开度', '实际开度'] -%}
+                {%- if name == label or (device_name and name == device_name ~ ' ' ~ label) or (user_name and name == user_name ~ ' ' ~ label) -%}
+                  {%- set ns.selected = ns.selected + [source] -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endfor -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {%- if changed is match('^(sensor|select|number)[.](?:.*_)?(?:device_work_mode|temporary_mode_mode|temporary_mode_target_temperature|frost_protection_temperature)(?:_[0-9]+)?$') -%}
+        {%- set owner = device_id(changed) -%}
+        {%- for source in sources if source is string and source.startswith('climate.') -%}
+          {%- if owner and owner == device_id(source) and device_attr(owner, 'model') == 'TRV-ZBL' -%}
+            {%- set ns.selected = ns.selected + [source] -%}
+          {%- endif -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {%- for key in ['brightness', 'current_temperature', 'temperature', 'target_temp_low', 'occupied_heating_setpoint', 'control_sequence_of_operation', 'temperature_unit', 'unit_of_measurement', 'device_class', 'valve_opening_ratio', 'ValveOpeningRatio', 'friendly_name', 'preset_mode', 'holiday_schedule'] -%}
+        {%- if before.get(key) != after.get(key) -%}{%- set ns.changed = true -%}{%- endif -%}
+      {%- endfor -%}
+      {# Fall back to local temperature recovery when no announcement reaches HA. #}
+      {%- set recovered = old is not none and old.state in ['unavailable','unknown'] and new is not none
+          and new.state not in ['unknown','unavailable',''] and changed.startswith('sensor.')
+          and after.get('device_class') == 'temperature' and device_id(changed) == target_device -%}
+      {%- set enabled = this is defined and changed == this.entity_id and new is not none
+          and new.state == 'on' and (old is none or old.state == 'off') -%}
+      {%- if recovered or enabled or (ns.selected and ns.changed and this is defined and this.attributes.last_triggered | default(none) is none) -%}
+        {{- sources -}}
+      {%- else -%}
+        {{- ns.selected if ns.changed else [] -}}
+      {%- endif -%}
+    {%- endif -%}
+triggers:
+- trigger: time_pattern
+  minutes: "/30"
+  id: keepalive
+- trigger: event
+  event_type: zha_event
+  event_data:
+    command: snzb02ul_rejoined
+  id: zha_rejoin
+- trigger: mqtt
+  enabled: "{{ (page_z2m_topic | trim) != '' }}"
+  topic: "{{ (page_z2m_topic | trim).split('/')[0] ~ '/bridge/event' }}"
+  id: mqtt_rejoin
+- trigger: event
+  event_type: state_changed
+  id: source_changed
+- trigger: homeassistant
+  event: start
+conditions:
+- condition: template
+  value_template: '{{ page_sources | length > 0 }}'
+actions:
+- if:
+  - condition: template
+    value_template: '{{ target_backend not in [''zha'', ''mqtt''] }}'
+  then:
+  - stop: Select an SNZB-02UL connected through ZHA or MQTT.
+    error: true
+- if:
+  - condition: template
+    value_template: '{{ target_backend == ''mqtt'' and ((mqtt_state_topic | trim) == '''' or ''+'' in mqtt_state_topic
+      or ''#'' in mqtt_state_topic or ''\n'' in mqtt_state_topic or mqtt_state_topic.endswith((''/set'', ''/get'',
+      ''/''))) }}'
+  then:
+  - stop: Enter the full Z2M device state topic without /set, /get, wildcards or a trailing slash.
+    error: true
+- if:
+  - condition: template
+    value_template: '{{ target_backend == '''' }}'
+  then:
+  - stop: The target device must use ZHA or MQTT.
+    error: true
+- if:
+  - condition: template
+    value_template: |-
+      {% set ns = namespace(invalid=false) %} {% for entity in sources %}
+        {% if entity is string and entity in (device_entities(target_device) or []) %}
+          {% set ns.invalid = true %}
+        {% endif %}
+      {% endfor %} {{ ns.invalid }}
+  then:
+  - stop: Choose a source on another device to avoid a feedback loop.
+    error: true
+- if:
+  - condition: template
+    value_template: "{{ trigger is defined and trigger.id | default('') in ['zha_rejoin','mqtt_rejoin'] }}"
+  then:
+  - delay: "00:00:02"
+- variables:
+    native_page_snapshot: |-
+      {%- set ns = namespace(slots=[]) -%} {%- for source in sources -%}
+        {%- set i = loop.index0 -%}
+        {%- set entity = source if source is string else '' -%}
+        {%- set climate_state = states(entity) if entity else '' -%}
+        {%- set target_temperature = state_attr(entity, 'temperature') if entity else none -%}
+        {%- set heating_only = entity.startswith('climate.') and (state_attr(entity, 'control_sequence_of_operation') in ['heating_only', 2, '2'] or (device_attr(device_id(entity), 'model') if device_id(entity) else none) in ['TRV-ZBL', 'TRV-ZBT', 'TRVZB']) -%}
+        {# All confirmed heating-only TRVs use heat_cool for ZHA Auto, not a dual target range. #}
+        {%- if heating_only and climate_state == 'heat_cool' -%}
+          {%- set climate_state = 'auto' -%}
+        {%- endif -%}
+        {# Retain a reported heating setpoint in HEAT/OFF as well as AUTO. #}
+        {%- if heating_only and climate_state in ['off', 'heat', 'auto'] and target_temperature is none -%}
+            {%- set target_temperature = state_attr(entity, 'target_temp_low') -%}
+            {%- if target_temperature is none -%}
+              {# ZHA exposes raw 0x0012 in 0.01 C; MQTT fields with the same name may already be degrees. #}
+              {%- set source = namespace(zha=false) -%}
+              {%- for identifier in device_attr(device_id(entity), 'identifiers') or [] -%}
+                {%- if identifier[0] == 'zha' -%}{%- set source.zha = true -%}{%- endif -%}
+              {%- endfor -%}
+              {%- set raw_target = state_attr(entity, 'occupied_heating_setpoint') -%}
+              {%- if source.zha and raw_target is number and raw_target is not boolean and -32768 < raw_target <= 32767 -%}
+                {%- set source_unit = state_attr(entity, 'temperature_unit') or '°C' -%}
+                {%- set target_temperature = raw_target / 100 -%}
+                {%- if source_unit == '°F' -%}
+                  {%- set target_temperature = target_temperature * 9 / 5 + 32 -%}
+                {%- elif source_unit == 'K' -%}
+                  {%- set target_temperature = target_temperature + 273.15 -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endif -%}
+        {%- endif -%}
+        {# ZBL override status is separate from the base thermostat state. Ignore editable draft fields. #}
+        {%- if entity.startswith('climate.') and (device_attr(device_id(entity), 'model') if device_id(entity) else none) == 'TRV-ZBL' -%}
+          {%- set private = namespace(work=[], temporary=[], timer=[], frost=[]) -%}
+          {%- for candidate in device_entities(device_id(entity)) or [] -%}
+            {%- for role, suffix in [('work','device_work_mode'), ('temporary','temporary_mode_mode'), ('timer','temporary_mode_target_temperature'), ('frost','frost_protection_temperature')] -%}
+              {%- if candidate is match('^(sensor|select|number)[.](?:.*_)?' ~ suffix ~ '(?:_[0-9]+)?$') -%}
+                {%- if role in ['work', 'temporary'] and not candidate.startswith('number.') -%}
+                  {%- set value = states(candidate) | lower | replace(' ', '_') -%}
+                  {%- if role == 'work' -%}{%- set private.work = private.work + [value] -%}
+                  {%- else -%}{%- set private.temporary = private.temporary + [value] -%}{%- endif -%}
+                {%- elif role in ['timer', 'frost'] and not candidate.startswith('select.') -%}
+                  {%- set value = states(candidate) | float(none) -%}
+                  {%- set unit = state_attr(candidate, 'unit_of_measurement') -%}
+                  {%- set value = (value - 32) * 5 / 9 if value is not none and unit == '°F' else value - 273.15 if value is not none and unit == 'K' else value if unit == '°C' else none -%}
+                  {%- if role == 'timer' -%}{%- set private.timer = private.timer + [value] -%}
+                  {%- else -%}{%- set private.frost = private.frost + [value] -%}{%- endif -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endfor -%}
+          {%- set work = private.work[0] if private.work | length == 1 else '' -%}
+          {%- set temporary = private.temporary[0] if private.temporary | length == 1 else '' -%}
+          {# Holiday/direct reports take priority over an older temporary-mode report. #}
+          {%- set active = work if work in ['holiday', 'direct_control'] else temporary if temporary in ['boost', 'timer'] else work -%}
+          {%- set override = namespace(active=false, target=none) -%}
+          {%- if private.work | length > 1 or private.temporary | length > 1 -%}
+            {%- set override.active = true -%}
+          {%- elif active == 'boost' -%}
+            {%- set override.active = true -%}
+            {%- set override.target = 30 -%}
+          {%- elif active in ['timer', 'frost_protection', 'holiday', 'direct_control'] -%}
+            {%- set override.active = true -%}
+            {%- if active == 'timer' and private.timer | length == 1 and private.timer[0] is not none and 5 <= private.timer[0] <= 30 -%}
+              {%- set override.target = private.timer[0] -%}
+            {%- elif active == 'frost_protection' and private.frost | length == 1 and private.frost[0] is not none and 5 <= private.frost[0] <= 15 -%}
+              {%- set override.target = private.frost[0] -%}
+            {%- elif active == 'holiday' -%}
+              {%- set schedule = state_attr(entity, 'holiday_schedule') -%}
+              {%- if schedule is mapping and schedule.get('holiday_mode') == 'target_temperature' -%}
+                {%- set value = schedule.get('target_temp') | float(none) -%}
+                {%- if value is not none and 5 <= value <= 30 -%}{%- set override.target = value -%}{%- endif -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endif -%}
+          {%- if override.active -%}
+            {%- set source_unit = state_attr(entity, 'temperature_unit') or '°C' -%}
+            {%- set target_temperature = override.target -%}
+            {%- if target_temperature is not none and source_unit == '°F' -%}
+              {%- set target_temperature = target_temperature * 9 / 5 + 32 -%}
+            {%- elif target_temperature is not none and source_unit == 'K' -%}
+              {%- set target_temperature = target_temperature + 273.15 -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+        {# Only the explicitly defined physical-position attribute is trusted. #}
+        {%- set opening = state_attr(entity, 'valve_opening_ratio') if entity else none -%}
+        {%- if opening is none and entity -%}
+          {%- set opening = state_attr(entity, 'ValveOpeningRatio') -%}
+        {%- endif -%}
+        {%- set opening_unit = '%' -%}
+        {# Resolve only an actual-position percentage sensor on this climate's own device. #}
+        {%- if opening is none and entity.startswith('climate.') -%}
+          {%- set source_device = device_id(entity) -%}
+          {%- set found = namespace(entities=[]) -%}
+          {%- set device_name = (device_attr(source_device, 'name') or '') | lower if source_device else '' -%}
+          {%- set user_name = (device_attr(source_device, 'name_by_user') or '') | lower if source_device else '' -%}
+          {%- for candidate in (device_entities(source_device) or []) if source_device -%}
+            {%- if candidate.startswith('sensor.') and state_attr(candidate, 'unit_of_measurement') == '%' -%}
+              {%- set name = (state_attr(candidate, 'friendly_name') or '') | lower -%}
+              {%- set known = namespace(name=false) -%}
+              {%- for label in ['valve opening', 'valve opening ratio', '阀门开度比例', '阀门开度', '实际开度'] -%}
+                {%- if name == label or (device_name and name == device_name ~ ' ' ~ label) or (user_name and name == user_name ~ ' ' ~ label) -%}
+                  {%- set known.name = true -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {%- if known.name or (candidate is match('^sensor[.](?:.*_)?valve_opening(?:_ratio)?(?:_[0-9]+)?$') and not candidate is match('.*_(?:heating|idle)_valve_opening(?:_[0-9]+)?$')) -%}
+                {%- set found.entities = found.entities + [candidate] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {# Ambiguous candidates stay invalid, including when just one is currently available. #}
+          {%- if found.entities | length == 1 -%}
+            {%- set valve_source = found.entities[0] -%}
+            {%- set opening = states(valve_source) if states(valve_source) not in ['unknown', 'unavailable', ''] else none -%}
+          {%- endif -%}
+        {%- endif -%}
+        {# Some integrations drop device_class on loss of availability. Never reuse an old reading. #}
+        {%- set kind = state_attr(entity, 'device_class') if entity else none -%}
+        {%- if not kind and climate_state == 'unavailable' and trigger is defined and trigger.id | default('') == 'source_changed' -%}
+          {%- set old = trigger.event.data.old_state -%}
+          {%- if old is not none and old.entity_id == entity -%}{%- set kind = old.attributes.get('device_class') -%}{%- endif -%}
+        {%- endif -%}
+        {%- set sensor_unit = state_attr(entity, 'unit_of_measurement') if entity else none -%}
+        {%- if kind == 'volume' -%}
+          {%- set kind = 'water' -%}
+          {# SONOFF SWV 0x501B reports current-hour consumption in liters. #}
+          {%- if not sensor_unit and source_types[i] in ['auto', 'water'] -%}
+            {%- set valve = device_id(entity) -%}
+            {%- if valve and device_attr(valve, 'manufacturer') == 'SONOFF'
+                  and device_attr(valve, 'model') in ['SWV-ZFE', 'SWV-ZFU', 'SWV-ZF2E', 'SWV-ZF2U', 'SWV-ZF2'] -%}
+              {%- set sensor_unit = 'L' -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- set ns.slots = ns.slots + [{
+          'id': loop.index, 'entity': entity, 'type': source_types[i],
+          'display_unit': display_units[i],
+          'kind': kind, 'sync': sources[i] in page_sources,
+          'state': climate_state,
+          'unit': sensor_unit,
+          'climate_unit': (state_attr(entity, 'temperature_unit') or '°C') if entity else none,
+          'attributes': {
+            'brightness': state_attr(entity, 'brightness') if entity else none,
+            'current_temperature': state_attr(entity, 'current_temperature') if entity else none,
+            'temperature': target_temperature
+          },
+          'valve': {'available': opening is not none and (states(entity) not in ['unknown', 'unavailable', '']),
+            'value': opening, 'unit': opening_unit}
+        }] -%}
+      {%- endfor -%} {{- 'ha-page-v2:' ~ (ns.slots | to_json) -}}
+- choose:
+  - conditions:
+    - condition: template
+      value_template: '{{ target_backend == ''zha'' }}'
+    sequence:
+    - action: zha.set_zigbee_cluster_attribute
+      data:
+        ieee: '{{ target_ieee | trim }}'
+        endpoint_id: 1
+        cluster_id: 64529
+        cluster_type: in
+        attribute: 65525
+        value: '{{ native_page_snapshot }}'
+  - conditions:
+    - condition: template
+      value_template: '{{ target_backend == ''mqtt'' }}'
+    sequence:
+    - variables:
+        native_history_topic: '{{ ''snzb02ul_blueprints/'' ~ target_device ~ ''/layout'' }}'
+    - variables:
+        native_page_slots: '{{ native_page_snapshot[11:] | from_json }}'
+    - wait_for_trigger:
+      - trigger: mqtt
+        topic: '{{ native_history_topic }}'
+        qos: 1
+      timeout: 00:00:02
+      continue_on_timeout: true
+    # Only a new automation may initialize a missing retained layout.
+    - if:
+      - condition: template
+        value_template: '{{ not wait.completed and this is defined and this.attributes.last_triggered | default(none) is not none }}'
+      then:
+      - stop: No slot history received after a previous run. Check MQTT connectivity and layout topic permissions.
+        error: true
+    - if:
+      - condition: template
+        value_template: '{{ wait.completed and wait.trigger.payload | length > 8192 }}'
+      then:
+      - stop: The slot history exceeds the size limit. No updates were sent.
+        error: true
+    - variables:
+        native_history: '{{ (wait.trigger.payload | from_json({''version'':-1})) if wait.completed else {''version'':1,''target'':mqtt_state_topic | trim,''types'':{}} }}'
+    - variables:
+        native_page_plan: |
+          {# Keep unselected and unknown slots intact. Only an explicit empty selection unbinds. #}
+          {%- set types = {
+            'temperature': 'remote_temperature_custom_page', 'humidity': 'remote_humidity_custom_page',
+            'pressure': 'remote_pressure_custom_page', 'atmospheric_pressure': 'remote_pressure_custom_page',
+            'carbon_dioxide': 'remote_co2', 'pm25': 'remote_pm25', 'pm10': 'remote_pm10',
+            'volatile_organic_compounds_parts': 'remote_tvoc', 'volatile_organic_compounds': 'remote_tvoc',
+            'moisture': 'remote_soil_moisture', 'power': 'remote_power', 'water': 'remote_water',
+            'voltage': 'remote_voltage', 'current': 'remote_current', 'battery': 'remote_battery', 'energy': 'remote_energy'
+          } -%}
+          {%- set allowed_keys = types.values() | list + ['remote_light', 'remote_climate'] -%}
+          {%- set ns = namespace(bindings={}, writes=[], clears=[], errors=[], journal={}) -%}
+          {%- set history = native_history.get('types') if native_history is mapping else none -%}
+          {%- set topic = mqtt_state_topic | trim -%}
+          {# Migrate only the legacy base spelling for the exact same IEEE address. #}
+          {%- if history is not mapping or native_history.get('version') != 1 or native_history.get('target') is not string -%}
+            {%- set ns.errors = ns.errors + ['Invalid slot history. Check the retained layout.'] -%}
+            {%- set history = {} -%}
+          {%- elif native_history.target != topic and not (topic is match('^zigbee2mqtt/0x[0-9a-fA-F]{16}$') and native_history.target == ('zigbee2MQTT/' ~ topic.split('/')[1])) -%}
+            {%- set ns.errors = ns.errors + ['Slot history target mismatch: ' ~ native_history.target ~ ' / ' ~ topic] -%}
+            {%- set history = {} -%}
+          {%- endif -%}
+          {%- for identifier, keys in history.items() -%}
+            {%- if identifier not in ['1','2','3','4','5','6','7','8'] or keys is not sequence or keys is mapping or keys is string or keys | length > 16 -%}
+              {%- set ns.errors = ns.errors + ['The slot history contains an invalid ID or type list.'] -%}
+            {%- else -%}
+              {%- for key in keys if key not in allowed_keys -%}
+                {%- set ns.errors = ns.errors + ['The slot history contains an unsupported data type.'] -%}
+              {%- endfor -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- for slot in native_page_slots -%}
+            {%- set entity = slot.entity -%}
+            {%- set ident = slot.id | string -%}
+            {%- set prior = history.get(ident, []) -%}
+            {%- if not slot.get('sync',true) or (entity and slot.state in ['unknown','']) -%}
+              {%- if prior -%}{%- set ns.bindings = dict(ns.bindings, **{ident:prior}) -%}{%- endif -%}
+            {%- elif entity -%}
+              {%- set domain = entity.split('.')[0] -%}
+              {%- set kind = slot.kind if slot.type == 'auto' else slot.type -%}
+              {%- set key = 'remote_climate' if domain == 'climate' else 'remote_light' if domain == 'light' else types.get(kind, '') -%}
+              {%- set data = namespace(value={'id': slot.id}) -%}
+              {%- set offline = slot.state in ['unknown','unavailable',''] -%}
+              {%- if offline and not key -%}
+                {%- if prior -%}{%- set ns.bindings = dict(ns.bindings, **{ident:prior}) -%}{%- endif -%}
+              {%- elif not key or domain not in ['sensor','light','climate'] -%}
+                {%- set ns.errors = ns.errors + ['Slot ' ~ slot.id ~ ' has an unknown data type.'] -%}
+              {%- else -%}
+                {%- set ns.bindings = dict(ns.bindings, **{slot.id | string: [key]}) -%}
+                {%- if domain == 'climate' -%}
+                  {%- if slot.id not in [1,2,5,6] or native_page_slots[slot.id + 1].entity -%}
+                    {%- set ns.errors = ns.errors + ['Slot ' ~ slot.id ~ ' requires both slots for the thermostat. Leave the bottom slot empty.'] -%}
+                  {%- endif -%}
+                  {%- if slot.climate_unit not in ['°C','°F','K'] -%}
+                    {%- set ns.errors = ns.errors + ['The thermostat temperature unit is unsupported.'] -%}
+                  {%- endif -%}
+                  {%- if not offline -%}
+                    {%- for attr, field in [('current_temperature','local_temperature'),('temperature','occupied_heating_setpoint')] -%}
+                      {%- set raw = slot.attributes.get(attr) -%}
+                      {%- if is_number(raw) -%}
+                        {%- set value = raw | float -%}
+                        {%- set value = (value - 32) * 5 / 9 if slot.climate_unit == '°F' else value - 273.15 if slot.climate_unit == 'K' else value -%}
+                        {%- if -3276.8 <= value <= 3276.7 -%}
+                          {%- set value = (((value | abs) * 10 + 0.5) | int) / 10 * (-1 if value < 0 else 1) -%}
+                          {%- set data.value = dict(data.value, **{field: value}) -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- if slot.state in ['off','heat','cool','auto','dry'] -%}
+                      {%- set data.value = dict(data.value, system_mode=slot.state) -%}
+                    {%- endif -%}
+                    {%- if slot.valve.available and slot.valve.unit in [none,'','%'] and is_number(slot.valve.value) and 0 <= slot.valve.value | float <= 100 -%}
+                      {%- set data.value = dict(data.value, valve_opening=slot.valve.value | float) -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- elif domain == 'light' -%}
+                  {%- if slot.state in ['on','off'] -%}
+                    {%- set data.value = dict(data.value, power=slot.state | upper) -%}
+                    {%- if is_number(slot.attributes.brightness) and 0 <= slot.attributes.brightness | float <= 255 -%}
+                      {%- set data.value = dict(data.value, brightness=(slot.attributes.brightness | float * 254 / 255)) -%}
+                    {%- endif -%}
+                  {%- else -%}{%- set offline = true -%}{%- endif -%}
+                {%- else -%}
+                  {%- set unit = (slot.unit or '') | replace('μ','µ') -%}
+                  {%- set display = slot.display_unit | string -%}
+                  {%- set units = {
+                    'temperature': ['0','1','2'], 'humidity': ['0'], 'pressure': ['0','3','12','4'], 'atmospheric_pressure': ['0','3','12','4'],
+                    'pm25': ['0','13'], 'pm10': ['0','13'], 'volatile_organic_compounds_parts': ['0','13','14'], 'volatile_organic_compounds': ['0','13','14'],
+                    'power': ['0','6','7'], 'water': ['0','8','9','15','16'], 'voltage': ['0','17'], 'current': ['0','18'],
+                    'energy': ['0','10','11','19'], 'moisture': ['0'], 'battery': ['0'], 'carbon_dioxide': ['0']
+                  } -%}
+                  {%- if display not in units.get(kind, []) -%}
+                    {%- set ns.errors = ns.errors + ['Slot ' ~ slot.id ~ ' has a display unit that does not match its data type.'] -%}
+                  {%- endif -%}
+                  {%- set numeric = namespace(value=slot.state | float(0), unit=none, valid=is_number(slot.state), scale=10, low=-2147483648, high=2147483647) -%}
+                  {%- if kind == 'temperature' -%}
+                    {%- set numeric.valid = numeric.valid and unit in ['°C','°F','K'] -%}
+                    {%- set numeric.value = (numeric.value-32)*5/9 if unit == '°F' else numeric.value-273.15 if unit == 'K' else numeric.value -%}
+                    {%- if display == '2' -%}{%- set numeric.value = numeric.value*9/5+32 -%}{%- endif -%}
+                    {%- set numeric.unit = 'fahrenheit' if display == '2' else 'celsius' -%}
+                    {%- set numeric.scale = 100 -%}{%- set numeric.low = -32768 -%}{%- set numeric.high = 32767 -%}
+                  {%- elif kind in ['humidity','battery','moisture'] -%}
+                    {%- set numeric.valid = numeric.valid and unit == '%' and 0 <= numeric.value <= 100 -%}
+                    {%- set numeric.low = 0 -%}{%- set numeric.high = 10000 if kind == 'humidity' else 1000 -%}
+                    {%- set numeric.scale = 100 if kind == 'humidity' else 10 -%}
+                  {%- else -%}
+                    {%- set factors = {
+                      'pressure': {'hPa':1,'mbar':1,'Pa':0.01,'kPa':10,'bar':1000,'psi':68.9475729318,'inHg':33.8638866667,'mmHg':1.333224},
+                      'pm25': {'µg/m³':1,'mg/m³':1000}, 'pm10': {'µg/m³':1,'mg/m³':1000},
+                      'power': {'mW':0.001,'W':1,'kW':1000,'MW':1000000},
+                      'water': {'m³':1,'L':0.001,'mL':0.000001,'ft³':0.028316846592,'galUS':0.003785411784,'galUK':0.00454609},
+                      'voltage': {'µV':0.000001,'mV':0.001,'V':1,'kV':1000},
+                      'current': {'µA':0.000001,'mA':0.001,'A':1},
+                      'energy': {'Wh':0.001,'kWh':1,'MWh':1000}, 'carbon_dioxide': {'ppm':1,'ppb':0.001},
+                      'tvoc': {'ppm':1,'ppb':0.001}, 'tvoc_mass': {'mg/m³':1,'µg/m³':0.001}
+                    } -%}
+                    {%- set family = 'pressure' if kind == 'atmospheric_pressure' else 'tvoc_mass' if kind in ['volatile_organic_compounds_parts','volatile_organic_compounds'] and display == '13' else 'tvoc' if kind in ['volatile_organic_compounds_parts','volatile_organic_compounds'] else kind -%}
+                    {%- set conversion = factors.get(family,{}) -%}
+                    {%- if unit not in conversion -%}
+                      {%- if not offline -%}{%- set ns.errors = ns.errors + ['Slot ' ~ slot.id ~ ' uses an unsupported source unit. Gas mass and volume concentrations cannot be converted directly.'] -%}{%- endif -%}
+                      {%- set numeric.valid = false -%}
+                    {%- else -%}{%- set numeric.value = numeric.value * conversion[unit] -%}{%- endif -%}
+                    {%- set divisors = {'12':1.333224,'4':10,'13':1000 if family in ['pm25','pm10'] else 1,'14':0.001,'7':1000,'9':0.001,'15':0.003785411784,'16':0.00454609,'17':0.001,'18':0.001,'11':0.001,'19':1000} -%}
+                    {%- set numeric.value = numeric.value / divisors.get(display,1) -%}
+                    {%- set target_units = {
+                      'pressure': {'0':'hPa','3':'hPa','12':'mmHg','4':'kPa'},
+                      'pm25': {'0':'µg/m³','13':'mg/m³'}, 'pm10': {'0':'µg/m³','13':'mg/m³'},
+                      'tvoc': {'0':'ppm','14':'ppb'}, 'tvoc_mass': {'13':'mg/m³'}, 'power': {'0':'W','6':'W','7':'kW'},
+                      'water': {'0':'m³','8':'m³','9':'L','15':'us_gallon','16':'imperial_gallon'},
+                      'voltage': {'0':'V','17':'mV'}, 'current': {'0':'A','18':'mA'}, 'energy': {'0':'kWh','10':'kWh','11':'Wh','19':'MWh'}
+                    } -%}
+                    {%- set numeric.unit = target_units.get(family,{}).get(display) -%}
+                    {%- if family in ['water','energy'] -%}{%- set numeric.low = 0 -%}{%- set numeric.high = 4294967295 -%}{%- endif -%}
+                    {%- if not is_number(numeric.value) -%}{%- set numeric.valid = false -%}{%- endif -%}
+                    {# The native encoder uses Math.round; pre-quantize pressure to its protocol tenths. #}
+                    {%- if family == 'pressure' and numeric.valid -%}{%- set numeric.value = ((numeric.value * 10) | int) / 10 -%}{%- endif -%}
+                  {%- endif -%}
+                  {%- if numeric.valid and numeric.low <= numeric.value * numeric.scale <= numeric.high -%}
+                    {%- set numeric.value = ((((numeric.value | abs) * numeric.scale + 0.5) | int) / numeric.scale) * (-1 if numeric.value < 0 else 1) -%}
+                    {%- set data.value = dict(data.value, value=numeric.value) -%}
+                    {%- if numeric.unit is not none -%}{%- set data.value = dict(data.value, unit=numeric.unit) -%}{%- endif -%}
+                  {%- else -%}{%- set offline = true -%}{%- endif -%}
+                {%- endif -%}
+                {%- if offline -%}{%- set data.value = {'id':slot.id,'state':'offline'} -%}{%- endif -%}
+                {%- set ns.writes = ns.writes + [{'key':key,'value':data.value}] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {# A valid update replaces its previous type. Only empty or offline slots need old clears. #}
+          {%- set online = ns.writes | rejectattr('value.state','defined') | map(attribute='value.id') | list -%}
+          {%- for id in [1,2,5,6,3,4,7,8] if not ns.errors -%}
+            {%- set identifier = id | string -%}
+            {%- set previous = history.get(identifier,[]) -%}
+            {%- set desired = ns.bindings.get(identifier,[]) -%}
+            {%- set union = (previous + desired) | unique | list -%}
+            {%- if union -%}{%- set ns.journal = dict(ns.journal, **{identifier:union}) -%}{%- endif -%}
+            {%- for key in previous | unique if id not in online and key not in desired -%}
+              {%- set ns.clears = ns.clears + [{'key':key,'value':{'id':id,'state':'unbound'}}] -%}
+            {%- endfor -%}
+          {%- endfor -%}
+          {{- {'commands':ns.clears + ns.writes, 'errors':ns.errors,
+               'pending':{'version':1,'target':topic,'types':ns.journal},
+               'history':{'version':1,'target':topic,'types':ns.bindings}} -}}
+    - if:
+      - condition: template
+        value_template: '{{ native_page_plan.errors | length > 0 }}'
+      then:
+      - stop: '{{ native_page_plan.errors | join('' '') }}'
+        error: true
+    - variables:
+        page_packets: |-
+          {# A single online value can use the native setter. Batch all other items over the Z2M write endpoint. #}
+          {%- set commands = native_page_plan.commands -%}
+          {%- if commands | length == 1 and commands[0].value.get('state') != 'offline' -%}
+            {{- commands -}}
+          {%- else -%}
+            {%- set codes = {'remote_humidity_custom_page':1, 'remote_temperature_custom_page':3,
+              'remote_pressure_custom_page':4, 'remote_pm25':5, 'remote_pm10':6, 'remote_tvoc':7,
+              'remote_soil_moisture':8, 'remote_power':9, 'remote_water':10, 'remote_voltage':11,
+              'remote_current':12, 'remote_battery':13, 'remote_energy':14, 'remote_co2':15,
+              'remote_light':32, 'remote_climate':33} -%}
+            {%- set units = {3:['celsius','fahrenheit'],4:['hPa','mmHg','kPa'],5:['µg/m³','mg/m³'],
+              6:['µg/m³','mg/m³'],7:['ppm','ppb','mg/m³'],9:['W','kW'],10:['m³','L','us_gallon','imperial_gallon'],
+              11:['V','mV'],12:['A','mA'],14:['kWh','Wh','MWh']} -%}
+            {%- set ns = namespace(items={}, clears=[], packets=[], bytes=[], count=0, output=[]) -%}
+            {%- for cmd in commands -%}
+              {%- set v = cmd.value -%}
+              {%- set t = codes[cmd.key] -%}
+              {%- set state = {'unbound':0,'offline':2}.get(v.get('state'),1) -%}
+              {%- set data = [] -%}
+              {%- if state == 1 -%}
+                {%- if t == 32 -%}
+                  {%- set level = (v.get('brightness',0) * 1000 / 254 + 0.5) | int -%}
+                  {%- set data = [3 if 'brightness' in v else 1, (v.power == 'ON') | int, level % 256, level // 256] -%}
+                {%- elif t == 33 -%}
+                  {%- set mask = ('local_temperature' in v) | int + 2 * ('occupied_heating_setpoint' in v) | int
+                       + 4 * ('system_mode' in v) | int + 8 * ('valve_opening' in v) | int -%}
+                  {%- set local = (v.get('local_temperature',0) * 10) | round | int % 65536 -%}
+                  {%- set target = (v.get('occupied_heating_setpoint',0) * 10) | round | int % 65536 -%}
+                  {%- set mode = {'off':0,'heat':1,'cool':2,'auto':3,'dry':4}.get(v.get('system_mode'),0) -%}
+                  {%- set valve = (v.get('valve_opening',0) * 10 + 0.5) | int -%}
+                  {%- set data = [mask,local % 256,local // 256,target % 256,target // 256,mode,valve % 256,valve // 256] -%}
+                {%- else -%}
+                  {# Quantization and bounds were checked by the planner. Emit little-endian signed or unsigned bytes. #}
+                  {%- set raw = (v.value * (100 if t in [1,3] else 10)) | round | int -%}
+                  {%- set data = [] if t == 1 else [units[t].index(v.unit) if t in units else 0] -%}
+                  {%- set data = data + [raw % 256,raw // 256 % 256] -%}
+                  {%- if t not in [1,3,8,13] -%}{%- set data = data + [raw // 65536 % 256,raw // 16777216 % 256] -%}{%- endif -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- set item = [t,v.id,state,data | length] + data -%}
+              {# Legacy history may have several types per ID. Never put duplicate IDs in one array. #}
+              {%- if v.id | string in ns.items -%}
+                {%- set ns.clears = ns.clears + [ns.items[v.id | string]] -%}
+              {%- endif -%}
+              {%- set ns.items = dict(ns.items, **{v.id | string:item}) -%}
+            {%- endfor -%}
+            {%- set groups = namespace(list=[]) -%}
+            {%- for item in ns.clears -%}
+              {%- set groups.list = groups.list + [[item]] -%}
+            {%- endfor -%}
+            {%- for top in [1,2,5,6] -%}
+              {%- set column = [ns.items.get(top | string), ns.items.get((top+2) | string)] | reject('none') | list -%}
+              {# Clear the lower cell before assigning a thermostat to its column. #}
+              {%- if column | length == 2 and column[0][0] == 33 and column[0][2] == 1 and column[1][2] == 0 -%}{%- set column = column | reverse | list -%}{%- endif -%}
+              {%- if column -%}{%- set groups.list = groups.list + [column] -%}{%- endif -%}
+            {%- endfor -%}
+            {# 50 bytes minus attribute/type (3), array header (3) and TLV header/count (6). Keep columns together. #}
+            {%- set ids = namespace(current=[]) -%}
+            {%- for group in groups.list -%}
+              {%- set data = group[0] + (group[1] if group | length == 2 else []) -%}
+              {%- set keys = group | map(attribute=1) | list -%}
+              {%- if ns.bytes | length + data | length > 38 or keys[0] in ids.current or keys[-1] in ids.current -%}
+                {%- set ns.packets = ns.packets + [[ns.count,ns.bytes]] -%}
+                {%- set ns.bytes = [] -%}{%- set ns.count = 0 -%}{%- set ids.current = [] -%}
+              {%- endif -%}
+              {%- set ns.bytes = ns.bytes + data -%}
+              {%- set ns.count = ns.count + group | length -%}
+              {%- set ids.current = ids.current + keys -%}
+            {%- endfor -%}
+            {%- if ns.count -%}{%- set ns.packets = ns.packets + [[ns.count,ns.bytes]] -%}{%- endif -%}
+            {%- for count, data in ns.packets -%}
+              {%- set elements = [1,loop.length,loop.index0,3,1 + data | length,count] + data -%}
+              {%- set ns.output = ns.output + [{'key':'write','value':{'cluster':'customClusterEwelink',
+                'payload':{'remoteSensorData':{'elementType':32,'elements':elements}}}}] -%}
+            {%- endfor -%}
+            {{- ns.output -}}
+          {%- endif -%}
+    # Stage a changed layout before transport. Leave it pending if the publish action fails.
+    - if:
+      - condition: template
+        value_template: '{{ not wait.completed or native_history != native_page_plan.pending }}'
+      then:
+      - action: mqtt.publish
+        data:
+          topic: '{{ native_history_topic }}'
+          payload: '{{ native_page_plan.pending | to_json }}'
+          qos: 1
+          retain: true
+    - repeat:
+        for_each: '{{ page_packets }}'
+        sequence:
+        - action: mqtt.publish
+          data:
+            topic: '{{ (mqtt_state_topic | trim) ~ ''/set'' }}'
+            payload: '{{ {repeat.item.key: repeat.item.value} | to_json }}'
+            qos: 1
+            retain: false
+        - if:
+          - condition: template
+            value_template: '{{ not repeat.last }}'
+          then:
+          - delay:
+              milliseconds: 300
+    - if:
+      - condition: template
+        value_template: '{{ native_page_plan.pending != native_page_plan.history }}'
+      then:
+      - action: mqtt.publish
+        data:
+          topic: '{{ native_history_topic }}'
+          payload: '{{ native_page_plan.history | to_json }}'
+          qos: 1
+          retain: true
+mode: queued
+max: 16
+max_exceeded: warning

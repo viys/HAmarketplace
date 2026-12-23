@@ -1,0 +1,156 @@
+blueprint:
+  name: SNZB-02UL Weather Response
+  author: Sonoff
+  description: |-
+    Send current conditions from a Home Assistant weather entity to the SNZB-02UL.
+
+    Select the weather entity manually. The blueprint sends codes `0x00` through `0x05` and skips unsupported conditions. The device uses its own time and location to determine day and night.
+
+    On ZHA, the blueprint responds to `get_current_weather` by mapping the current weather to a device code. It uses `zha.issue_zigbee_cluster_command` to send server command `0x14` to input cluster `0xFC11` on endpoint 1.
+
+    On MQTT, the blueprint publishes the `weather` field when you run it manually, when Home Assistant starts, when the weather changes and every 30 minutes. The device must be awake to receive the update. Check the Z2M logs for delivery errors.
+
+    Use the included `snzb02ul.py` quirk for ZHA or the `snzb-02ul.js` converter for Zigbee2MQTT (Z2M). For Z2M, enter the full device state topic. Use a separate coordinator for each integration. Wake the device before running the automation.
+
+    version: 1.0.0
+  domain: automation
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    target_device:
+      name: Target SNZB-02UL
+      description: Select the SNZB-02UL that will receive the data over ZHA or MQTT.
+      selector:
+        device:
+          filter:
+          - integration: zha
+            manufacturer: SONOFF
+            model: SNZB-02UL
+          - integration: mqtt
+            manufacturer: SONOFF
+            model_id: SNZB-02UL
+    weather_entity:
+      name: Weather entity
+      description: Select the weather.* entity that provides current conditions.
+      selector:
+        entity:
+          filter:
+          - domain: weather
+    z2m_topic:
+      name: Z2M state topic (required for MQTT only)
+      description: Copy the full state topic (base_topic/friendly_name) from the target device in Zigbee2MQTT. Omit /set, /get and any trailing slash. Leave blank for ZHA.
+      default: ''
+      selector:
+        text: {}
+variables:
+  target_device: !input 'target_device'
+  weather_entity: !input 'weather_entity'
+  target_ieee: |
+    {%- for identifier in device_attr(target_device, 'identifiers') -%}
+      {%- if identifier[0] == 'zha' -%}
+        {{ identifier[1] }}
+      {%- endif -%}
+    {%- endfor %}
+  target_backend: |-
+    {%- set ns = namespace(zha=false, mqtt=false) -%}
+    {%- for item in device_attr(target_device, 'identifiers') or [] -%}
+    {%- if item[0] == 'zha' -%}{%- set ns.zha = true -%}{%- endif -%}
+    {%- if item[0] == 'mqtt' -%}{%- set ns.mqtt = true -%}{%- endif -%}
+    {%- endfor -%}{{- 'zha' if ns.zha and not ns.mqtt else 'mqtt' if ns.mqtt and not ns.zha else '' -}}
+  mqtt_state_topic: !input 'z2m_topic'
+triggers:
+- trigger: event
+  event_type: zha_event
+  event_data:
+    command: get_current_weather
+  id: zha_request
+- trigger: state
+  entity_id: !input 'weather_entity'
+  id: weather_changed
+- trigger: homeassistant
+  event: start
+  id: ha_started
+- trigger: time_pattern
+  minutes: /30
+  id: refresh
+conditions:
+- condition: template
+  value_template: '{{ (target_backend == ''zha'' and trigger is defined and trigger.id == ''zha_request'' and (trigger.event.data.device_ieee
+    | default('''') | string | trim) == (target_ieee | trim)) or (target_backend == ''mqtt'' and (trigger is not
+    defined or trigger.id != ''zha_request'')) }}'
+actions:
+- if:
+  - condition: template
+    value_template: '{{ target_backend not in [''zha'', ''mqtt''] }}'
+  then:
+  - stop: Select an SNZB-02UL connected through ZHA or MQTT.
+    error: true
+- if:
+  - condition: template
+    value_template: '{{ target_backend == ''mqtt'' and ((mqtt_state_topic | trim) == '''' or ''+'' in mqtt_state_topic
+      or ''#'' in mqtt_state_topic or ''\n'' in mqtt_state_topic or mqtt_state_topic.endswith((''/set'', ''/get'',
+      ''/''))) }}'
+  then:
+  - stop: Enter the full Z2M device state topic without /set, /get, wildcards or a trailing slash.
+    error: true
+- variables:
+    weather_state: '{{ states(weather_entity) }}'
+- if:
+    condition: template
+    value_template: |
+      {{ weather_state in ['unknown', 'unavailable', 'exceptional'] }}
+  then:
+  - stop: No update was sent because the current weather condition has no matching device code.
+- variables:
+    weather_value: |
+      {%- set state = weather_state | string -%} {%- if state in ['sunny', 'clear-night'] -%}
+        0
+      {%- elif state == 'partlycloudy' -%}
+        1
+      {%- elif state in ['cloudy', 'fog'] -%}
+        2
+      {%- elif state in ['rainy', 'pouring', 'lightning', 'lightning-rainy', 'hail', 'snowy-rainy'] -%}
+        3
+      {%- elif state == 'snowy' -%}
+        4
+      {%- elif state in ['windy', 'windy-variant'] -%}
+        5
+      {%- else -%}
+        -1
+      {%- endif -%}
+- if:
+    condition: template
+    value_template: '{{ weather_value | int < 0 }}'
+  then:
+  - stop: No update was sent because the current weather condition has no matching device code.
+- choose:
+  - conditions:
+    - condition: template
+      value_template: '{{ target_backend == ''zha'' }}'
+    sequence:
+    - action: zha.issue_zigbee_cluster_command
+      data:
+        ieee: '{{ target_ieee | trim }}'
+        endpoint_id: 1
+        cluster_id: 64529
+        cluster_type: in
+        command: 20
+        command_type: server
+        manufacturer: -1
+        params:
+          device_type: 0
+          length: 1
+          weather: '{{ weather_value | int }}'
+  - conditions:
+    - condition: template
+      value_template: '{{ target_backend == ''mqtt'' }}'
+    sequence:
+    - action: mqtt.publish
+      data:
+        topic: '{{ (mqtt_state_topic | trim) ~ ''/set'' }}'
+        payload: '{{ {''weather'': [''sunny'', ''partly_cloudy'', ''overcast'', ''rain'', ''snow'', ''windy''][weather_value
+          | int]} | to_json }}'
+        qos: 1
+        retain: false
+mode: queued
+max_exceeded: silent

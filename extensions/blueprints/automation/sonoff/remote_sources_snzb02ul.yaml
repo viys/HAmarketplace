@@ -1,0 +1,343 @@
+blueprint:
+  name: SNZB-02UL Remote Sensors
+  author: Sonoff
+  description: |
+    Show remote readings in place of the date on the Default Screen. Select a temperature sensor (°C, °F or K) and optionally humidity (%) and atmospheric pressure (hPa). This screen does not support CO₂.
+
+    After saving, wake the device and enable Remote Sensors on its device page to sync the readings. The blueprint detects the control automatically. With ZHA, turning it off clears all remote sensor bindings on the Default Screen.
+
+    Use the included `snzb02ul.py` quirk for ZHA or the `snzb-02ul.js` converter for Zigbee2MQTT (Z2M). For Z2M, enter the full device state topic. Use a separate coordinator for each integration. Wake the device before running the automation.
+
+    version: 1.0.0
+  domain: automation
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    target_device:
+      name: Target SNZB-02UL
+      selector:
+        device:
+          filter:
+          - integration: zha
+            manufacturer: SONOFF
+            model: SNZB-02UL
+          - integration: mqtt
+            manufacturer: SONOFF
+            model_id: SNZB-02UL
+      description: Select the SNZB-02UL that will receive the data over ZHA or MQTT.
+    source_temperature:
+      name: Remote temperature sensor (required)
+      description: Select a temperature sensor on another device.
+      selector:
+        entity:
+          filter:
+          - domain: sensor
+            device_class: temperature
+    source_humidity:
+      name: Remote humidity sensor (optional)
+      default: ''
+      selector:
+        entity:
+          filter:
+          - domain: sensor
+            device_class: humidity
+    source_pressure:
+      name: Remote pressure sensor (optional, hPa)
+      default: ''
+      selector:
+        entity:
+          filter:
+          - domain: sensor
+            device_class: pressure
+          - domain: sensor
+            device_class: atmospheric_pressure
+    z2m_topic:
+      name: Z2M state topic (required for MQTT only)
+      description: Copy the full state topic (base_topic/friendly_name) from the target device in Zigbee2MQTT. Omit /set, /get and any trailing slash. Leave blank for ZHA.
+      default: ''
+      selector:
+        text: {}
+    remote_control:
+      name: Remote Sensors switch or selector (optional)
+      description: Select this control on the target SNZB-02UL if automatic detection fails or you renamed the entity.
+      default: ''
+      selector:
+        entity:
+          filter:
+          - domain: switch
+          - domain: select
+    pressure_control:
+      name: Remote Pressure Unit selector (optional)
+      description: Select this control on the target SNZB-02UL if automatic detection fails or you renamed the entity.
+      default: ''
+      selector:
+        entity:
+          filter:
+          - domain: switch
+          - domain: select
+variables:
+  target_device: !input 'target_device'
+  remote_control: !input 'remote_control'
+  pressure_control: !input 'pressure_control'
+  target_remote_sensor_switch: |-
+    {% set found = namespace(items=[]) %}
+    {% for entity in device_entities(target_device) or [] %}
+    {% set name = (state_attr(entity, 'friendly_name') or '') | lower %}
+    {% if entity.startswith('switch.') or entity.startswith('select.') %}
+    {% if entity is match('^(switch|select)[.].*_(remote_sensor_source|remote_sensors_state)(_[0-9]+)?$') or name.endswith('远程传感器来源') or name.endswith('remote sensors') or name.endswith('external sensors') or name.endswith('remote sensor source') or name.endswith('remote sensors state') %}
+    {% set found.items = found.items + [entity] %}{% endif %}{% endif %}{% endfor %}
+    {{ remote_control if remote_control else found.items[0] if found.items | length == 1 else '' }}
+  target_remote_pressure_unit: |-
+    {% set found = namespace(items=[]) %}
+    {% for entity in device_entities(target_device) or [] %}
+    {% set name = (state_attr(entity, 'friendly_name') or '') | lower %}
+    {% if entity.startswith('select.') and (entity is match('^select[.].*_remote_pressure_unit(_[0-9]+)?$') or name.endswith('首页远程气压单位') or name.endswith('external pressure unit') or name.endswith('remote pressure unit')) %}
+    {% set found.items = found.items + [entity] %}{% endif %}{% endfor %}
+    {{ pressure_control if pressure_control else found.items[0] if found.items | length == 1 else '' }}
+  temperature_entity: !input 'source_temperature'
+  humidity_entity: !input 'source_humidity'
+  pressure_entity: !input 'source_pressure'
+  target_ieee: |-
+    {%- for identifier in (device_attr(target_device, 'identifiers') or []) -%}
+      {%- if identifier[0] == 'zha' -%}
+        {{ identifier[1] }}
+      {%- endif -%}
+    {%- endfor %}
+  changed_entity: |-
+    {{ trigger.event.data.entity_id
+       if trigger is defined and trigger.id == 'source_changed' else '' }}
+  target_backend: |-
+    {%- set ns = namespace(zha=false, mqtt=false) -%}
+    {%- for item in device_attr(target_device, 'identifiers') or [] -%}
+    {%- if item[0] == 'zha' -%}{%- set ns.zha = true -%}{%- endif -%}
+    {%- if item[0] == 'mqtt' -%}{%- set ns.mqtt = true -%}{%- endif -%}
+    {%- endfor -%}{{- 'zha' if ns.zha and not ns.mqtt else 'mqtt' if ns.mqtt and not ns.zha else '' -}}
+  mqtt_state_topic: !input 'z2m_topic'
+triggers:
+- trigger: event
+  id: source_changed
+  event_type: state_changed
+- trigger: homeassistant
+  id: ha_started
+  event: start
+- trigger: time_pattern
+  minutes: /1
+  id: mqtt_refresh
+conditions:
+- condition: template
+  value_template: '{{ trigger is not defined or trigger.id != ''mqtt_refresh'' or target_backend == ''mqtt'' }}'
+- condition: template
+  value_template: |-
+    {{ changed_entity == '' or changed_entity in
+       [temperature_entity, humidity_entity, pressure_entity, target_remote_sensor_switch, target_remote_pressure_unit] }}
+- condition: template
+  value_template: |-
+    {{ changed_entity == ''
+       or (trigger.event.data.new_state is not none
+           and (trigger.event.data.old_state is none
+                or trigger.event.data.new_state.state != trigger.event.data.old_state.state)) }}
+- condition: template
+  value_template: |-
+    {% set target_entities = device_entities(target_device) or [] %} {{ target_backend != ''
+       and target_remote_sensor_switch in target_entities
+       and temperature_entity not in target_entities
+       and humidity_entity not in target_entities
+       and pressure_entity not in target_entities }}
+actions:
+- if:
+  - condition: template
+    value_template: '{{ target_backend not in [''zha'', ''mqtt''] }}'
+  then:
+  - stop: Select an SNZB-02UL connected through ZHA or MQTT.
+    error: true
+- if:
+  - condition: template
+    value_template: '{{ target_backend == ''mqtt'' and ((mqtt_state_topic | trim) == '''' or ''+'' in mqtt_state_topic
+      or ''#'' in mqtt_state_topic or ''\n'' in mqtt_state_topic or mqtt_state_topic.endswith((''/set'', ''/get'',
+      ''/''))) }}'
+  then:
+  - stop: Enter the full Z2M device state topic without /set, /get, wildcards or a trailing slash.
+    error: true
+- if:
+  - condition: template
+    value_template: '{{ target_remote_sensor_switch not in (device_entities(target_device) or []) or temperature_entity
+      in (device_entities(target_device) or []) or humidity_entity in (device_entities(target_device) or []) or
+      pressure_entity in (device_entities(target_device) or []) or (target_remote_pressure_unit != '''' and target_remote_pressure_unit
+      not in (device_entities(target_device) or [])) }}'
+  then:
+  - stop: Select the remote sensor controls on the target SNZB-02UL and choose data sources on other devices.
+    error: true
+- choose:
+  - conditions:
+    - condition: template
+      value_template: '{{ target_backend == ''zha'' }}'
+    sequence:
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: |-
+            {{ temperature_entity | trim != ''
+               and states(target_remote_sensor_switch) in ['on', 'enable']
+               and (changed_entity == '' or changed_entity in [temperature_entity, target_remote_sensor_switch])
+               and is_number(states(temperature_entity))
+               and state_attr(temperature_entity, 'unit_of_measurement') in ['°C', '°F', 'K'] }}
+        sequence:
+        - choose:
+          - conditions:
+            - condition: template
+              value_template: '{{ target_backend == ''zha'' }}'
+            sequence:
+            - action: zha.set_zigbee_cluster_attribute
+              continue_on_error: true
+              data:
+                ieee: '{{ target_ieee | trim }}'
+                endpoint_id: 1
+                cluster_id: 64529
+                cluster_type: in
+                attribute: 65521
+                value: |-
+                  {% set reading = states(temperature_entity) | float %} {% set unit = state_attr(temperature_entity, 'unit_of_measurement') %} {% set celsius = (reading - 32) * 5 / 9 if unit == '°F'
+                     else reading - 273.15 if unit == 'K' else reading %}
+                  {{ (celsius * 100) | round(0) | int }}
+          - conditions:
+            - condition: template
+              value_template: '{{ target_backend == ''mqtt'' }}'
+            sequence:
+            - variables:
+                native_home_value: |-
+                  {% set reading = states(temperature_entity) | float %} {% set unit = state_attr(temperature_entity, 'unit_of_measurement') %} {% set celsius = (reading - 32) * 5 / 9 if unit == '°F'
+                     else reading - 273.15 if unit == 'K' else reading %}
+                  {{ (celsius * 100) | round(0) | int }}
+            - action: mqtt.publish
+              data:
+                topic: '{{ (mqtt_state_topic | trim) ~ ''/set'' }}'
+                payload: '{{ {''remote_temperature'': (native_home_value | float / 100)} | to_json }}'
+                qos: 1
+                retain: false
+          continue_on_error: true
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: |-
+            {{ humidity_entity | trim != ''
+               and states(target_remote_sensor_switch) in ['on', 'enable']
+               and (changed_entity == '' or changed_entity in [humidity_entity, target_remote_sensor_switch])
+               and is_number(states(humidity_entity))
+               and state_attr(humidity_entity, 'unit_of_measurement') == '%' and 0 <= states(humidity_entity) | float(-1) <= 100 }}
+        sequence:
+        - choose:
+          - conditions:
+            - condition: template
+              value_template: '{{ target_backend == ''zha'' }}'
+            sequence:
+            - action: zha.set_zigbee_cluster_attribute
+              continue_on_error: true
+              data:
+                ieee: '{{ target_ieee | trim }}'
+                endpoint_id: 1
+                cluster_id: 64529
+                cluster_type: in
+                attribute: 65522
+                value: '{{ (states(humidity_entity) | float * 100) | round(0) | int }}'
+          - conditions:
+            - condition: template
+              value_template: '{{ target_backend == ''mqtt'' }}'
+            sequence:
+            - variables:
+                native_home_value: '{{ (states(humidity_entity) | float * 100) | round(0) | int }}'
+            - action: mqtt.publish
+              data:
+                topic: '{{ (mqtt_state_topic | trim) ~ ''/set'' }}'
+                payload: '{{ {''remote_humidity'': (native_home_value | float / 100)} | to_json }}'
+                qos: 1
+                retain: false
+          continue_on_error: true
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: |-
+            {{ pressure_entity | trim != ''
+               and states(target_remote_sensor_switch) in ['on', 'enable']
+               and (changed_entity == '' or changed_entity in [pressure_entity, target_remote_sensor_switch, target_remote_pressure_unit])
+               and is_number(states(pressure_entity))
+               and state_attr(pressure_entity, 'unit_of_measurement') == 'hPa' and states(pressure_entity) | float(-1) >= 0 }}
+        sequence:
+        - choose:
+          - conditions:
+            - condition: template
+              value_template: '{{ target_backend == ''zha'' }}'
+            sequence:
+            - action: zha.set_zigbee_cluster_attribute
+              continue_on_error: true
+              data:
+                ieee: '{{ target_ieee | trim }}'
+                endpoint_id: 1
+                cluster_id: 64529
+                cluster_type: in
+                attribute: 65523
+                value: '{{ (states(pressure_entity) | float * 100) | round(0) | int }}'
+          - conditions:
+            - condition: template
+              value_template: '{{ target_backend == ''mqtt'' }}'
+            sequence:
+            - variables:
+                native_home_value: '{{ (states(pressure_entity) | float * 100) | round(0) | int }}'
+            - action: mqtt.publish
+              data:
+                topic: '{{ (mqtt_state_topic | trim) ~ ''/set'' }}'
+                payload: '{{ {''remote_pressure'': (native_home_value | float / 100)} | to_json }}'
+                qos: 1
+                retain: false
+          continue_on_error: true
+  - conditions:
+    - condition: template
+      value_template: '{{ target_backend == ''mqtt'' and states(target_remote_sensor_switch) == ''enable'' }}'
+    sequence:
+    - variables:
+        remote_snapshot: |-
+          {%- set ns = namespace(values=[]) -%}
+          {%- if is_number(states(temperature_entity)) and state_attr(temperature_entity, 'unit_of_measurement') in ['°C', '°F', 'K'] -%}
+          {%- set reading = states(temperature_entity) | float -%}
+          {%- set unit = state_attr(temperature_entity, 'unit_of_measurement') -%}
+          {%- set celsius = (reading - 32) * 5 / 9 if unit == '°F' else reading - 273.15 if unit == 'K' else reading -%}
+          {%- if -327.68 <= celsius <= 327.67 -%}
+          {%- set ns.values = ns.values + [{'attribute': 65521, 'value': (celsius * 100) | round(0) | int}] -%}
+          {%- endif -%}{%- endif -%}
+          {%- if humidity_entity and is_number(states(humidity_entity)) and state_attr(humidity_entity, 'unit_of_measurement') == '%' and 0 <= states(humidity_entity) | float <= 100 -%}
+          {%- set ns.values = ns.values + [{'attribute': 65522, 'value': (states(humidity_entity) | float * 100) | round(0) | int}] -%}
+          {%- endif -%}
+          {%- if pressure_entity and is_number(states(pressure_entity)) and state_attr(pressure_entity, 'unit_of_measurement') == 'hPa' and 0 <= states(pressure_entity) | float <= 21474836.47 -%}
+          {%- set ns.values = ns.values + [{'attribute': 65523, 'value': (states(pressure_entity) | float * 100) | round(0) | int}] -%}
+          {%- endif -%}
+          {{- ns.values -}}
+    - variables:
+        native_home_commands: |-
+          {%- set ns = namespace(commands=[]) -%}
+          {%- for item in remote_snapshot -%}
+          {%- if item.attribute == 65521 -%}{%- set ns.commands = ns.commands + [{'key':'remote_temperature','value':item.value / 100}] -%}
+          {%- elif item.attribute == 65522 -%}{%- set ns.commands = ns.commands + [{'key':'remote_humidity','value':item.value / 100}] -%}
+          {%- elif item.attribute == 65523 -%}
+          {%- set modern = target_remote_pressure_unit != '' -%}
+          {%- set unit = states(target_remote_pressure_unit) if modern else 'hPa' -%}
+          {%- if not modern or unit in ['hPa','mmHg'] -%}
+          {%- set reading = item.value / 100 -%}
+          {%- if modern -%}
+          {# Native (16) uses x100 for type 0x04; firmware expects x10. Compensate only this API. #}
+          {%- set reading = ((reading / (1.333224 if unit == 'mmHg' else 1) * 10) | int) / 100 -%}
+          {%- endif -%}
+          {%- set ns.commands = ns.commands + [{'key':'remote_pressure','value':reading}] -%}
+          {%- endif -%}{%- endif -%}{%- endfor -%}
+          {{- ns.commands -}}
+    - repeat:
+        for_each: '{{ native_home_commands }}'
+        sequence:
+        - action: mqtt.publish
+          data:
+            topic: '{{ (mqtt_state_topic | trim) ~ ''/set'' }}'
+            payload: '{{ {repeat.item.key: repeat.item.value} | to_json }}'
+            qos: 1
+            retain: false
+        - delay:
+            milliseconds: 300
+mode: queued
+max: 10

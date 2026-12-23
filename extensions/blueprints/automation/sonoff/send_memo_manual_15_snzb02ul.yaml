@@ -1,0 +1,92 @@
+blueprint:
+  name: SNZB-02UL Notes (Manual, ZHA Only)
+  author: Sonoff
+  description: >
+    Write a note to the Notes Screen over ZHA using the included snzb02ul.py quirk.
+    Save the automation, wake the device and select Run actions. There are no automatic triggers.
+    Enable the Notes Screen separately in Screen Settings.
+    The device accepts printable ASCII (0x20–0x7E). The blueprint preserves line breaks
+    (LF or CRLF) and blank lines without wrapping or truncating text.
+    The quirk writes the note as Array<uint8> TLV data to cluster 0xFC11, attribute 0x2030.
+
+    version: 1.0.0
+  domain: automation
+
+  homeassistant:
+    min_version: 2024.10.0
+
+  input:
+    target_device:
+      name: Target SNZB-02UL
+      description: Select the ZHA device that will receive the note.
+      selector:
+        device:
+          filter:
+            - integration: zha
+              manufacturer: SONOFF
+              model: SNZB-02UL
+
+    ascii_text:
+      name: Notes (up to 15 characters per line)
+      description: >
+        Each line holds 15 characters, including spaces. Press Enter to start a new line.
+        Use up to four lines, including blank lines. The editor rejects the entire paste if it exceeds either limit. Use printable ASCII characters only.
+        Leave the text empty to clear the note. Load the included frontend module to enforce these limits while typing.
+      default: TEST123
+      selector:
+        text:
+          multiline: true
+          suffix: "SNZB-02UL: 15 characters per line, 4 lines"
+
+    text_alignment:
+      name: Alignment
+      default: "1"
+      selector:
+        select:
+          options:
+            - label: Left
+              value: "0"
+            - label: Center
+              value: "1"
+
+variables:
+  target_device: !input target_device
+  ascii_text: !input ascii_text
+  text_alignment: !input text_alignment
+  target_ieee: >
+    {%- for identifier in (device_attr(target_device, 'identifiers') or []) -%}
+      {%- if identifier[0] == 'zha' -%}
+        {{ identifier[1] }}
+      {%- endif -%}
+    {%- endfor %}
+
+triggers: []
+
+conditions: []
+
+actions:
+  # Validate inside actions: HA's manual Run actions can bypass top-level conditions.
+  - if:
+      - condition: template
+        value_template: "{{ target_ieee | trim == '' }}"
+    then:
+      - stop: The device has no ZHA IEEE address. Select the target device again.
+        error: true
+  - if:
+      - condition: template
+        value_template: "{{ (text_alignment | string) not in ['0', '1'] }}"
+    then:
+      - stop: Choose Left or Center for alignment.
+        error: true
+  # The matching Quirk validates manual lines and constructs one complete TLV write.
+  - action: zha.set_zigbee_cluster_attribute
+    data:
+      ieee: "{{ target_ieee | trim }}"
+      endpoint_id: 1
+      cluster_id: 0xFC11
+      cluster_type: in
+      attribute: 0x2030
+      value: >-
+        {{ 'memo:' ~ ({'text': ascii_text | string, 'alignment': text_alignment | int} | to_json) }}
+
+mode: single

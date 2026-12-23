@@ -4,6 +4,11 @@ sonoff:
     author: SONOFF
     integrations: [zha]
     version: 1.0.1
+  snzb-02ul-memo-card:
+    title: SNZB02UL E-ink Memo
+    author: SONOFF
+    integrations: [zha]
+    version: 1.0.0
 
 upstream:
   trv-schedule-card:

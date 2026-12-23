@@ -5,11 +5,11 @@ snzb-02dr2-quirk:
   file: zhaquirks/sonoff/snzb02dr2.py
   version: 1.0.0
 snzb-02ul-quirk:
-  repository: zigpy/zha-device-handlers
-  pr: 5340
-  commit: b6903d5dc006613fa867a97785996689948260d9
+  repository: xiedonhong/zha-device-handlers
+  branch: snzb-02ul
+  commit: 24eba91194f112aeb767d1501475590f75d5b391
   file: zhaquirks/sonoff/snzb02ul.py
-  version: 1.0.0
+  version: 1.0.1
 tp-wgzba-quirk:
   repository: zigpy/zha-device-handlers
   pr: 5201
