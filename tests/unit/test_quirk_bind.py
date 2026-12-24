@@ -23,6 +23,21 @@ _QUIRK = b'from zhaquirks.const import QuirkBuilder\nQuirkBuilder("SONOFF", "TES
 
 
 class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_zha_blocks_writes_before_download(self) -> None:
+        """Require a saved ZHA entry even when the catalog exposes a Quirk."""
+        runtime = self._runtime()
+        entries = runtime.hass.config_entries.async_has_entries
+        entries.return_value = False
+        # Both actions must stop before fetching an artifact or preparing a directory.
+        with patch.object(runtime, "async_ensure_quirk_binding", AsyncMock()) as fetch:
+            for action in ("install", "update"):
+                with self.assertRaisesRegex(QuirkPreflightError, "zha_not_configured"):
+                    await _quirk(runtime, "admin", "prepare_quirk", {
+                        "extension_id": "test-panel-quirk", "action": action,
+                    })
+            entries.assert_called_with("zha", include_ignore=False, include_disabled=True)
+            fetch.assert_not_awaited()
+
     async def test_restart_hint_belongs_only_to_the_approval_response(self) -> None:
         """Report the committed result for both approval paths without changing later reads."""
         runtime = self._runtime()

@@ -25,6 +25,7 @@ from ..blueprints.blueprint_target import TargetError
 from ..cards.card_asset import CardError
 from ..runtime.const import CONF_CATALOG_FILE, CONF_CATALOG_LOCAL_DIGEST, DOMAIN
 from ..runtime.events import SAFE_ERRORS
+from ..quirks.quirk_config import zha_configured
 from ..quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, ReviewedQuirkBinding
 from ..quirks.quirk_preflight import QuirkPreflightError
 from ..catalog.registry_schema import CatalogError, MAX_BODY
@@ -52,7 +53,7 @@ _QUIRK_ERRORS = {
     "operation_pending", "ownership_conflict", "quirks_not_configured", "quirks_restart_required",
     "quirks_config_unavailable", "recovery_required", "target_changed",
     "unidentified_quirk", "unreviewed_code", "verification_pending", "version_conflict", "built_in_quirk_conflict",
-    "custom_quirk_conflict", "no_update",
+    "custom_quirk_conflict", "no_update", "zha_not_configured",
 }
 
 
@@ -287,6 +288,9 @@ async def _handle(
     elif suffix.endswith("_quirk"):
         try:
             reply = await _quirk(runtime, connection.user.id, suffix, msg)
+            if reply.get("quirk") is not None:
+                # Include the current configuration after removal as well as on first display.
+                reply["quirk"]["zha_configured"] = zha_configured(hass)
         except QuirkPreflightError as error:
             code = str(error)
             code = code if code in _QUIRK_ERRORS else "quirk_unavailable"
@@ -380,6 +384,9 @@ async def _quirk(runtime: Runtime, owner: str, suffix: str, msg: dict) -> dict:
         if suffix == "get_quirk":
             return {"quirk": None}
         raise QuirkPreflightError("quirk_unavailable")
+
+    if suffix == "prepare_quirk" and msg["action"] != "remove" and not zha_configured(runtime.hass):
+        raise QuirkPreflightError("zha_not_configured")
 
     if suffix == "get_quirk":
         binding = runtime.binding_for(extension_id=extension_id)

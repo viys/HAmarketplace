@@ -2,10 +2,12 @@
 
 import json
 from pathlib import Path
+from types import MappingProxyType
 from unittest.mock import Mock
 from uuid import uuid4
 
 import probatio as p
+from homeassistant.config_entries import ConfigEntry, ConfigEntryDisabler
 from homeassistant.core import callback
 from homeassistant.components import websocket_api
 from zha.quirks import DEVICE_REGISTRY
@@ -23,6 +25,13 @@ _MODEL = "HUB-C3-RESTART-FIXTURE"
 
 async def async_setup(hass, config):
     """Recreate a bare Zigpy device on each HA boot and apply the native registry."""
+    # A disabled entry supports preinstallation without ever opening a radio.
+    if not hass.config_entries.async_has_entries("zha", include_ignore=False, include_disabled=True):
+        await hass.config_entries.async_add(ConfigEntry(
+            domain="zha", title="Fixture radio", source="user", unique_id="fixture-radio",
+            version=1, minor_version=1, data={}, options={}, disabled_by=ConfigEntryDisabler.USER,
+            discovery_keys=MappingProxyType({}), subentries_data=(),
+        ))
     directory = Path(hass.config.path("c3-quirks"))
     await hass.async_add_executor_job(setup, str(directory))
     bare = ZigbeeDevice(Mock(), EUI64.convert("00:00:00:00:00:00:00:03"), NWK(0x4321))

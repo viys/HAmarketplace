@@ -48,7 +48,7 @@ SAFE_ERRORS = frozenset({
     "remove_in_settings", "verification_failed",
     "version_conflict", "verification_pending", "target_changed",
     "digest_mismatch", "identity_mismatch", "invalid_source", "invalid_source_path", "use_zip",
-    "zha_not_ready", "incompatible_device", "quirks_disabled", "quirks_not_configured",
+    "zha_not_ready", "zha_not_configured", "incompatible_device", "quirks_disabled", "quirks_not_configured",
     "quirks_restart_required", "quirks_config_unavailable",
     "compatibility_unknown",
 })

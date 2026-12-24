@@ -16,7 +16,7 @@ from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from ..runtime.const import DOMAIN
-from .quirk_config import ensure_zha_custom_quirks_path
+from .quirk_config import ensure_zha_custom_quirks_path, zha_configured
 from .quirk_file import QuirkFile, installed_quirk_version, is_hub_owned_quirk_filename
 from .quirk_ha import QuirkBackup, QuirkObservation, move_quirk_backup, plan_custom_quirk_backup, require_no_conflict
 from .quirk_preflight import (
@@ -320,7 +320,18 @@ class QuirkLifecycle:
             state = self._current()
             if state["pending"] is not None:
                 raise QuirkPreflightError("operation_pending")
-            observation = await self._async_quirks_observation(device_id, candidate)
+            if device_id == GLOBAL_DEVICE_ID and action == "remove" and not zha_configured(self.hass):
+                # Removing a managed file must never recreate a deleted ZHA configuration.
+                installed = state["installed"].get(extension_id)
+                if installed is None:
+                    raise QuirkPreflightError("ownership_conflict")
+                directory = await self.hass.async_add_executor_job(configured_directory, installed["directory"])
+                observation = QuirkObservation(QuirkTarget("", "", frozenset(), ()), str(directory), None, None)
+            else:
+                # The entry may have disappeared during the artifact download.
+                if action != "remove" and not zha_configured(self.hass):
+                    raise QuirkPreflightError("zha_not_configured")
+                observation = await self._async_quirks_observation(device_id, candidate)
             plan = _Plan(owner, device_id, action, extension_id, observation, candidate, monotonic() + _PLAN_LIFETIME,
                          source_generation=source_generation)
             before, after, backup = await self.hass.async_add_executor_job(self._check_plan, plan, state["installed"])
@@ -445,6 +456,9 @@ class QuirkLifecycle:
             before, after, backup = await self.hass.async_add_executor_job(self._check_plan, plan, state["installed"])
             if backup != plan.backup:
                 raise QuirkPreflightError("target_changed")
+            # Recheck after the user confirms any backup and before journaling a write.
+            if plan.action != "remove" and not zha_configured(self.hass):
+                raise QuirkPreflightError("zha_not_configured")
             # A verified same-byte reinstall has no transition to journal or publish.
             if (plan.candidate and plan.candidate.package_digest and before and after
                     and before["version"] == after["version"] and before["digest"] == after["digest"]):

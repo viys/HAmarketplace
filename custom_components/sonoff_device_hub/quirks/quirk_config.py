@@ -27,6 +27,12 @@ class QuirksPathEnsureResult:
     restart_required: bool
 
 
+def zha_configured(hass: HomeAssistant) -> bool:
+    """Check for an existing ZHA configuration regardless of gateway state."""
+    # Disabled entries allow preinstallation, ignored discoveries do not.
+    return hass.config_entries.async_has_entries("zha", include_ignore=False, include_disabled=True)
+
+
 def ensure_quirks_directory(directory: Path) -> Path:
     """Create the configured directory tree without following replaceable symlinks."""
     path = quirk_directory_path(str(directory))

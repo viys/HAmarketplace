@@ -1855,6 +1855,7 @@ class DeviceHubPanel extends LitElement {
   /** Confirm install, update, and removal in the same browser dialog. */
   private async changeQuirk(action: QuirkAction) {
     if (!this.hass || !this.quirk || this.refreshing || this.quirkWorking) return;
+    if (action !== "remove" && !this.quirk.zha_configured) return;
     if (action === "update" && !this.quirk.update_available) return;
     if (this.page !== "catalog" && !this.device) return;
     const stagedVersion = action === "install" || action === "update" ? this.quirk.available_version : null;
@@ -1890,6 +1891,11 @@ class DeviceHubPanel extends LitElement {
     } catch (error) {
       if (selection === this.selection) {
         const code = errorCode(error);
+        if (code === "zha_not_configured" && this.quirk) {
+          // ZHA was removed while this detail was open.
+          this.quirk = { ...this.quirk, zha_configured: false };
+          return;
+        }
         this.quirkError = code === "custom_quirk_conflict" || code === "built_in_quirk_conflict" ? "quirkConflict" :
           code === "quirks_restart_required" ? "quirkRestartRequired" :
           code === "quirks_config_unavailable" ? "quirkConfigUnavailable" :
@@ -2077,6 +2083,7 @@ class DeviceHubPanel extends LitElement {
     if (this.page !== "catalog" && !this.device) return null;
     const t = this.text;
     const canStage = item.state === "idle";
+    const writeDisabled = !item.zha_configured || this.refreshing || this.quirkWorking;
     const present = !!item.installed_version;
     const versions = this.formatVersions(item.installed_version, item.available_version, item.update_available);
     const message = this.quirkError ? t[this.quirkError] :
@@ -2100,6 +2107,7 @@ class DeviceHubPanel extends LitElement {
               ${item.update_available ? html`<span class="update">↑ ${t.updateAvailable}</span>` : null}
               ${versions ? html`<span>${versions}</span>` : null}
             </div>
+            ${!item.zha_configured ? html`<p role="status" class="notice">${t.quirkRequiresZha}</p>` : null}
             ${message ? html`<p role="status" class=${this.quirkError ? "notice problem" : "notice"}>${message}</p>` : null}
             ${this.quirkRestart ? html`
               <p class="restart-notice" role="status">
@@ -2111,10 +2119,10 @@ class DeviceHubPanel extends LitElement {
           </div>
           <div class="actions">
             ${canStage && !present && !this.catalog?.local_preview ?
-              html`<button class="primary" ?disabled=${this.refreshing || this.quirkWorking}
+              html`<button class="primary" ?disabled=${writeDisabled}
                 @click=${() => this.changeQuirk("install")}>${t.quirkInstall}</button>` : null}
             ${canStage && present && item.update_available && !this.catalog?.local_preview ?
-              html`<button class="primary" ?disabled=${this.refreshing || this.quirkWorking}
+              html`<button class="primary" ?disabled=${writeDisabled}
                 @click=${() => this.changeQuirk("update")}>${t.quirkUpdate}</button>` : null}
             ${canStage && present ?
               html`<button type="button" class="remove-action" ?disabled=${this.refreshing || this.quirkWorking}

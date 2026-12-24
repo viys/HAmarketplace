@@ -48,6 +48,7 @@ export interface DashboardCard {
 }
 export type QuirkAction = "install" | "update" | "remove";
 export interface QuirkStatus {
+  zha_configured: boolean;
   extension_id: string;
   installed_version: string | null;
   /** Null until the user Install/Update fetches the reviewed artifact. */
@@ -206,7 +207,7 @@ export function isQuirkStatus(value: unknown): value is { quirk: QuirkStatus | n
   if (!record(value)) return false;
   const item = value.quirk;
   const version = /^\d+\.\d+\.\d+$/;
-  return item === null || (record(item) && typeof item.extension_id === "string" &&
+  return item === null || (record(item) && typeof item.zha_configured === "boolean" && typeof item.extension_id === "string" &&
     (item.available_version === null || (typeof item.available_version === "string" &&
       version.test(item.available_version))) &&
     typeof item.legacy_installed === "boolean" && typeof item.update_available === "boolean" &&

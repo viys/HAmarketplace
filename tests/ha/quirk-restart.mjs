@@ -46,6 +46,7 @@ async function account(user, group) {
 async function checkInstalled(version) {
   const { quirk } = await admin.send(hub("get_quirk"), scope);
   assert.equal(quirk.state, "idle");
+  assert.equal(quirk.zha_configured, true);
   assert.equal(quirk.operation_id, null);
   assert.equal(quirk.installed_version, version);
   assert.equal(quirk.restart_required, undefined);

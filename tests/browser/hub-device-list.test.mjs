@@ -622,7 +622,7 @@ async function loadDiscoveryPanel(page, preview = false) {
           case "sonoff_device_hub/get_quirk":
             state.quirkRequests.push(msg.device_id);
             return { quirk: {
-              extension_id: "valve", installed_version: null, available_version: "1.0.0", legacy_installed: false,
+              extension_id: "valve", installed_version: null, available_version: "1.0.0", legacy_installed: false, zha_configured: true,
               update_available: false, device_id: "a", device_model: "TEST-VALVE", state: "idle",
               operation_id: null, pending_action: null,
             } };
@@ -1389,7 +1389,8 @@ test("Supported groups extensions in English and adapts to the space left by the
               };
             case "sonoff_device_hub/get_quirk": return { quirk: {
               extension_id: msg.extension_id, device_id: "catalog", device_model: model.model.join(" / "), state: "idle",
-              available_version: "1.0.0", installed_version: null, legacy_installed: false, update_available: false,
+              available_version: "1.0.0", installed_version: window.oldQuirk ? "0.9.0" : null, legacy_installed: false,
+              update_available: !!window.oldQuirk, zha_configured: false,
               operation_id: null, pending_action: null,
             } };
             case "sonoff_device_hub/list_dashboard_cards":
@@ -1410,6 +1411,16 @@ test("Supported groups extensions in English and adapts to the space left by the
       ["Device Enhancements ZHA Quirk", "Recommended Automations Blueprint", "Dashboard Cards"]);
     assert.equal(await groups.locator(".entries .card").count(), 2);
     assert.equal(await groups.locator(".blueprint-guide").count(), 1);
+    const enhancement = groups.getByRole("region", { name: "Device Enhancements" });
+    await enhancement.getByText("This device requires ZHA for enhancements.").waitFor();
+    assert.ok(await enhancement.getByRole("button", { name: "Install", exact: true }).isDisabled());
+    // A previously installed module remains removable after deleting the ZHA entry.
+    await page.getByRole("button", { name: "Back to Supported" }).click();
+    await page.evaluate(() => { window.oldQuirk = true; });
+    await product.click();
+    assert.ok(await enhancement.getByRole("button", { name: "Update" }).isDisabled());
+    assert.ok(await enhancement.getByRole("button", { name: "Uninstall" }).isEnabled());
+    await page.evaluate(() => { window.oldQuirk = false; });
     assert.equal(await groups.getByText("1.0.0 → 1.0.1").count(), 2);
     assert.equal(await groups.getByText("Zigbee2MQTT").count(), 1);
     assert.deepEqual(await groups.locator(".entries .card-meta .muted").allTextContents(), ["ZHA · Z2M", "ZHA"]);
@@ -1501,7 +1512,7 @@ test("device-first home opens a managed device detail without top-level extensio
         imported: true, inUse: true, approvals: [], prepareCount: 0, quirkRequests: [],
         quirkAction: null, quirkPlanVersion: "1.0.0",
         quirk: {
-          extension_id: "sonoff.test-panel", installed_version: "1.0.0",
+          extension_id: "sonoff.test-panel", installed_version: "1.0.0", zha_configured: true,
           available_version: "1.0.0", legacy_installed: false, update_available: false,
           device_id: "dev-1", device_model: "TEST-PANEL", state: "idle",
           operation_id: null, pending_action: null,
@@ -1993,7 +2004,7 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
           },
         };
         element.quirk = {
-          extension_id: "demo", available_version: "1.0.0", installed_version: "1.0.0",
+          extension_id: "demo", available_version: "1.0.0", installed_version: "1.0.0", zha_configured: true,
           update_available: false, legacy_installed: false, state: "idle", device_id: "global",
           device_model: "X", operation_id: null, pending_action: null,
         };

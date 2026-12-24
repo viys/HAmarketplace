@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from custom_components.sonoff_device_hub.quirks.quirk_file import QuirkFile
 from custom_components.sonoff_device_hub.quirks.quirk_ha import QuirkObservation
@@ -32,6 +32,8 @@ class TestHost:
         """Keep each isolated test's journal independent."""
         self.persisted = None
         self.drop_next = False
+        self.config_entries = Mock()
+        self.config_entries.async_has_entries.return_value = True
 
     async def async_add_executor_job(self, target, *args):
         """Execute the synchronous preflight and file routines."""
@@ -117,6 +119,49 @@ class QuirkLifecycleTests(unittest.IsolatedAsyncioTestCase):
         await self.apply("remove")
         self.assertFalse(self.path(second).exists())
         self.assertEqual(self.host.persisted, {"installed": {}, "pending": None})
+
+    async def test_catalog_removal_checks_configured_zha_directory(self):
+        """Keep the original module when ZHA points to another directory."""
+        item = candidate(1)
+        with patch(
+            "custom_components.sonoff_device_hub.quirks.quirk_lifecycle.ensure_zha_custom_quirks_path",
+            return_value=SimpleNamespace(path=str(self.directory), restart_required=False),
+        ) as ensure:
+            plan = await self.manager.async_prepare("owner", GLOBAL_DEVICE_ID, "install", EXTENSION, item)
+            await self.manager.async_approve("owner", plan["plan_id"])
+            # A saved ZHA entry still controls the directory even when disabled.
+            changed = self.directory / "new_quirks"
+            changed.mkdir()
+            ensure.return_value.path = str(changed)
+            with self.assertRaisesRegex(QuirkPreflightError, "target_changed"):
+                await self.manager.async_prepare("owner", GLOBAL_DEVICE_ID, "remove", EXTENSION, None)
+            self.assertEqual(self.path(item).read_bytes(), item.artifact)
+            ensure.return_value.path = str(self.directory)
+            plan = await self.manager.async_prepare("owner", GLOBAL_DEVICE_ID, "remove", EXTENSION, None)
+            await self.manager.async_approve("owner", plan["plan_id"])
+            self.assertFalse(self.path(item).exists())
+
+    async def test_catalog_removal_after_zha_deletion(self):
+        """Block a pending update after ZHA deletion but keep the managed file removable."""
+        first, second = candidate(1), candidate(2)
+        with patch(
+            "custom_components.sonoff_device_hub.quirks.quirk_lifecycle.ensure_zha_custom_quirks_path",
+            return_value=SimpleNamespace(path=str(self.directory), restart_required=False),
+        ) as ensure:
+            plan = await self.manager.async_prepare("owner", GLOBAL_DEVICE_ID, "install", EXTENSION, first)
+            await self.manager.async_approve("owner", plan["plan_id"])
+            plan = await self.manager.async_prepare("owner", GLOBAL_DEVICE_ID, "update", EXTENSION, second)
+            # Simulate deleting the entry while the confirmation dialog is open.
+            self.host.config_entries.async_has_entries.return_value = False
+            ensure.reset_mock()
+            with self.assertRaisesRegex(QuirkPreflightError, "zha_not_configured"):
+                await self.manager.async_approve("owner", plan["plan_id"])
+            self.assertEqual(self.path(first).read_bytes(), first.artifact)
+            self.assertFalse(self.path(second).exists())
+            plan = await self.manager.async_prepare("owner", GLOBAL_DEVICE_ID, "remove", EXTENSION, None)
+            await self.manager.async_approve("owner", plan["plan_id"])
+            self.assertFalse(self.path(first).exists())
+            ensure.assert_not_called()
 
     async def test_catalog_approval_requires_the_exact_conflicting_script(self):
         """Review the target-only backup and reject changes to it before approval."""

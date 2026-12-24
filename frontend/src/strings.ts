@@ -23,6 +23,7 @@ const en = {
   updateSummary: "update available",
   quirks: "Device Enhancements", quirkInstall: "Install", quirkUpdate: "Update", quirkRemove: "Uninstall",
   quirkInstallFor: "Install the ZHA Quirk for",
+  quirkRequiresZha: "This device requires ZHA for enhancements.",
   quirkUpdateFor: "Update the ZHA Quirk for",
   quirkRemoveFor: "Uninstall the ZHA Quirk for",
   quirkBackup: "Back up",
