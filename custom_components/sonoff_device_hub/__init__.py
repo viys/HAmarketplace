@@ -5,7 +5,8 @@ import logging
 
 from homeassistant.components import frontend
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.start import async_at_started
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.loader import async_get_integration
 
@@ -100,7 +101,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
         if runtime.quirks is not None and not had_quirks:
             await runtime.async_refresh_extension_updates()
 
-    hass.async_create_background_task(_startup_refresh(), "Sonoff Device Hub startup refresh")
+        @callback
+        def _start_notifications(_: HomeAssistant) -> None:
+            """Wait for HA device setup before consuming new associations."""
+            # A delayed startup must not resurrect an unloaded runtime.
+            if getattr(entry, "runtime_data", None) is runtime:
+                runtime.notifications.start(entry)
+
+        entry.async_on_unload(async_at_started(hass, _start_notifications))
+
+    entry.async_create_background_task(hass, _startup_refresh(), "Sonoff Device Hub startup refresh")
     return True
 
 
@@ -120,6 +130,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
     if hasattr(entry, "runtime_data"):
         runtime = entry.runtime_data
         del entry.runtime_data
+        await runtime.notifications.async_close()
         frontend.async_remove_panel(hass, PANEL_PATH, warn_if_unknown=False)
         await runtime.cards.async_close()
         await runtime.blueprints.async_close()

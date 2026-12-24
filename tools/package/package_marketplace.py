@@ -51,6 +51,7 @@ RUNTIME_FILES = (
     "runtime/discovery.py",
     "runtime/events.py",
     "runtime/extension_discovery.py",
+    "runtime/extension_notifications.py",
     "runtime/runtime.py",
     "diagnostics.py",
     "brand/icon.png",

@@ -3,11 +3,11 @@
   "name": "Sonoff Device Hub",
   "codeowners": [],
   "config_flow": true,
-  "dependencies": ["diagnostics", "frontend", "http", "lovelace", "panel_custom", "websocket_api"],
+  "dependencies": ["diagnostics", "frontend", "http", "lovelace", "panel_custom", "persistent_notification", "websocket_api"],
   "documentation": "https://github.com/viys/HAmarketplace",
   "integration_type": "service",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/viys/HAmarketplace/issues",
   "requirements": [],
-  "version": "0.6.1"
+  "version": "0.6.2"
 }

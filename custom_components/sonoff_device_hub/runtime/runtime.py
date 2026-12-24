@@ -1,5 +1,6 @@
 """Entry-owned C1 state shared by the panel API and diagnostic providers."""
 
+import asyncio
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
@@ -23,6 +24,7 @@ from .discovery import (
 )
 from .events import EventLog
 from .extension_discovery import ExtensionDiscovery
+from .extension_notifications import ExtensionNotifications
 from ..catalog.extensions_source import ExtensionsSource
 from ..quirks.quirk_ha import observe_quirk
 from ..quirks.quirk_file import installed_quirk_version, installed_quirk_versions
@@ -80,6 +82,8 @@ class Runtime:
         self.cursor_key = token_bytes(32)
         self._extension_updates: set[tuple[str, str]] = set()
         self.discovery = ExtensionDiscovery(self.registry)
+        self.notifications = ExtensionNotifications(self)
+        self._comparison_lock = asyncio.Lock()
         self.registry.after_catalog = self.async_catalog_changed
         self._last_counts = None
         self._last_count_event = float("-inf")
@@ -239,19 +243,27 @@ class Runtime:
             "device_id": device_id or GLOBAL_DEVICE_ID,
             "device_model": model,
         }
-    async def _async_extension_updates(self, catalog: dict | None) -> set[tuple[str, str]]:
+
+    async def _async_extension_updates(
+        self, catalog: dict,
+    ) -> tuple[set[tuple[str, str]], set[tuple[str, str]], set[tuple[str, str]], set[str]]:
         """Compare each curated extension once, using local state and one catalog snapshot."""
-        if catalog is None:
-            return set()
         updates = set()
+        installable = set()
+        installed = set()
+        failed = set()
         try:
             for extension_id, item in catalog.get("blueprints", {}).items():
                 # Status also reads native HA imports that are absent from the Hub journal.
                 status = await self.blueprints.async_status("", extension_id)
+                if status["imported"]:
+                    installed.add(("blueprint", extension_id))
+                elif status["source_url"] and not status["recovery_required"]:
+                    installable.add(("blueprint", extension_id))
                 if semver_update_available(status["installed_version"], item["version"]):
                     updates.add(("blueprint", extension_id))
         except JournalError:
-            pass
+            failed.add("blueprint")
         if self.quirks is not None:
             try:
                 quirks = catalog.get("quirks", {})
@@ -267,19 +279,31 @@ class Runtime:
                     if semver_update_available(versions.get(extension_id), item["version"]):
                         updates.add(("zha_quirk", extension_id))
             except QuirkPreflightError:
-                pass
+                failed.add("zha_quirk")
+        else:
+            failed.add("zha_quirk")
         if self.source.repository.casefold() == DEFAULT_EXTENSIONS_REPOSITORY.casefold():
             cards = [card for card in catalog.get("dashboard", []) if "version" in card]
             if cards:
                 try:
                     statuses = await self.cards.async_list(cards)
                 except (CardError, HomeAssistantError, OSError):
+                    failed.add("dashboard_card")
                     statuses = []
+                installable.update(
+                    ("dashboard_card", row["id"]) for row in statuses
+                    if row["state"] == "available" and row["installable"]
+                )
+                # Pending or conflicted cards may become installable after recovery.
+                installed.update(
+                    ("dashboard_card", row["id"]) for row in statuses
+                    if row["state"] in {"installed", "external"}
+                )
                 updates.update(
                     ("dashboard_card", row["id"]) for row in statuses
                     if row["state"] == "installed" and row["update_available"]
                 )
-        return updates
+        return updates, installable, installed, failed
 
     async def async_catalog_changed(self) -> None:
         """Compare catalog bindings only on activation, separate from installed file checks."""
@@ -289,25 +313,34 @@ class Runtime:
     async def async_refresh_extension_updates(self) -> None:
         """Compare installed extensions with the catalog Hub is using."""
         try:
-            data = self.registry.catalog.data if self.registry.catalog else None
-            self._extension_updates = await self._async_extension_updates(data)
+            # A panel comparison must not overwrite a later installation result.
+            async with self._comparison_lock:
+                current = self.registry.catalog
+                updates, installable, installed, failed = (
+                    await self._async_extension_updates(current.data) if current else (set(), set(), set(), set())
+                )
+                if current is self.registry.catalog:
+                    self._extension_updates = updates
+                    self.notifications.compare(current, updates, installable, installed, failed)
         except Exception:
             _LOGGER.exception("Extension update comparison failed")
 
-    async def async_view(self, *, include_updates: bool = False) -> tuple[DiscoveryView, str | None]:
+    async def async_view(
+        self, *, include_updates: bool = False, unique_matches: bool = False,
+    ) -> tuple[DiscoveryView, str | None]:
         """Read HA locally and compute matching from one captured catalog."""
         current = self.registry.catalog
         data = current.data if current else None
-        inventory = read_inventory(self.hass)
+        inventory = read_inventory(self.hass, sort_devices=not unique_matches)
         repo_name = self.source.repository_name
         updates = self._extension_updates if include_updates else None
         view = await self.hass.async_add_executor_job(
             lambda: build_view(
-                inventory, data, self.version, updates, repository_name=repo_name,
+                inventory, data, self.version, updates, repository_name=repo_name, unique_matches=unique_matches,
             ),
         )
         now = monotonic()
-        if view.counts != self._last_counts and now - self._last_count_event >= 10:
+        if not unique_matches and view.counts != self._last_counts and now - self._last_count_event >= 10:
             self._last_counts = view.counts
             self._last_count_event = now
             # Only safe aggregate values reach the ring and HA logger.

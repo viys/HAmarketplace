@@ -114,7 +114,7 @@ try {
   await page.locator('input[name="username"]').fill(username);
   await page.locator('input[name="password"]').fill(password);
   await page.locator('input[name="password"]').press("Enter");
-  await page.getByRole("button", { name: "Supported", exact: true }).click();
+  await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
   await page.getByRole("button", { name: /HUB-C3-RESTART-FIXTURE/ }).click();
   const install = page.getByRole("button", { name: "Install", exact: true });
   await install.waitFor();

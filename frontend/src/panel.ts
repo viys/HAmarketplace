@@ -140,9 +140,9 @@ class DeviceHubPanel extends LitElement {
       border-bottom: var(--app-header-border-bottom, 1px solid var(--hub-edge));
     }
     header.scrolled { box-shadow: var(--hub-strip), var(--ha-box-shadow-s, 0 2px 4px #0003); }
-    header:has(.sidebar-toggle) { padding-inline-start: 4px; }
+    header:has(.sidebar-toggle, .back-button) { padding-inline-start: 4px; }
     .actions { display: flex; flex-wrap: wrap; gap: 0.55rem 1rem; }
-    header h1 { flex: 0 1 auto; min-width: 0; }
+    header h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .actions { align-items: center; }
     .muted, .summary { color: var(--hub-secondary); }
     .summary { margin-top: 0.35rem; font-size: 0.95rem; }
@@ -158,7 +158,7 @@ class DeviceHubPanel extends LitElement {
       border: 0;
     }
     .menu { position: relative; margin-inline-start: auto; }
-    .menu-toggle, .sidebar-toggle {
+    .menu-toggle, .sidebar-toggle, .back-button {
       flex: none;
       width: 48px;
       height: 48px;
@@ -169,8 +169,8 @@ class DeviceHubPanel extends LitElement {
       border-radius: 50%;
       background: transparent;
     }
-    :is(.menu-toggle, .sidebar-toggle) svg { width: 24px; height: 24px; }
-    :is(.menu-toggle, .sidebar-toggle):hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
+    :is(.menu-toggle, .sidebar-toggle, .back-button) svg { width: 24px; height: 24px; }
+    :is(.menu-toggle, .sidebar-toggle, .back-button):hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
     .menu-panel {
       position: absolute;
       inset-inline-end: 0;
@@ -623,74 +623,23 @@ class DeviceHubPanel extends LitElement {
     @container (max-width: 18rem) {
       .supported-grid { grid-template-columns: minmax(0, 1fr); }
     }
-    /* Tabs follow the title and fill the height of the app bar. */
-    .segmented {
-      display: flex;
-      align-self: stretch;
-      margin-inline-start: 24px;
-    }
-    .segmented button {
-      min-height: 0;
-      padding: 2px 20px 0;
-      border: 0;
-      border-radius: 0;
-      border-bottom: 2px solid transparent;
-      background: transparent;
-      color: color-mix(in srgb, currentColor 70%, transparent);
-      font-size: 14px;
-      font-weight: 500;
-      text-align: center;
-      white-space: nowrap;
-    }
-    .segmented button:hover:not(:disabled) {
-      border-color: transparent;
-      background: color-mix(in srgb, currentColor 6%, transparent);
-    }
-    .segmented button[aria-pressed="true"], .segmented button[aria-pressed="true"]:hover:not(:disabled) {
-      color: var(--app-header-selection-bar-color, var(--hub-accent));
-      border-bottom-color: currentColor;
-    }
-    .segmented button:focus-visible { outline-color: currentColor; outline-offset: -4px; }
-    /* A theme can paint the bar in the accent color, which would hide the current tab. */
-    @container style(--app-header-background-color: var(--primary-color)) {
-      .segmented button[aria-pressed="true"], .segmented button[aria-pressed="true"]:hover:not(:disabled) {
-        color: var(--app-header-selection-bar-color, var(--app-header-text-color, #fff));
-      }
-    }
-    /* Without room beside the title, tabs take their own full-width row. */
-    @container hub (max-width: 48rem) {
-      header { flex-wrap: wrap; row-gap: 0; }
-      header h1 { flex: 1; }
-      .menu { margin-block: 3.5px; }
-      .segmented {
-        order: 1;
-        flex: 1 0 100%;
-        height: 44px;
-        /* Cancel the bar padding so both tabs reach the screen edges. */
-        margin-inline: -24px -12px;
-      }
-      header:has(.sidebar-toggle) .segmented { margin-inline-start: -4px; }
-      .segmented button { flex: 1; }
-    }
-
-    .crumbs {
+    .device-nav {
       display: flex;
       align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+    .device-nav button.link {
+      display: inline-flex;
+      align-items: center;
       gap: 4px;
-      min-width: 0;
       font-size: 14px;
+      font-weight: 500;
+      min-height: 44px;
     }
-    .crumbs button {
-      flex: none;
-      min-height: 40px;
-      padding: 0;
-      border: 0;
-      background: transparent;
-      color: var(--hub-secondary);
-    }
-    .crumbs button:hover:not(:disabled) { color: var(--hub-accent); text-decoration: underline; }
-    .crumbs svg { flex: none; width: 18px; height: 18px; color: var(--hub-secondary); }
-    .crumbs span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+    .device-nav svg { width: 18px; height: 18px; }
 
     @media (min-width: 48rem) {
       .card {
@@ -710,8 +659,6 @@ class DeviceHubPanel extends LitElement {
       .entries li { margin: 0; }
     }
 
-    /* The path starts at the same height on every page. */
-    main:has(.crumbs) > .notice { min-height: 0; }
     /* Lists start with the notice row, which keeps its height so messages do not move them. */
     main:has(.device-tools, .supported-tools) > .notice { margin-block: 0; }
     /* Keep the grouped rows local to details. Installed cards share the same markup. */
@@ -1370,7 +1317,6 @@ class DeviceHubPanel extends LitElement {
         official: t.sourceUseOfficial, custom: t.sourceUseCustom, local: t.sourceUseLocal,
       }[this.sourceMode] : t.sourceSave;
     return html`
-      ${this.renderCrumbs(t.catalogSource)}
       <form class="catalog-source" @submit=${this.saveCatalogSource}>
         <fieldset ?disabled=${this.sourceBusy}>
           <legend>${t.catalogSource}</legend>
@@ -1460,7 +1406,7 @@ class DeviceHubPanel extends LitElement {
     }
   };
 
-  /** Open a home tab, leaving any detail or settings page for its list. */
+  /** Switch lists or return from a detail or settings page without losing filters. */
   private openSegment(segment: "devices" | "supported") {
     this.homeSegment = segment;
     if (this.page === "list") return;
@@ -2169,7 +2115,6 @@ class DeviceHubPanel extends LitElement {
     const imageId = device ? this.deviceImageIds.get(device.id) : row?.image_id;
     const empty = !this.deviceMatches.length && !this.quirk && !this.cards.length;
     return html`
-      ${this.renderCrumbs(title)}
       <div class="detail-layout">
         <aside class="device-hero">
           ${this.renderProductImage(imageId)}
@@ -2221,6 +2166,15 @@ class DeviceHubPanel extends LitElement {
     const rows = filters.status === "updates" ? updates : filters.status === "new" ? added : matches;
     const filtered = filters.query !== "" || filters.integration !== "all" || filters.status !== "all";
     return html`
+      <div class="device-nav">
+        <h2>${t.devices}</h2>
+        <button type="button" class="link" @click=${() => this.openSegment("supported")}>
+          ${t.supportedDevices}
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z"/>
+          </svg>
+        </button>
+      </div>
       <div class="device-tools">
         <div class="device-filters" role="group" aria-label=${t.deviceFilters}>
           <button type="button" aria-pressed=${filters.status === "all"}
@@ -2279,33 +2233,7 @@ class DeviceHubPanel extends LitElement {
     `;
   }
 
-  /** Home tabs in the app bar. They stay on every page and also lead back to their list. */
-  private renderTabs() {
-    const t = this.text;
-    return html`
-      <div class="segmented" role="group" aria-label=${t.title}>
-        ${(["devices", "supported"] as const).map((segment) => html`
-          <button type="button" aria-pressed=${this.homeSegment === segment ? "true" : "false"}
-            ?disabled=${this.sourceBusy} @click=${() => this.openSegment(segment)}>${t[segment]}</button>`)}
-      </div>`;
-  }
-
-  /** Show where a page belongs, with a way back to its list. */
-  private renderCrumbs(title: string | undefined) {
-    const t = this.text;
-    const segment = this.homeSegment;
-    return html`
-      <nav class="crumbs" aria-label=${t.breadcrumb}>
-        <button type="button" ?disabled=${this.sourceBusy} @click=${() => this.openSegment(segment)}
-          aria-label=${segment === "devices" ? t.backToDevices : t.backToSupported}>${t[segment]}</button>
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z"/>
-        </svg>
-        <span aria-current="page" title=${title ?? ""}>${title}</span>
-      </nav>`;
-  }
-
-  /** Searchable My Devices or Supported list, chosen by the app bar tabs. */
+  /** Show the selected list within the Hub route. */
   private renderList() {
     const t = this.text;
     const term = this.supportedQuery.trim().toLowerCase();
@@ -2364,17 +2292,32 @@ class DeviceHubPanel extends LitElement {
   render() {
     const t = this.text;
     const catalog = this.catalog;
+    // Only the home view uses the HA sidebar button. Other views return to their parent list.
+    const home = this.page === "list" && this.homeSegment === "devices";
+    const back = this.show === "ready" && !home;
+    const parent = this.page === "catalog" ? "supported" : "devices";
+    const title = !back ? t.title :
+      this.page === "detail" ? this.device?.name :
+      this.page === "catalog" ? (this.catalogDetail?.model ?? this.catalogDevice?.model)?.join(" / ") :
+      this.page === "source" ? t.catalogSource :
+      this.page === "cards" ? t.installedCards : t.supportedDevices;
     return html`
       <header class=${this.scrolled ? "scrolled" : ""}>
-        ${this.showSidebarToggle ? html`
+        ${back ? html`
+          <button class="back-button" type="button" ?disabled=${this.sourceBusy}
+            aria-label=${parent === "supported" ? t.backToSupported : t.backToDevices}
+            @click=${() => this.openSegment(parent)}>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.42-1.41L7.83 13H20z"/>
+            </svg>
+          </button>` : this.showSidebarToggle ? html`
           <button class="sidebar-toggle" type="button" aria-label=${t.sidebarToggle} @click=${this.toggleSidebar}>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/>
             </svg>
           </button>` : null}
-        <h1>${t.title}</h1>
+        <h1 title=${title ?? t.title}>${title ?? t.title}</h1>
         ${this.show === "ready" ? html`
-          ${this.renderTabs()}
           <div class="menu">
             <button class="menu-toggle" type="button" aria-haspopup="menu"
               aria-expanded=${this.menuOpen ? "true" : "false"}
@@ -2408,7 +2351,6 @@ class DeviceHubPanel extends LitElement {
         ${this.show === "error" ? html`<button @click=${this.load}>${t.retry}</button>` : null}
         ${this.show === "ready" && catalog ? html`
           ${this.page === "source" ? this.renderCatalogSource() : this.page === "cards" ? html`
-            ${this.renderCrumbs(t.installedCards)}
             ${this.renderDashboardCards() ?? html`<p>${t.noCards}</p>`}
           ` : this.page === "detail" || this.page === "catalog" ? this.renderDetail()
             : this.renderList()}

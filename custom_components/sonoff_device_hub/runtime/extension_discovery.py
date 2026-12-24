@@ -121,8 +121,16 @@ class ExtensionDiscovery:
                 self._catalog = None
                 _LOGGER.warning("Unable to load or save extension discovery state")
 
-    def _eligible(self, view: DiscoveryView, device: dict, user: str) -> tuple[str, dict[tuple[str, str], str]]:
-        """Bind a snapshot to this administrator, device and exact displayable associations."""
+    def additions(self) -> set[str] | None:
+        """Return catalog additions independently of individual panel receipts."""
+        # Never compare a partially loaded snapshot with another catalog.
+        if not self._state or self._catalog is None or self._catalog is not self.registry.catalog:
+            return None
+        bindings = self._state["sources"][self._state["active"]]
+        return {key for key in self._available if bindings[key] is not None}
+
+    def matches(self, view: DiscoveryView, device: dict) -> dict[tuple[str, str], str]:
+        """Resolve the exact associations displayed for a local device."""
         matches = {}
         device_id = device["id"]
         integration = device["integration"]
@@ -141,7 +149,13 @@ class ExtensionDiscovery:
             binding = f"{model}:{integration}:{kind}:{key}"
             if binding in self._available:
                 matches[kind, key] = binding
-        token = sha256(json.dumps([self._snapshot, user, device_id, *matches.values()]).encode()).hexdigest()
+        return matches
+
+    def _eligible(self, view: DiscoveryView, device: dict, user: str) -> tuple[str, dict[tuple[str, str], str]]:
+        """Bind a snapshot to this administrator, device and exact displayable associations."""
+        # Only authenticated panel requests need a receipt token.
+        matches = self.matches(view, device)
+        token = sha256(json.dumps([self._snapshot, user, device["id"], *matches.values()]).encode()).hexdigest()
         return token, matches
 
     def annotate(self, view: DiscoveryView, user: str) -> None:

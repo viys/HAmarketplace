@@ -19,6 +19,12 @@ A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home**
 
 **My Devices** and **Supported** show the same product images in their lists and detail pages. Hub fetches available pictures from the selected catalog and caches them in Home Assistant across restarts. Models sharing an image reuse the same download. Local ZIP images work offline. The cube icon appears while a picture is loading or unavailable. You can still open the model and manage its extensions.
 
+## Extension notifications
+
+Hub checks the official catalog at startup and every 24 hours. Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions.
+
+Dismiss the notification to silence those additions and versions. Each administrator keeps their own **New** badges in the panel.
+
 ## Import a Blueprint and create an automation
 
 1. In **Recommended Automations** on the device or model details, find the template and select **Import**. The Hub opens Home Assistant's Blueprint import page and fills in the source address.

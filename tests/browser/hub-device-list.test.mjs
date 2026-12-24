@@ -115,9 +115,9 @@ test("More actions closes on an outside press or Escape", async () => {
     // The same press still reaches the control under the pointer.
     await toggle.click();
     await menu.waitFor();
-    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
     await menu.waitFor({ state: "detached" });
-    assert.equal(await page.getByRole("button", { name: "Supported", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
 
     await toggle.click();
     await menu.waitFor();
@@ -153,67 +153,54 @@ test("More actions closes on an outside press or Escape", async () => {
   }
 });
 
-test("App bar tabs stay on every page and the path leads back to its list", async () => {
+test("The app bar returns to the parent list and keeps one row on narrow screens", async () => {
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 1200, height: 260 } });
     await loadDiscoveryPanel(page);
-    const devices = page.getByRole("button", { name: "My Devices", exact: true });
-    const supported = page.getByRole("button", { name: "Supported", exact: true });
-    const path = page.getByRole("navigation", { name: "Breadcrumb" });
+    const bar = page.locator("header");
+    const title = bar.locator("h1");
+    const back = bar.getByRole("button", { name: "Back to My Devices" });
+    const supported = page.getByRole("button", { name: "Supported Devices", exact: true });
     const content = page.locator(".content");
     const entry = page.getByRole("button", { name: /Bedroom/ });
-    // An error message would take a row above the path.
     await page.evaluate(() => { window.discovery.failCard = false; });
-
-    // A detail starts at its top, even when the list was scrolled.
     await entry.waitFor();
-    assert.equal(await path.count(), 0);
+    assert.equal(await title.innerText(), "Sonoff Device Hub");
+    assert.equal(await bar.locator("[aria-pressed]").count(), 0);
+    assert.equal(await back.count(), 0);
+
+    // A detail starts at its top even when the list was scrolled.
     await content.evaluate((el) => { el.scrollTop = 60; });
     await entry.evaluate((button) => button.click());
-    await path.getByText(/Bedroom/).waitFor();
+    await back.waitFor();
+    assert.match(await title.innerText(), /Bedroom/);
     assert.equal(await content.evaluate((el) => el.scrollTop), 0);
-    assert.equal(await devices.getAttribute("aria-pressed"), "true");
-    const pathTop = (await path.boundingBox()).y;
-    await path.getByRole("button", { name: "Back to My Devices" }).click();
+    assert.equal(await supported.count(), 0);
+    await back.click();
     await entry.waitFor();
 
-    // A tab leaves the detail for its own list.
-    await entry.click();
-    await path.waitFor();
-    await supported.click();
-    await page.getByRole("searchbox", { name: /model/i }).waitFor();
-    assert.equal(await path.count(), 0);
-    assert.equal(await supported.getAttribute("aria-pressed"), "true");
-
-    // Settings pages belong to My Devices, wherever the menu was opened.
-    await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Manage installed cards" }).click();
-    await path.getByText("Manage installed cards").waitFor();
-    assert.equal(await devices.getAttribute("aria-pressed"), "true");
-    // The path keeps its place when moving between pages.
-    assert.equal((await path.boundingBox()).y, pathTop);
-
-    // Tabs follow the title when they fit, and otherwise fill a second row.
-    const layout = () => page.evaluate(() => {
-      const root = document.querySelector("sonoff-device-hub").shadowRoot;
-      const box = (selector) => root.querySelector(selector).getBoundingClientRect();
-      const [title, tabs, bar] = [box("h1"), box(".segmented"), box("header")];
-      return { beside: tabs.top < title.top && tabs.left - title.right === 32, full: tabs.width === bar.width,
-        fits: root.querySelector("header").scrollWidth <= bar.width };
-    });
-    assert.deepEqual(await layout(), { beside: true, full: false, fits: true });
-    for (const width of [320, 700]) {
+    // The back arrow replaces the sidebar button on the supported list.
+    await page.evaluate(() => { document.querySelector("sonoff-device-hub").narrow = true; });
+    for (const width of [1200, 320, 700]) {
       await page.setViewportSize({ width, height: 600 });
-      assert.deepEqual(await layout(), { beside: false, full: true, fits: true }, "Tabs at " + width);
+      await bar.locator(".sidebar-toggle").waitFor();
+      await supported.click();
+      await page.getByRole("searchbox", { name: /model/i }).waitFor();
+      assert.equal(await title.innerText(), "Supported Devices");
+      assert.equal(await bar.locator(".sidebar-toggle").count(), 0);
+      assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= 56));
+      await back.click();
+      await entry.waitFor();
     }
 
-    // The current tab stays readable when a theme paints the bar in the accent color.
-    await page.evaluate(() => {
-      for (const [name, value] of [["--primary-color", "#03a9f4"], ["--app-header-background-color", "var(--primary-color)"],
-        ["--app-header-text-color", "#ffffff"]]) document.body.style.setProperty(name, value);
-    });
-    assert.equal(await devices.evaluate((tab) => getComputedStyle(tab).color), "rgb(255, 255, 255)");
+    // Settings pages belong to My Devices even when opened from Supported.
+    await supported.click();
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Manage installed cards" }).click();
+    await bar.getByRole("heading", { name: "Manage installed cards" }).waitFor();
+    await back.click();
+    await entry.waitFor();
   } finally {
     await browser.close();
   }
@@ -388,7 +375,7 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
     });
     await page.getByText("Catalog up to date", { exact: true }).waitFor();
     assert.equal(await page.getByText("0.1.0").count(), 0);
-    await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "My Devices", exact: true }).waitFor();
     await page.getByText("No eligible SONOFF devices found.", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Blueprints", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "ZHA Quirks", exact: true }).count(), 0);
@@ -551,12 +538,12 @@ test("My Devices combines local filters, keeps separate searches and recounts af
       assert.ok(await page.locator(".device-tools, .device-tools *").evaluateAll(
         (elements) => elements.every((el) => el.scrollWidth <= el.clientWidth || el.matches(".sr-only, input"))));
     }
-    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
     assert.equal(await search.inputValue(), "");
     assert.equal(await filters.count(), 0);
     assert.equal(await integration.count(), 0);
     await search.fill("PUMP");
-    await page.getByRole("button", { name: "My Devices", exact: true }).click();
+    await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     assert.equal(await search.inputValue(), "Radiator");
     assert.equal(await integration.inputValue(), "zha");
     assert.deepEqual(await page.evaluate(() => window.requests), initial);
@@ -568,7 +555,7 @@ test("My Devices combines local filters, keeps separate searches and recounts af
     await filters.getByRole("button", { name: "All 2" }).click();
     assert.deepEqual(await rows.allTextContents(), ["Bedroom radiator", "Kitchen radiator"]);
     await clear.click();
-    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
     assert.equal(await search.inputValue(), "PUMP");
   } finally {
     await browser.close();
@@ -1003,7 +990,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
         },
       };
     }, png);
-    await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "My Devices", exact: true }).waitFor();
     const home = page.locator(".entry.card");
     const hero = page.locator(".device-hero");
     const deviceLink = hero.getByRole("link", { name: "View in Home Assistant", exact: true });
@@ -1038,7 +1025,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     assert.equal(await page.getByRole("searchbox").inputValue(), "hall");
     await page.getByRole("searchbox").fill("");
     assert.deepEqual(await page.evaluate(() => window.imageRequests), ["/api/sonoff_device_hub/images/" + "a".repeat(32)]);
-    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
     const cards = page.getByRole("listitem").getByRole("button");
     const valveCard = cards.filter({ hasText: "TEST-VALVE" });
     const sensorCard = cards.filter({ hasText: "TEST-SENSOR" });
@@ -1092,7 +1079,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await page.keyboard.press("Tab");
     assert.equal(await cards.evaluate((button) => button.matches(":focus-visible")), true);
     await page.keyboard.press("Enter");
-    await page.getByRole("heading", { name: "TEST-VALVE / TEST-ALIAS" }).waitFor();
+    await page.getByRole("heading", { name: "TEST-VALVE / TEST-ALIAS", level: 1 }).waitFor();
     await page.getByText("No extensions available for this model.").waitFor();
     assert.match(await hero.innerText(), /SONOFF.*Zigbee2MQTT.*ZHA.*In home: 2/s);
     assert.equal(await deviceLink.count(), 0);
@@ -1175,7 +1162,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await search.fill("xxx");
 
     // Two instances share a model and image. HA must receive the selected registry ID.
-    await page.getByRole("button", { name: "My Devices", exact: true }).click();
+    await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     const beforeFiltering = await page.evaluate(() => window.imageRequests);
     await page.getByRole("button", { name: "Updates 3" }).click();
     // Filtering within this mounted panel must reuse the same decoded product image.
@@ -1212,7 +1199,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
       assert.equal(await integration.inputValue(), selected);
       await page.getByRole("button", { name: /^Updates /, pressed: true }).waitFor();
     }
-    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
     assert.equal(await search.inputValue(), "xxx");
   } finally {
     await browser.close();
@@ -1402,7 +1389,7 @@ test("Supported groups extensions in English and adapts to the space left by the
         },
       };
     });
-    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
     const product = page.getByRole("button", { name: /TEST-VALVE/ });
     await product.click();
     const groups = page.locator(".detail-groups");
@@ -1596,13 +1583,13 @@ test("device-first home opens a managed device detail without top-level extensio
         },
       };
     });
-    await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "My Devices", exact: true }).waitFor();
     await page.getByRole("button", { name: "All 1", pressed: true }).waitFor();
     await page.getByRole("button", { name: "Updates 1" }).waitFor();
-    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
     await page.getByText("1 product · 1 update available", { exact: true }).waitFor();
     await page.getByRole("button", { name: /TEST-PANEL.*Update available/ }).waitFor();
-    await page.getByRole("button", { name: "My Devices", exact: true }).click();
+    await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TEST-PANEL/ }).click();
     await page.getByRole("button", { name: "Back to My Devices", exact: true }).waitFor();
     await page.getByRole("heading", { name: /Recommended Automations.*Blueprint/ }).waitFor();
@@ -1780,7 +1767,7 @@ test("device-first home opens a managed device detail without top-level extensio
     await importButton.waitFor();
     assert.equal(await page.evaluate(() => window.blueprintFixture.approvals.length), 2);
     await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
-    await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "My Devices", exact: true }).waitFor();
   } finally {
     await browser.close();
   }
@@ -1986,7 +1973,7 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
       await page.getByRole("button", { name: "Use Local ZIP" }).click();
       await page.waitForFunction(() => window.packageSourceTest.mode === "package" && !window.packageSourceTest.saved.token);
-      await page.getByRole("button", { name: "My Devices", exact: true }).click();
+      await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
       await page.getByRole("button", { name: "More actions" }).click();
       await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
       await page.getByText(/upload a new ZIP in Catalog source/).waitFor();

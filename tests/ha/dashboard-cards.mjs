@@ -105,7 +105,7 @@ try {
       await page.locator('input[name="password"]').fill(pass);
       await page.locator('input[name="password"]').press("Enter");
       const panel = page.locator("sonoff-device-hub");
-      await panel.getByRole("button", { name: "Supported", exact: true }).click();
+      await panel.getByRole("button", { name: "Supported Devices", exact: true }).click();
       const search = panel.getByRole("searchbox");
       await search.fill("panel");
       await panel.getByRole("button", { name: /TEST-PANEL/ }).click();

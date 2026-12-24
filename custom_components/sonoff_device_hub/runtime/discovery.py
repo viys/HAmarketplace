@@ -61,7 +61,7 @@ def collect_devices(
     return devices, excluded
 
 
-def read_inventory(hass: HomeAssistant) -> tuple[list[LocalDevice], int]:
+def read_inventory(hass: HomeAssistant, *, sort_devices: bool = True) -> tuple[list[LocalDevice], int]:
     """Take a fresh metadata-only snapshot of enabled ZHA and MQTT ownership."""
     registry = dr.async_get(hass)
     devices: list[LocalDevice] = []
@@ -73,6 +73,8 @@ def read_inventory(hass: HomeAssistant) -> tuple[list[LocalDevice], int]:
         found, skipped = collect_devices(registry, [entry.entry_id for entry in entries], integration)
         devices.extend(found)
         excluded += skipped
+    if not sort_devices:
+        return devices, excluded
     return sorted(
         devices,
         key=lambda device: ((device.name or "").casefold(), (device.model_id or device.model or "").casefold(), device.id),
@@ -181,10 +183,14 @@ def build_view(
     updates: set[tuple[str, str]] | None = None,
     *,
     repository_name: str | None = None,
+    unique_matches: bool = False,
 ) -> DiscoveryView:
     """Build bounded DTOs and apply updates to compatible extension bindings."""
     del version
     source, excluded = inventory
+    if unique_matches:
+        # Notification eligibility depends only on match fields, not names or HA ids.
+        source = list({(d.integration, d.manufacturer, d.model, d.model_id): d for d in source}.values())
     data = catalog or {}
     catalog_devices, stem_devices, quirk_devices, rules = _index_catalog(data)
     cards = {item["id"]: item for item in data.get("dashboard", [])}

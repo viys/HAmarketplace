@@ -1,7 +1,7 @@
 /** English C1 UI labels. */
 
 const en = {
-  devices: "My Devices", supported: "Supported", blueprints: "Recommended Automations", title: "Sonoff Device Hub",
+  devices: "My Devices", supportedDevices: "Supported Devices", blueprints: "Recommended Automations", title: "Sonoff Device Hub",
   detailCards: "Dashboard Cards",
   viewInHomeAssistant: "View in Home Assistant",
   deviceUnavailable: "This device is no longer available in Home Assistant.",
@@ -9,7 +9,7 @@ const en = {
   noDeviceExtensions: "No extensions available for this device.",
   noModelExtensions: "No extensions available for this model.",
   detailIncomplete: "Some extension details could not be loaded.",
-  backToDevices: "Back to My Devices", backToSupported: "Back to Supported", breadcrumb: "Breadcrumb",
+  backToDevices: "Back to My Devices", backToSupported: "Back to Supported",
   supportedSummary: "products",
   supportedSingle: "product",
   deviceFilters: "Device filters", all: "All", updates: "Updates",
