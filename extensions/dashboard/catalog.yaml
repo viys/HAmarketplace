@@ -3,7 +3,7 @@ sonoff:
     title: SWV Watering Schedule
     author: SONOFF
     integrations: [zha]
-    version: 1.0.1
+    version: 1.0.4
   snzb-02ul-memo-card:
     title: SNZB02UL E-ink Memo
     author: SONOFF
