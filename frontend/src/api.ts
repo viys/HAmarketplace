@@ -11,6 +11,9 @@ export interface HomeAssistant {
   language?: string;
   locale?: { language?: string };
   devices?: Record<string, unknown>;
+  dockedSidebar?: string;
+  kioskMode?: boolean;
+  auth?: { external?: { config?: { hasSidebar?: boolean } } };
   connection: Connection;
   callWS<T>(message: { type: string } & Record<string, unknown>): Promise<T>;
   fetchWithAuth(path: string, init?: RequestInit): Promise<Response>;

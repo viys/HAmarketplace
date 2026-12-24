@@ -114,7 +114,7 @@ try {
       await panel.getByRole("button", { name: "More actions" }).click();
       await panel.getByRole("menuitem", { name: "Refresh catalog" }).click();
       await panel.getByRole("button", { name: "Update", exact: true }).waitFor();
-      await panel.getByRole("button", { name: "← Supported" }).click();
+      await panel.getByRole("button", { name: "Back to Supported" }).click();
       assert.equal(await search.inputValue(), "panel");
       assert.equal(await panel.locator(".supported-tools .summary").innerText(), "1 product · 1 update available");
     } finally {

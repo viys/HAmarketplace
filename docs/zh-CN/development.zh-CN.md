@@ -58,7 +58,7 @@ ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编�
 
 远程和粘贴的目录使用可选字符串 `devices[].image` 指向公网 HTTPS PNG。正式环境在目录旁发布 `devices/images/<name>.png`。预览使用 `master` 分支 `extensions/devices/images/` 下的原始文件，本地生成采用指定的 ref。Local ZIP 使用精确的包内路径 `devices/images/<name>.png`，离线私有读取。每张被引用的图片只打包一次，保持压缩包 32 MiB、解压后 128 MiB 的限制。参见[图片维护规则](CONTRIBUTING.zh-CN.md#可选产品图片)。
 
-我的设备列表、Supported 网格、设备详情页和型号详情页共用管理员接口 `/api/sonoff_device_hub/images/{image_id}` 请求图片。Hub 按目录来源和 URL 将校验后的 PNG 存入 `.storage/sonoff_device_hub.images/`。同时最多下载三张，10 秒超时，失败后等待五分钟再按需重试。达到 50 MiB 时优先清理不再引用的图片。换图必须使用新 URL，扩展版本和设备关联保持不变。旧版 Hub 会拒绝未知字段，线上目录启用图片前需先部署支持图片的 Hub。
+我的设备列表、Supported 网格、设备详情页和型号详情页共用管理员接口 `/api/sonoff_device_hub/images/{image_id}` 请求图片。Hub 按目录来源和 URL 将校验后的 PNG 存入 `.storage/sonoff_device_hub.images/`。同时最多下载三张，10 秒超时，失败后等待五分钟再按需重试。达到 50 MiB 时优先清理不再引用的图片。面板在内存中保留已解码的图片，离开 Hub 后仍然有效，直到浏览器页面重新加载；目录不再引用某张图片时会释放它。换图必须使用新 URL，扩展版本和设备关联保持不变。旧版 Hub 会拒绝未知字段，线上目录启用图片前需先部署支持图片的 Hub。
 
 ## 运行测试
 

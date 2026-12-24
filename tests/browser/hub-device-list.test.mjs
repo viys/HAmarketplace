@@ -15,6 +15,210 @@ function launchBrowser() {
   });
 }
 
+test("The app bar opens the HA sidebar only when HA hides it", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+    // HA themes always define the background that the app bar shadow uses.
+    await page.setContent(`<body style="margin:0;--primary-background-color:#fafafa">
+      <sonoff-device-hub></sonoff-device-hub></body>`);
+    await page.addScriptTag({ path: panelPath, type: "module" });
+    // The button must work even while Hub data is still loading.
+    const show = (narrow, extra = {}) => page.evaluate(async ([narrow, extra]) => {
+      const panel = document.querySelector("sonoff-device-hub");
+      window.hassBase ??= { connection: Object.assign(new EventTarget(), { connected: true }),
+        callWS: () => new Promise(() => {}) };
+      Object.assign(panel, { narrow, hass: { ...window.hassBase, dockedSidebar: "docked", ...extra } });
+      await panel.updateComplete;
+    }, [narrow, extra]);
+    const toggle = page.getByRole("button", { name: "Sidebar toggle" });
+
+    await show(false);
+    assert.equal(await toggle.count(), 0);
+    await show(false, { dockedSidebar: "always_hidden" });
+    assert.equal(await toggle.count(), 1);
+    await show(true, { kioskMode: true });
+    assert.equal(await toggle.count(), 0);
+    await show(true, { auth: { external: { config: { hasSidebar: true } } } });
+    assert.equal(await toggle.count(), 0);
+
+    await show(true);
+    await page.evaluate(() => {
+      window.toggled = 0;
+      document.addEventListener("hass-toggle-menu", () => { window.toggled += 1; });
+    });
+    await toggle.click();
+    assert.equal(await page.evaluate(() => window.toggled), 1);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+
+    // Only the content below the app bar scrolls, so the scrollbar starts under it.
+    await page.setViewportSize({ width: 320, height: 80 });
+    assert.deepEqual(await page.evaluate(() => {
+      const root = document.querySelector("sonoff-device-hub").shadowRoot;
+      const content = root.querySelector(".content");
+      return {
+        below: content.getBoundingClientRect().top === root.querySelector("header").getBoundingClientRect().bottom,
+        contentScrolls: content.scrollHeight > content.clientHeight,
+        pageScrolls: document.documentElement.scrollHeight > window.innerHeight,
+      };
+    }), { below: true, contentScrolls: true, pageScrolls: false });
+
+    // The bar casts a shadow only while content is scrolled under it.
+    const bar = page.locator("header");
+    const scrollTo = (top) => page.locator(".content").evaluate((el, value) => { el.scrollTop = value; }, top);
+    assert.equal(await page.locator("header.scrolled").count(), 0);
+    const flat = await bar.evaluate((el) => getComputedStyle(el).boxShadow);
+    await scrollTo(10);
+    await page.locator("header.scrolled").waitFor();
+    assert.notEqual(await bar.evaluate((el) => {
+      el.getAnimations().forEach((animation) => animation.finish());
+      return getComputedStyle(el).boxShadow;
+    }), flat);
+    await scrollTo(0);
+    await page.locator("header:not(.scrolled)").waitFor();
+  } finally {
+    await browser.close();
+  }
+});
+
+test("More actions closes on an outside press or Escape", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    // The aside stands in for the HA sidebar and stops its own events.
+    await page.setContent("<aside>Sidebar</aside><sonoff-device-hub></sonoff-device-hub>");
+    await page.addScriptTag({ path: panelPath, type: "module" });
+    await page.evaluate(() => {
+      document.querySelector("aside").addEventListener("pointerdown", (event) => event.stopPropagation());
+      document.querySelector("sonoff-device-hub").hass = {
+        connection: Object.assign(new EventTarget(), { connected: true }),
+        callWS: async ({ type }) => {
+          switch (type.split("/")[1]) {
+            case "get_status": return { api_version: 1, app_version: "0.1.0", readiness: "ready",
+              capabilities: ["status", "catalog", "discovery", "diagnostics"] };
+            case "get_catalog_status": return { revision: 1, freshness: "fresh", outcome: "updated",
+              last_checked_at: null, generated_at: null, safe_error: null };
+            case "compare_extension_updates": return { compared: true };
+            default: return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+          }
+        },
+      };
+    });
+    const toggle = page.getByRole("button", { name: "More actions" });
+    const menu = page.getByRole("menu");
+
+    await toggle.click();
+    await menu.waitFor();
+    await page.getByText("Sidebar").click();
+    await menu.waitFor({ state: "detached" });
+
+    // The same press still reaches the control under the pointer.
+    await toggle.click();
+    await menu.waitFor();
+    await page.getByRole("button", { name: "Supported", exact: true }).click();
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("button", { name: "Supported", exact: true }).getAttribute("aria-pressed"), "true");
+
+    await toggle.click();
+    await menu.waitFor();
+    await page.getByRole("menuitem", { name: "Catalog source" }).focus();
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await toggle.evaluate((button) => button.matches(":focus")), true);
+
+    // The button itself still opens and closes the menu.
+    await toggle.click();
+    await menu.waitFor();
+    await toggle.click();
+    await menu.waitFor({ state: "detached" });
+
+    // A menu that was open when the connection dropped stays closed afterwards.
+    await toggle.click();
+    await menu.waitFor();
+    await page.evaluate(() => {
+      const { connection } = document.querySelector("sonoff-device-hub").hass;
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+    });
+    await toggle.waitFor({ state: "detached" });
+    await page.evaluate(() => {
+      const { connection } = document.querySelector("sonoff-device-hub").hass;
+      connection.connected = true;
+      connection.dispatchEvent(new Event("ready"));
+    });
+    await toggle.waitFor();
+    assert.equal(await menu.count(), 0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("App bar tabs stay on every page and the path leads back to its list", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 260 } });
+    await loadDiscoveryPanel(page);
+    const devices = page.getByRole("button", { name: "My Devices", exact: true });
+    const supported = page.getByRole("button", { name: "Supported", exact: true });
+    const path = page.getByRole("navigation", { name: "Breadcrumb" });
+    const content = page.locator(".content");
+    const entry = page.getByRole("button", { name: /Bedroom/ });
+    // An error message would take a row above the path.
+    await page.evaluate(() => { window.discovery.failCard = false; });
+
+    // A detail starts at its top, even when the list was scrolled.
+    await entry.waitFor();
+    assert.equal(await path.count(), 0);
+    await content.evaluate((el) => { el.scrollTop = 60; });
+    await entry.evaluate((button) => button.click());
+    await path.getByText(/Bedroom/).waitFor();
+    assert.equal(await content.evaluate((el) => el.scrollTop), 0);
+    assert.equal(await devices.getAttribute("aria-pressed"), "true");
+    const pathTop = (await path.boundingBox()).y;
+    await path.getByRole("button", { name: "Back to My Devices" }).click();
+    await entry.waitFor();
+
+    // A tab leaves the detail for its own list.
+    await entry.click();
+    await path.waitFor();
+    await supported.click();
+    await page.getByRole("searchbox", { name: /model/i }).waitFor();
+    assert.equal(await path.count(), 0);
+    assert.equal(await supported.getAttribute("aria-pressed"), "true");
+
+    // Settings pages belong to My Devices, wherever the menu was opened.
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Manage installed cards" }).click();
+    await path.getByText("Manage installed cards").waitFor();
+    assert.equal(await devices.getAttribute("aria-pressed"), "true");
+    // The path keeps its place when moving between pages.
+    assert.equal((await path.boundingBox()).y, pathTop);
+
+    // Tabs follow the title when they fit, and otherwise fill a second row.
+    const layout = () => page.evaluate(() => {
+      const root = document.querySelector("sonoff-device-hub").shadowRoot;
+      const box = (selector) => root.querySelector(selector).getBoundingClientRect();
+      const [title, tabs, bar] = [box("h1"), box(".segmented"), box("header")];
+      return { beside: tabs.top < title.top && tabs.left - title.right === 32, full: tabs.width === bar.width,
+        fits: root.querySelector("header").scrollWidth <= bar.width };
+    });
+    assert.deepEqual(await layout(), { beside: true, full: false, fits: true });
+    for (const width of [320, 700]) {
+      await page.setViewportSize({ width, height: 600 });
+      assert.deepEqual(await layout(), { beside: false, full: true, fits: true }, "Tabs at " + width);
+    }
+
+    // The current tab stays readable when a theme paints the bar in the accent color.
+    await page.evaluate(() => {
+      for (const [name, value] of [["--primary-color", "#03a9f4"], ["--app-header-background-color", "var(--primary-color)"],
+        ["--app-header-text-color", "#ffffff"]]) document.body.style.setProperty(name, value);
+    });
+    assert.equal(await devices.evaluate((tab) => getComputedStyle(tab).color), "rgb(255, 255, 255)");
+  } finally {
+    await browser.close();
+  }
+});
+
 test("catalog menu switches between URL and pasted JSON, and explains a local refresh", async () => {
   const browser = await launchBrowser();
   try {
@@ -56,7 +260,7 @@ test("catalog menu switches between URL and pasted JSON, and explains a local re
       await page.getByRole("menuitem", { name: "Catalog source" }).click();
     };
     await open();
-    await page.getByRole("button", { name: "My Devices" }).click();
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
     await page.getByLabel("Search devices…").waitFor();
     await open();
     await page.getByRole("radio", { name: "Custom URL" }).check();
@@ -182,8 +386,8 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
         capabilities: ["status", "catalog", "discovery", "diagnostics"],
       });
     });
-    await page.getByText("v0.1.0", { exact: true }).waitFor();
     await page.getByText("Catalog up to date", { exact: true }).waitFor();
+    assert.equal(await page.getByText("0.1.0").count(), 0);
     await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
     await page.getByText("No eligible SONOFF devices found.", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Blueprints", exact: true }).count(), 0);
@@ -257,8 +461,7 @@ test("startup not_ready keeps loading until the entry can answer", async () => {
     });
     await page.getByText("Loading Device Hub…").waitFor();
     assert.equal(await page.getByRole("button", { name: "Retry" }).count(), 0);
-    await page.getByText("v0.4.1", { exact: true }).waitFor({ timeout: 5000 });
-    await page.getByText("Catalog up to date", { exact: true }).waitFor();
+    await page.getByText("Catalog up to date", { exact: true }).waitFor({ timeout: 5000 });
   } finally {
     await browser.close();
   }
@@ -509,7 +712,7 @@ test("A late blueprint retry cannot change another device using the same bluepri
     await page.evaluate(() => { window.discovery.pauseStatus = true; });
     await retry.click();
     await page.getByText("Checking status…").waitFor();
-    await page.getByRole("button", { name: "← My Devices" }).click();
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
     await page.evaluate(() => { window.discovery.pauseStatus = false; });
     await page.getByRole("button", { name: /Hall/ }).click();
     await retry.waitFor();
@@ -556,12 +759,12 @@ test("New follows the half-visible badge boundary and waits for every submitted 
     await loadDiscoveryPanel(page);
     const panel = page.locator("sonoff-device-hub");
     const entry = page.getByRole("button", { name: /Bedroom/ });
-    const back = page.getByRole("button", { name: "← My Devices" });
+    const back = page.getByRole("button", { name: "Back to My Devices" });
     const badges = panel.locator(".new-badge");
     await panel.evaluate(host => {
       Object.assign(window.discovery, { delay: false, failCard: false, holdFirst: true });
       // Simulate a clipped HA panel inside the browser viewport.
-      Object.assign(host.style, { height: "380px", minHeight: "0", overflow: "auto" });
+      Object.assign(host.style, { height: "424px", minHeight: "0", overflow: "auto" });
     });
     await entry.click();
     await page.waitForFunction(() => window.discovery.received.length > 0);
@@ -632,7 +835,7 @@ test("New defers hidden details and stops acknowledging a rejected snapshot", as
     await page.setViewportSize({ width: 1200, height: 900 });
     await waitForIntersections(page);
     assert.equal(await page.evaluate(() => window.discovery.received.length), 1);
-    await page.getByRole("button", { name: "← My Devices" }).click();
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
     await page.waitForFunction(() => window.discovery.listReads === 2);
     assert.match(await entry.innerText(), /3 new/);
     await page.evaluate(() => { window.discovery.stale = false; });
@@ -685,7 +888,7 @@ test("New counts devices, acknowledges only rendered extensions and leaves updat
     const filter = page.getByRole("button", { name: "New 1" });
     const source = page.getByRole("combobox", { name: "Integration" });
     const entry = page.getByRole("button", { name: /Bedroom/ });
-    const back = page.getByRole("button", { name: "← My Devices" });
+    const back = page.getByRole("button", { name: "Back to My Devices" });
     await filter.click();
     assert.match(await entry.innerText(), /3 new.*Update available/s);
     await source.selectOption("mqtt");
@@ -824,14 +1027,14 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     });
     await hero.getByText("This device is no longer available in Home Assistant.").waitFor();
     assert.equal(await deviceLink.count(), 0);
-    await page.getByRole("button", { name: "← My Devices" }).click();
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
     await page.getByRole("searchbox").fill("hall");
     await home.locator("img").click();
     await hero.getByRole("heading", { name: "Hall radiator" }).waitFor();
     assert.equal(await hero.locator(".supported-integrations").innerText(), "Zigbee2MQTT");
     assert.equal(await deviceLink.getAttribute("href"), "/config/devices/device/b");
     assert.equal(await hero.locator("img").getAttribute("src"), picture);
-    await page.getByRole("button", { name: "← My Devices" }).click();
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
     assert.equal(await page.getByRole("searchbox").inputValue(), "hall");
     await page.getByRole("searchbox").fill("");
     assert.deepEqual(await page.evaluate(() => window.imageRequests), ["/api/sonoff_device_hub/images/" + "a".repeat(32)]);
@@ -894,7 +1097,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     assert.match(await hero.innerText(), /SONOFF.*Zigbee2MQTT.*ZHA.*In home: 2/s);
     assert.equal(await deviceLink.count(), 0);
     assert.equal(await hero.locator("img").getAttribute("src"), picture);
-    await page.getByRole("button", { name: "← Supported" }).click();
+    await page.getByRole("button", { name: "Back to Supported" }).click();
     assert.equal(await search.inputValue(), "valve");
     assert.equal(await cards.count(), 1);
     assert.equal(await cards.locator("img").getAttribute("src"), picture);
@@ -909,7 +1112,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
       assert.equal(await hero.locator(".supported-owned").count(), 0);
       assert.equal(await deviceLink.count(), 0);
       assert.ok(await hero.evaluate((card) => card.scrollWidth <= card.clientWidth));
-      await page.getByRole("button", { name: "← Supported" }).click();
+      await page.getByRole("button", { name: "Back to Supported" }).click();
       assert.equal(await search.inputValue(), term);
     }
 
@@ -939,7 +1142,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await page.evaluate(() => Object.assign(window.modelFixture, { hold: true, outcome: "updated" }));
     await refresh();
     await page.waitForFunction(() => window.modelFixture.finish);
-    await page.getByRole("button", { name: "← Supported" }).click();
+    await page.getByRole("button", { name: "Back to Supported" }).click();
     await page.evaluate(() => {
       window.modelFixture.hold = false;
       window.modelFixture.finish();
@@ -1000,7 +1203,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
       }, id === "b");
       if (id === "a") {
         await hero.getByRole("heading", { name: "Bedroom radiator" }).waitFor();
-        await page.getByRole("button", { name: "← My Devices" }).click();
+        await page.getByRole("button", { name: "Back to My Devices" }).click();
       } else {
         await page.getByText("This device is no longer available in Home Assistant.").waitFor();
         assert.equal(await deviceLink.count(), 0);
@@ -1011,6 +1214,125 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     }
     await page.getByRole("button", { name: "Supported", exact: true }).click();
     assert.equal(await search.inputValue(), "xxx");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Artwork survives leaving the panel and is released only when the catalog retires it", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.route("http://127.0.0.1:18123/**", (route) => route.fulfill({
+      contentType: "text/html", body: "<sonoff-device-hub></sonoff-device-hub>",
+    }));
+    await page.goto("http://127.0.0.1:18123/sonoff-device-hub");
+    await page.addScriptTag({ path: panelPath, type: "module" });
+    const png = readFileSync(new URL("../fixtures/device.png", import.meta.url), "base64");
+    await page.evaluate((picture) => {
+      const state = { image: "a".repeat(32), requests: [], held: [], hold: false, fail: false };
+      window.artwork = state;
+      const hass = {
+        connection: Object.assign(new EventTarget(), { connected: true }),
+        fetchWithAuth: async (path) => {
+          state.requests.push(path.split("/").pop()[0]);
+          if (state.hold) await new Promise((resolve) => state.held.push(resolve));
+          if (state.fail) return new Response(null, { status: 404 });
+          return new Response(Uint8Array.from(atob(picture), (c) => c.charCodeAt(0)),
+            { headers: { "Content-Type": "image/png" } });
+        },
+        callWS: async ({ type }) => {
+          const page = (items) => ({ items, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 });
+          switch (type.split("/")[1]) {
+            case "get_status": return { api_version: 1, app_version: "0.4.8", readiness: "ready",
+              capabilities: ["status", "catalog", "discovery", "diagnostics"] };
+            case "get_catalog_status":
+            case "refresh_catalog": return { revision: 1, freshness: "fresh", outcome: "updated",
+              last_checked_at: null, generated_at: null, safe_error: null };
+            case "compare_extension_updates": return { compared: true };
+            case "list_devices": return page([{ id: "a", name: "Test valve", integration: "zha", model: "TEST-VALVE",
+              state: "compatible", reasons: ["supported"], compatible_count: 1, update_available: false }]);
+            case "list_supported_devices": return page([{ id: "test-valve", manufacturer: "SONOFF",
+              model: ["TEST-VALVE"], integrations: ["zha"], blueprint_count: 1, quirk_count: 0, card_count: 0,
+              extension_count: 1, matched_count: 1, matched_device_ids: ["a"], update_available: false,
+              image_id: state.image }]);
+            default: return page([]);
+          }
+        },
+      };
+      state.hass = hass;
+      // HA can build a new panel for every visit on the same connection.
+      state.leave = () => document.querySelector("sonoff-device-hub").remove();
+      state.enter = () => {
+        const panel = document.createElement("sonoff-device-hub");
+        panel.hass = hass;
+        document.body.append(panel);
+      };
+      document.querySelector("sonoff-device-hub").hass = hass;
+    }, png);
+    const entry = page.locator(".entry.card");
+    const image = entry.locator("img");
+    const requests = () => page.evaluate(() => window.artwork.requests.join(""));
+    const refresh = async () => {
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
+    };
+    const readable = (url) => page.evaluate((src) => fetch(src).then(() => true, () => false), url);
+    await image.waitFor();
+    const first = await image.getAttribute("src");
+
+    // The first list drawn by a new panel already has the picture. No placeholder and no request.
+    await page.evaluate(() => { window.artwork.leave(); window.artwork.enter(); });
+    await entry.waitFor();
+    assert.equal(await entry.locator("svg").count(), 0);
+    assert.equal(await image.getAttribute("src"), first);
+    // A reconnect keeps the same picture.
+    await page.evaluate(() => {
+      const { connection } = window.artwork.hass;
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+    });
+    await entry.waitFor({ state: "detached" });
+    await page.evaluate(() => {
+      const { connection } = window.artwork.hass;
+      connection.connected = true;
+      connection.dispatchEvent(new Event("ready"));
+    });
+    await entry.waitFor();
+    assert.equal(await image.getAttribute("src"), first);
+    assert.equal(await requests(), "a");
+
+    // A changed catalog releases the old picture and loads the new one.
+    await page.evaluate(() => { window.artwork.image = "b".repeat(32); });
+    await refresh();
+    await page.waitForFunction((old) => {
+      const src = document.querySelector("sonoff-device-hub").shadowRoot.querySelector(".entry.card img")?.src;
+      return src && src !== old;
+    }, first);
+    assert.equal(await requests(), "ab");
+    assert.equal(await readable(first), false);
+    assert.equal(await readable(await image.getAttribute("src")), true);
+
+    // Leaving during a download must not block the next panel, whichever request finishes first.
+    await page.evaluate(() => Object.assign(window.artwork, { image: "c".repeat(32), hold: true }));
+    await refresh();
+    await page.waitForFunction(() => window.artwork.held.length === 1);
+    await page.evaluate(() => { window.artwork.leave(); window.artwork.enter(); });
+    await page.waitForFunction(() => window.artwork.held.length === 2);
+    assert.equal(await entry.locator("svg").count(), 1);
+    await page.evaluate(() => { window.artwork.hold = false; window.artwork.held.forEach((resolve) => resolve()); });
+    await image.waitFor();
+    assert.equal(await requests(), "abcc");
+    assert.equal(await readable(await image.getAttribute("src")), true);
+
+    // A failed picture is not kept. The next visit asks for it again.
+    await page.evaluate(() => Object.assign(window.artwork, { image: "d".repeat(32), fail: true }));
+    await refresh();
+    await page.waitForFunction(() => window.artwork.requests.length === 5);
+    await entry.locator("svg").waitFor();
+    await page.evaluate(() => { window.artwork.fail = false; window.artwork.leave(); window.artwork.enter(); });
+    await image.waitFor();
+    assert.equal(await requests(), "abccdd");
   } finally {
     await browser.close();
   }
@@ -1123,10 +1445,10 @@ test("Supported groups extensions in English and adapts to the space left by the
       assert.equal(page.url(), "http://127.0.0.1:18123" + expected);
       await page.goBack();
       await page.evaluate(() => window.dispatchEvent(new CustomEvent("location-changed")));
-      await page.getByRole("button", { name: "← Supported" }).waitFor();
+      await page.getByRole("button", { name: "Back to Supported" }).waitFor();
       await open.last().waitFor();
     }
-    await page.getByRole("button", { name: "← Supported" }).click();
+    await page.getByRole("button", { name: "Back to Supported" }).click();
     await page.evaluate(() => { window.failCards = true; });
     await product.click();
     await page.getByText("Some extension details could not be loaded.").waitFor();
@@ -1271,7 +1593,7 @@ test("device-first home opens a managed device detail without top-level extensio
     await page.getByRole("button", { name: /TEST-PANEL.*Update available/ }).waitFor();
     await page.getByRole("button", { name: "My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TEST-PANEL/ }).click();
-    await page.getByRole("button", { name: "← My Devices", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Back to My Devices", exact: true }).waitFor();
     await page.getByRole("heading", { name: /Recommended Automations.*Blueprint/ }).waitFor();
     assert.deepEqual(await page.locator(".detail-groups section").evaluateAll(
       (groups) => groups.map((group) => group.getAttribute("aria-label"))),
@@ -1370,7 +1692,7 @@ test("device-first home opens a managed device detail without top-level extensio
       assert.equal((await page.locator(".catalog-foot").innerText()).includes("could not be refreshed"), outcome === "error");
       assert.equal(await restart.count(), 1);
     }
-    await page.getByRole("button", { name: "← My Devices", exact: true }).click();
+    await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TEST-PANEL/ }).click();
     const install = page.getByRole("button", { name: "Install", exact: true });
     await install.waitFor();
@@ -1407,7 +1729,7 @@ test("device-first home opens a managed device detail without top-level extensio
       fixture.quirkPlanVersion = "1.0.1";
       fixture.quirk.state = "idle";
     });
-    await page.getByRole("button", { name: "← My Devices", exact: true }).click();
+    await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TEST-PANEL/ }).click();
     const update = page.getByRole("button", { name: "Update", exact: true });
     await page.locator(".detail-groups .update").filter({ hasText: "Update available" }).waitFor();
@@ -1425,7 +1747,7 @@ test("device-first home opens a managed device detail without top-level extensio
       { type: "sonoff_device_hub/prepare_quirk", action: "update", device_id: "dev-1" },
       { type: "sonoff_device_hub/approve_quirk", plan_id: "b".repeat(32), device_id: "dev-1" },
     ]);
-    await page.getByRole("button", { name: "← My Devices", exact: true }).click();
+    await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     await page.evaluate(() => {
       window.blueprintFixture.quirk.installed_version = null;
       window.blueprintFixture.quirkError = "quirks_restart_required";
@@ -1446,7 +1768,7 @@ test("device-first home opens a managed device detail without top-level extensio
     await page.getByRole("button", { name: "Retry" }).click();
     await importButton.waitFor();
     assert.equal(await page.evaluate(() => window.blueprintFixture.approvals.length), 2);
-    await page.getByRole("button", { name: "← My Devices", exact: true }).click();
+    await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     await page.getByRole("button", { name: "My Devices", exact: true }).waitFor();
   } finally {
     await browser.close();
@@ -1515,7 +1837,7 @@ test("Dashboard card lifecycle stays on the device and handles external, failed 
     assert.equal(await page.getByText("v1.0.0", { exact: true }).count(), 0);
     assert.equal(await page.getByText("1.0.0", { exact: true }).count(), 1);
     assert.equal(await page.getByRole("button", { name: "Install", exact: true }).count(), 0);
-    await page.getByRole("button", { name: "← My Devices" }).click();
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
     await page.evaluate(() => { window.dashboardFixture.card = "available"; });
     await page.getByRole("button", { name: /Bedroom valve/ }).click();
     await page.getByRole("button", { name: "Install", exact: true }).click();
@@ -1645,7 +1967,7 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.getByRole("group", { name: "Catalog source" }).waitFor();
       await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
-      assert.equal(await page.getByRole("button", { name: "My Devices", exact: true }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: "Back to My Devices" }).count(), 1);
       await page.getByRole("radio", { name: "Official" }).check();
       await page.getByRole("button", { name: "Use Official" }).click();
       await page.waitForFunction(() => window.packageSourceTest.mode === "official");
@@ -1653,7 +1975,7 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
       await page.getByRole("button", { name: "Use Local ZIP" }).click();
       await page.waitForFunction(() => window.packageSourceTest.mode === "package" && !window.packageSourceTest.saved.token);
-      await page.getByRole("button", { name: /My Devices/ }).click();
+      await page.getByRole("button", { name: "My Devices", exact: true }).click();
       await page.getByRole("button", { name: "More actions" }).click();
       await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
       await page.getByText(/upload a new ZIP in Catalog source/).waitFor();

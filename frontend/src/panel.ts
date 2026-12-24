@@ -31,6 +31,9 @@ const detailReturns = new WeakMap<Connection, {
   deviceId?: string; modelId?: string; deviceFilters: DeviceFilters; supportedQuery: string;
 }>();
 
+// Keep decoded artwork for the same session, so a recreated panel can draw it at once.
+const sessionImages = new WeakMap<Connection, Map<string, string>>();
+
 function hubRouteShown(): boolean {
   return window.location.pathname.split("/").includes(HUB_ROUTE);
 }
@@ -42,10 +45,10 @@ function entryStillStarting(error: unknown): boolean {
 
 class DeviceHubPanel extends LitElement {
   static properties = {
-    hass: { attribute: false },
+    hass: { attribute: false }, narrow: { attribute: false }, scrolled: { state: true },
     show: { state: true }, page: { state: true }, homeSegment: { state: true },
     deviceFilters: { state: true }, supportedQuery: { state: true },
-    hub: { state: true }, catalog: { state: true },
+    catalog: { state: true },
     devices: { state: true }, supportedDevices: { state: true }, blueprints: { state: true },
     device: { state: true }, catalogDevice: { state: true }, catalogDetail: { state: true },
     deviceMatches: { state: true },
@@ -82,11 +85,26 @@ class DeviceHubPanel extends LitElement {
       --hub-ink: var(--primary-text-color, #213040);
       --hub-secondary: var(--secondary-text-color, #5c6b79);
       --hub-accent: var(--primary-color, #1975a1);
-      display: block;
-      min-height: 100%;
+      --hub-insets: calc(var(--safe-area-inset-top, 0px) + var(--safe-area-inset-bottom, 0px));
+      display: flex;
+      flex-direction: column;
+      /* Fit the app bar to the room left by the HA sidebar. */
+      container: hub / inline-size;
+      /* Fill the screen inside HA's safe-area padding, so only .content scrolls. */
+      height: calc(100vh - var(--hub-insets));
+      height: calc(100dvh - var(--hub-insets));
       color: var(--hub-ink);
       background: var(--primary-background-color);
       line-height: 1.5;
+    }
+
+    /* Scroll below the app bar with the same thin scrollbar as HA pages. */
+    .content {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb-color, var(--hub-edge)) transparent;
     }
 
     main {
@@ -94,23 +112,39 @@ class DeviceHubPanel extends LitElement {
       width: 100%;
       max-width: min(56rem, 100%);
       margin-inline: auto;
-      padding: clamp(0.85rem, 2vw, 2rem) clamp(0.85rem, 3vw, 2.5rem);
+      /* The notice row below the app bar already reserves the top space. */
+      padding: 0 clamp(0.85rem, 3vw, 2.5rem) clamp(0.85rem, 2vw, 2rem);
     }
     h1, h2, h3, p { margin: 0; }
-    h1 { font-size: clamp(1.35rem, 2.2vw + 0.85rem, 2rem); line-height: 1.2; font-weight: 620; }
+    h1 { font-size: var(--ha-font-size-xl, 20px); line-height: 1.2; font-weight: var(--ha-font-weight-normal, 400); }
     h2 { font-size: clamp(1.05rem, 0.4vw + 1rem, 1.25rem); font-weight: 600; }
     h3 { font-size: clamp(1.1rem, 0.35vw + 1.05rem, 1.25rem); font-weight: 600; margin: 1.35rem 0 0.55rem; }
-    header, .actions { display: flex; flex-wrap: wrap; gap: 0.55rem 1rem; }
-    header { align-items: flex-start; justify-content: space-between; }
-    .brand-text {
+    /* Follow the HA app bar, including themes that color it. */
+    header {
+      box-sizing: border-box;
+      --hub-bar: var(--app-header-background-color, var(--hub-surface));
+      flex: none;
+      position: relative;
+      /* HA pads the panel for the status bar. Paint that strip like the bar. */
+      --hub-strip: 0 calc(-1 * var(--safe-area-inset-top, 0px)) var(--hub-bar);
+      box-shadow: var(--hub-strip);
+      transition: box-shadow 180ms ease;
+      z-index: 4;
       display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      gap: 0.2rem 0.65rem;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: var(--header-height, 56px);
+      padding-inline: 24px 12px;
+      color: var(--app-header-text-color, var(--hub-ink));
+      background: var(--hub-bar);
+      border-bottom: var(--app-header-border-bottom, 1px solid var(--hub-edge));
     }
+    header.scrolled { box-shadow: var(--hub-strip), var(--ha-box-shadow-s, 0 2px 4px #0003); }
+    header:has(.sidebar-toggle) { padding-inline-start: 4px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.55rem 1rem; }
+    header h1 { flex: 0 1 auto; min-width: 0; }
     .actions { align-items: center; }
-    .version, .muted, .summary { color: var(--hub-secondary); }
-    .version { font-size: 0.95rem; font-weight: 500; }
+    .muted, .summary { color: var(--hub-secondary); }
     .summary { margin-top: 0.35rem; font-size: 0.95rem; }
     .sr-only {
       position: absolute;
@@ -123,21 +157,20 @@ class DeviceHubPanel extends LitElement {
       white-space: nowrap;
       border: 0;
     }
-    .menu { position: relative; }
-    .menu-toggle {
-      min-width: 2.75rem;
-      min-height: 2.75rem;
+    .menu { position: relative; margin-inline-start: auto; }
+    .menu-toggle, .sidebar-toggle {
+      flex: none;
+      width: 48px;
+      height: 48px;
       padding: 0;
       display: grid;
       place-items: center;
       border: 0;
+      border-radius: 50%;
       background: transparent;
-      font-size: 1.35rem;
-      line-height: 1;
-      letter-spacing: 0.05em;
-      color: var(--hub-secondary);
     }
-    .menu-toggle:hover:not(:disabled) { color: var(--hub-ink); border-color: transparent; }
+    :is(.menu-toggle, .sidebar-toggle) svg { width: 24px; height: 24px; }
+    :is(.menu-toggle, .sidebar-toggle):hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
     .menu-panel {
       position: absolute;
       inset-inline-end: 0;
@@ -147,6 +180,7 @@ class DeviceHubPanel extends LitElement {
       padding: 0.35rem;
       border: 1px solid var(--hub-edge);
       border-radius: 0.55rem;
+      color: var(--hub-ink);
       background: var(--hub-surface);
       box-shadow: 0 0.35rem 1rem #0002;
       display: grid;
@@ -308,7 +342,7 @@ class DeviceHubPanel extends LitElement {
       gap: 0.65rem;
       flex-wrap: wrap;
     }
-    .device-tools { justify-content: space-between; margin-block: 0.85rem 1rem; }
+    .device-tools { justify-content: space-between; margin-block: 0 1rem; }
     .device-fields { flex: 1 1 21rem; max-width: 28rem; }
     .device-fields .search { flex: 1 1 10rem; min-width: 0; margin: 0; }
     .integration-select { position: relative; max-width: 100%; }
@@ -484,7 +518,7 @@ class DeviceHubPanel extends LitElement {
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 0.75rem;
-      margin-block: 0.85rem 1rem;
+      margin-block: 0 1rem;
     }
     .supported-tools .summary, .supported-tools .search { margin: 0; }
     .supported-tools .search { width: min(100%, 20rem); }
@@ -589,29 +623,74 @@ class DeviceHubPanel extends LitElement {
     @container (max-width: 18rem) {
       .supported-grid { grid-template-columns: minmax(0, 1fr); }
     }
+    /* Tabs follow the title and fill the height of the app bar. */
     .segmented {
-      display: inline-flex;
-      gap: 1.25rem;
-      margin-block: 0.85rem 0.35rem;
-      border: 0;
-      background: transparent;
+      display: flex;
+      align-self: stretch;
+      margin-inline-start: 24px;
     }
     .segmented button {
-      min-height: 2.5rem;
-      padding: 0.15rem 0;
+      min-height: 0;
+      padding: 2px 20px 0;
       border: 0;
       border-radius: 0;
       border-bottom: 2px solid transparent;
       background: transparent;
-      color: var(--hub-secondary);
-      font-size: clamp(1.05rem, 0.3vw + 1rem, 1.15rem);
-      font-weight: 550;
+      color: color-mix(in srgb, currentColor 70%, transparent);
+      font-size: 14px;
+      font-weight: 500;
+      text-align: center;
+      white-space: nowrap;
     }
-    .segmented button[aria-pressed="true"] {
-      color: var(--hub-accent);
-      border-bottom-color: var(--hub-accent);
+    .segmented button:hover:not(:disabled) {
+      border-color: transparent;
+      background: color-mix(in srgb, currentColor 6%, transparent);
+    }
+    .segmented button[aria-pressed="true"], .segmented button[aria-pressed="true"]:hover:not(:disabled) {
+      color: var(--app-header-selection-bar-color, var(--hub-accent));
+      border-bottom-color: currentColor;
+    }
+    .segmented button:focus-visible { outline-color: currentColor; outline-offset: -4px; }
+    /* A theme can paint the bar in the accent color, which would hide the current tab. */
+    @container style(--app-header-background-color: var(--primary-color)) {
+      .segmented button[aria-pressed="true"], .segmented button[aria-pressed="true"]:hover:not(:disabled) {
+        color: var(--app-header-selection-bar-color, var(--app-header-text-color, #fff));
+      }
+    }
+    /* Without room beside the title, tabs take their own full-width row. */
+    @container hub (max-width: 48rem) {
+      header { flex-wrap: wrap; row-gap: 0; }
+      header h1 { flex: 1; }
+      .menu { margin-block: 3.5px; }
+      .segmented {
+        order: 1;
+        flex: 1 0 100%;
+        height: 44px;
+        /* Cancel the bar padding so both tabs reach the screen edges. */
+        margin-inline: -24px -12px;
+      }
+      header:has(.sidebar-toggle) .segmented { margin-inline-start: -4px; }
+      .segmented button { flex: 1; }
+    }
+
+    .crumbs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      font-size: 14px;
+    }
+    .crumbs button {
+      flex: none;
+      min-height: 40px;
+      padding: 0;
+      border: 0;
       background: transparent;
+      color: var(--hub-secondary);
     }
+    .crumbs button:hover:not(:disabled) { color: var(--hub-accent); text-decoration: underline; }
+    .crumbs svg { flex: none; width: 18px; height: 18px; color: var(--hub-secondary); }
+    .crumbs span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 
     @media (min-width: 48rem) {
       .card {
@@ -631,8 +710,11 @@ class DeviceHubPanel extends LitElement {
       .entries li { margin: 0; }
     }
 
+    /* The path starts at the same height on every page. */
+    main:has(.crumbs) > .notice { min-height: 0; }
+    /* Lists start with the notice row, which keeps its height so messages do not move them. */
+    main:has(.device-tools, .supported-tools) > .notice { margin-block: 0; }
     /* Keep the grouped rows local to details. Installed cards share the same markup. */
-    main:has(.detail-layout) > .notice { min-height: 0; }
     .detail-layout, .detail-groups {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -643,7 +725,7 @@ class DeviceHubPanel extends LitElement {
     .detail-layout {
       --detail-accent: color-mix(in srgb, var(--hub-accent) 68%, var(--hub-ink));
       --detail-tint: color-mix(in srgb, var(--hub-accent) 11%, var(--hub-surface));
-      margin-top: 0.85rem;
+      margin-top: 0.35rem;
     }
     .device-hero {
       display: grid;
@@ -780,22 +862,20 @@ class DeviceHubPanel extends LitElement {
     }
 
     @media (max-width: 30rem) {
-      .brand-text { gap: 0.1rem 0.45rem; }
-      .version { font-size: 0.9rem; }
       .catalog-foot { font-size: 0.85rem; }
-      .menu-toggle { min-width: 2.5rem; min-height: 2.5rem; }
     }
 
     @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
   `;
 
   declare hass?: HomeAssistant;
+  declare narrow?: boolean;
+  declare private scrolled: boolean;
   declare private show: Show;
   declare private page: Page;
   declare private deviceFilters: DeviceFilters;
   declare private supportedQuery: string;
   declare private homeSegment: "devices" | "supported";
-  declare private hub?: HubStatus;
   declare private catalog?: Catalog;
   declare private devices: Device[];
   declare private supportedDevices: SupportedDevice[];
@@ -829,6 +909,7 @@ class DeviceHubPanel extends LitElement {
   /** Initialize reactive state through Lit accessors. */
   constructor() {
     super();
+    this.scrolled = false;
     this.show = "loading";
     this.page = "list";
     this.deviceFilters = DEFAULT_DEVICE_FILTERS;
@@ -866,9 +947,25 @@ class DeviceHubPanel extends LitElement {
     if (returned && this.isConnected && this.hass) void this.load();
   };
 
+  /** Close the menu on a press anywhere outside it, including the HA sidebar. */
+  private readonly onOutsidePress = (event: PointerEvent) => {
+    const menu = this.menuOpen && this.renderRoot.querySelector(".menu");
+    if (menu && !event.composedPath().includes(menu)) this.menuOpen = false;
+  };
+
+  /** Close the menu with Escape and return focus to its button. */
+  private readonly onMenuKey = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !this.menuOpen) return;
+    this.menuOpen = false;
+    this.renderRoot.querySelector<HTMLButtonElement>(".menu-toggle")?.focus();
+  };
+
   /** Resume listening when HA reattaches the panel. */
   connectedCallback() {
     super.connectedCallback();
+    // Capture the press before another element can stop it.
+    window.addEventListener("pointerdown", this.onOutsidePress, true);
+    window.addEventListener("keydown", this.onMenuKey);
     this.hubRouteShown = hubRouteShown();
     window.addEventListener("location-changed", this.onLocation);
     document.addEventListener("visibilitychange", this.observeNewBadges);
@@ -877,9 +974,10 @@ class DeviceHubPanel extends LitElement {
 
   /** Remove HA listeners and invalidate outstanding work. */
   disconnectedCallback() {
+    window.removeEventListener("pointerdown", this.onOutsidePress, true);
+    window.removeEventListener("keydown", this.onMenuKey);
     window.removeEventListener("location-changed", this.onLocation);
     document.removeEventListener("visibilitychange", this.observeNewBadges);
-    this.clearProductImages();
     super.disconnectedCallback();
     this.syncConnection();
   }
@@ -896,22 +994,30 @@ class DeviceHubPanel extends LitElement {
       active.add(row.image_id);
       for (const id of row.matched_device_ids) this.deviceImageIds.set(id, row.image_id);
     }
-    // A refresh may retire an image URL without leaving the device list.
+    // A new panel starts with an empty list. Only a loaded catalog can retire artwork.
+    if (this.show !== "ready") return;
     for (const [id, url] of this.productImages) {
-      if (active.has(id) && url !== "") continue;
-      if (url) URL.revokeObjectURL(url);
+      if (active.has(id)) continue;
+      URL.revokeObjectURL(url);
       this.productImages.delete(id);
     }
+    for (const id of this.pendingImages) if (!active.has(id)) this.pendingImages.delete(id);
+    // Let failed images retry after each load.
+    this.failedImages.clear();
   }
 
   /** Reuse loaded images across both lists and their detail pages. */
   protected updated(changes: PropertyValues) {
     if (changes.has("hass")) this.syncConnection();
+    // Start each view at its top. A refresh sets the same page again and keeps its position.
+    if (["page", "homeSegment"].some(key => changes.has(key) && changes.get(key) !== this[key as "page" | "homeSegment"])) {
+      this.renderRoot.querySelector(".content")?.scrollTo(0, 0);
+    }
     // Lit can replace a badge after an extension action without changing the detail.
     if (this.newDetail && ["show", "page", "detailLoading", "blueprintStatuses", "quirk", "cards", "menuOpen"]
       .some(key => changes.has(key))) this.observeNewBadges();
     if (!this.isConnected || this.show !== "ready" || !["list", "detail", "catalog"].includes(this.page)) {
-      if (this.productImages.size) this.clearProductImages();
+      this.failedImages.clear();
       return;
     }
     // Skip unrelated HA state changes and individual image decode updates.
@@ -919,42 +1025,52 @@ class DeviceHubPanel extends LitElement {
       .some(key => changes.has(key))) return;
     for (const art of this.renderRoot.querySelectorAll<HTMLElement>(".product-image[data-image]")) {
       const id = art.dataset.image;
-      if (id && !this.productImages.has(id)) void this.loadProductImage(id);
+      if (id && !this.productImages.has(id) && !this.pendingImages.has(id) && !this.failedImages.has(id)) {
+        void this.loadProductImage(id);
+      }
     }
   }
 
-  private productImages = new Map<string, string | null>();
+  /** Decoded artwork shared by every panel of this HA connection. */
+  private productImages = new Map<string, string>();
+  // Request state stays local, so a removed panel cannot block a new one.
+  private pendingImages = new Set<string>();
+  private failedImages = new Set<string>();
 
-  /** Release local blobs and invalidate pending requests when leaving device views. */
-  private clearProductImages() {
-    for (const url of this.productImages.values()) {
-      if (url) URL.revokeObjectURL(url);
-    }
-    this.productImages = new Map();
+  /** Attach to the artwork already loaded in this session. */
+  private useSessionImages(connection: Connection) {
+    const images = sessionImages.get(connection) ?? new Map<string, string>();
+    if (images === this.productImages) return;
+    sessionImages.set(connection, images);
+    this.productImages = images;
+    this.pendingImages = new Set();
+    this.failedImages = new Set();
   }
 
   /** Keep the existing placeholder until an authenticated PNG has decoded. */
   private async loadProductImage(id: string) {
     const images = this.productImages;
-    images.set(id, null);
+    const pending = this.pendingImages;
+    pending.add(id);
     let url: string | undefined;
     try {
       const response = await this.hass!.fetchWithAuth(`/api/sonoff_device_hub/images/${id}`);
-      if (!response.ok || images !== this.productImages) return;
+      if (!response.ok) return;
       const blob = await response.blob();
-      if (blob.type !== "image/png" || images !== this.productImages) return;
+      if (blob.type !== "image/png") return;
       url = URL.createObjectURL(blob);
       const image = new Image();
       image.src = url;
       await image.decode();
-      if (images !== this.productImages || !images.has(id)) return;
-      images.set(id, url);
+      // The catalog can retire an image while it loads.
+      if (!pending.has(id)) return;
+      // A removed panel can finish the same image first. Keep the URL already in use.
+      if (!images.has(id)) images.set(id, url);
       this.requestUpdate();
     } catch {
       // Artwork failures must never change catalog or installation status.
     } finally {
-      // Retain pending entries across navigation, but let failed images retry on refresh.
-      if (images.get(id) === null) images.set(id, "");
+      if (pending.delete(id) && !images.has(id) && images === this.productImages) this.failedImages.add(id);
       if (url && images.get(id) !== url) URL.revokeObjectURL(url);
     }
   }
@@ -980,7 +1096,10 @@ class DeviceHubPanel extends LitElement {
     this.connection = connection;
     connection?.addEventListener("ready", this.load);
     connection?.addEventListener("disconnected", this.onDisconnect);
-    if (connection) void this.load();
+    if (connection) {
+      this.useSessionImages(connection);
+      void this.load();
+    }
   }
 
   /** Drop old responses and announce a connection loss without stale status. */
@@ -991,6 +1110,8 @@ class DeviceHubPanel extends LitElement {
     this.refreshing = false;
     this.stopNewBadges();
     this.pendingSeen = undefined;
+    // The menu disappears with the connection. Do not bring it back open.
+    this.menuOpen = false;
     this.show = "reconnecting";
   };
 
@@ -1035,7 +1156,6 @@ class DeviceHubPanel extends LitElement {
         list(hass, "list_extensions", isBlueprint),
       ]);
       if (sequence !== this.sequence) return;
-      this.hub = hub;
       this.catalog = catalog;
       this.devices = devices;
       this.supportedDevices = supportedDevices;
@@ -1143,6 +1263,7 @@ class DeviceHubPanel extends LitElement {
       this.sourceText = this.sourceSavedText = source.pasted ?? "";
       this.sourceInstall = this.sourceSavedInstall = source.allow_install;
       this.announcement = undefined;
+      this.homeSegment = "devices";
       this.page = "source";
     } catch {
       this.announcement = "sourceSaveError";
@@ -1249,8 +1370,7 @@ class DeviceHubPanel extends LitElement {
         official: t.sourceUseOfficial, custom: t.sourceUseCustom, local: t.sourceUseLocal,
       }[this.sourceMode] : t.sourceSave;
     return html`
-      <button type="button" class="link" ?disabled=${this.sourceBusy}
-        @click=${() => this.backToDevices()}>← ${t.backToDevices}</button>
+      ${this.renderCrumbs(t.catalogSource)}
       <form class="catalog-source" @submit=${this.saveCatalogSource}>
         <fieldset ?disabled=${this.sourceBusy}>
           <legend>${t.catalogSource}</legend>
@@ -1340,10 +1460,11 @@ class DeviceHubPanel extends LitElement {
     }
   };
 
-  /** Leave Catalog source for the My Devices list. */
-  private backToDevices() {
+  /** Open a home tab, leaving any detail or settings page for its list. */
+  private openSegment(segment: "devices" | "supported") {
+    this.homeSegment = segment;
+    if (this.page === "list") return;
     this.discardPreview();
-    this.homeSegment = "devices";
     void this.backToList();
   }
 
@@ -1379,12 +1500,6 @@ class DeviceHubPanel extends LitElement {
     } catch {
       if (selection === this.selection) this.announcement = "error";
     }
-  }
-
-  /** Return from catalog detail to the Supported segment. */
-  private backToSupported() {
-    this.homeSegment = "supported";
-    this.backToList();
   }
 
   /** Format installed/available SemVer for list and detail rows. */
@@ -1607,6 +1722,7 @@ class DeviceHubPanel extends LitElement {
   /** Recover an installation even after its device or catalog binding is gone. */
   private async showInstalledCards() {
     this.menuOpen = false;
+    this.homeSegment = "devices";
     this.page = "cards";
     this.cards = [];
     this.cardEntity = null;
@@ -2045,9 +2161,7 @@ class DeviceHubPanel extends LitElement {
     const imageId = device ? this.deviceImageIds.get(device.id) : row?.image_id;
     const empty = !this.deviceMatches.length && !this.quirk && !this.cards.length;
     return html`
-      <button class="link" @click=${() => device ? this.backToList() : this.backToSupported()}>
-        ← ${device ? t.backToDevices : t.backToSupported}
-      </button>
+      ${this.renderCrumbs(title)}
       <div class="detail-layout">
         <aside class="device-hero">
           ${this.renderProductImage(imageId)}
@@ -2157,7 +2271,33 @@ class DeviceHubPanel extends LitElement {
     `;
   }
 
-  /** Searchable My Devices / Supported home with a segmented control. */
+  /** Home tabs in the app bar. They stay on every page and also lead back to their list. */
+  private renderTabs() {
+    const t = this.text;
+    return html`
+      <div class="segmented" role="group" aria-label=${t.title}>
+        ${(["devices", "supported"] as const).map((segment) => html`
+          <button type="button" aria-pressed=${this.homeSegment === segment ? "true" : "false"}
+            ?disabled=${this.sourceBusy} @click=${() => this.openSegment(segment)}>${t[segment]}</button>`)}
+      </div>`;
+  }
+
+  /** Show where a page belongs, with a way back to its list. */
+  private renderCrumbs(title: string | undefined) {
+    const t = this.text;
+    const segment = this.homeSegment;
+    return html`
+      <nav class="crumbs" aria-label=${t.breadcrumb}>
+        <button type="button" ?disabled=${this.sourceBusy} @click=${() => this.openSegment(segment)}
+          aria-label=${segment === "devices" ? t.backToDevices : t.backToSupported}>${t[segment]}</button>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z"/>
+        </svg>
+        <span aria-current="page" title=${title ?? ""}>${title}</span>
+      </nav>`;
+  }
+
+  /** Searchable My Devices or Supported list, chosen by the app bar tabs. */
   private renderList() {
     const t = this.text;
     const term = this.supportedQuery.trim().toLowerCase();
@@ -2166,12 +2306,6 @@ class DeviceHubPanel extends LitElement {
       [...item.model, item.manufacturer].some((text) => text.toLowerCase().includes(term))) : [];
     const updates = supportedRows.filter((item) => item.update_available).length;
     return html`
-      <div class="segmented" role="group" aria-label=${t.title}>
-        <button type="button" aria-pressed=${supported ? "false" : "true"}
-          @click=${() => { this.homeSegment = "devices"; }}>${t.devices}</button>
-        <button type="button" aria-pressed=${supported ? "true" : "false"}
-          @click=${() => { this.homeSegment = "supported"; }}>${t.supported}</button>
-      </div>
       ${supported ? html`
         <div class="supported-tools">
           <p class="summary">${supportedRows.length} ${supportedRows.length === 1 ? t.supportedSingle : t.supportedSummary}${updates ?
@@ -2206,36 +2340,57 @@ class DeviceHubPanel extends LitElement {
     `;
   }
 
+  /** Match HA's own menu button: only when the sidebar is hidden and HA may open it. */
+  private get showSidebarToggle() {
+    const hass = this.hass;
+    return !!hass && !hass.kioskMode && !hass.auth?.external?.config?.hasSidebar &&
+      (!!this.narrow || hass.dockedSidebar === "always_hidden");
+  }
+
+  /** Ask the HA shell to open its sidebar. HA does not add this button to custom panels. */
+  private readonly toggleSidebar = () => {
+    this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
+  };
+
   /** Render product views in the single Hub route. */
   render() {
     const t = this.text;
     const catalog = this.catalog;
     return html`
-      <main>
-        <header>
-          <div class="brand-text">
-            <h1>${t.title}</h1>
-            ${this.hub && this.show === "ready" ?
-              html`<span class="version">v${this.hub.app_version}</span>` : null}
+      <header class=${this.scrolled ? "scrolled" : ""}>
+        ${this.showSidebarToggle ? html`
+          <button class="sidebar-toggle" type="button" aria-label=${t.sidebarToggle} @click=${this.toggleSidebar}>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/>
+            </svg>
+          </button>` : null}
+        <h1>${t.title}</h1>
+        ${this.show === "ready" ? html`
+          ${this.renderTabs()}
+          <div class="menu">
+            <button class="menu-toggle" type="button" aria-haspopup="menu"
+              aria-expanded=${this.menuOpen ? "true" : "false"}
+              aria-label=${t.moreActions}
+              @click=${() => { this.menuOpen = !this.menuOpen; }}>
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="6" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="18" r="2"/>
+              </svg>
+            </button>
+            ${this.menuOpen ? html`
+              <div class="menu-panel" role="menu">
+                <button role="menuitem" type="button" ?disabled=${this.refreshDisabled}
+                  @click=${this.refresh}>${t.refresh}</button>
+                <button role="menuitem" type="button" @click=${this.openCatalogSource}>${t.catalogSource}</button>
+                <button role="menuitem" type="button" @click=${this.download}>${t.download}</button>
+                <button role="menuitem" type="button" @click=${this.showInstalledCards}>${t.installedCards}</button>
+              </div>
+            ` : null}
           </div>
-          ${this.show === "ready" ? html`
-            <div class="menu">
-              <button class="menu-toggle" type="button" aria-haspopup="menu"
-                aria-expanded=${this.menuOpen ? "true" : "false"}
-                aria-label=${t.moreActions}
-                @click=${() => { this.menuOpen = !this.menuOpen; }}>⋮</button>
-              ${this.menuOpen ? html`
-                <div class="menu-panel" role="menu">
-                  <button role="menuitem" type="button" ?disabled=${this.refreshDisabled}
-                    @click=${this.refresh}>${t.refresh}</button>
-                  <button role="menuitem" type="button" @click=${this.openCatalogSource}>${t.catalogSource}</button>
-                  <button role="menuitem" type="button" @click=${this.download}>${t.download}</button>
-                  <button role="menuitem" type="button" @click=${this.showInstalledCards}>${t.installedCards}</button>
-                </div>
-              ` : null}
-            </div>
-          ` : null}
-        </header>
+        ` : null}
+      </header>
+      <div class="content" @scroll=${(event: Event) => {
+        this.scrolled = (event.currentTarget as HTMLElement).scrollTop > 0;
+      }}><main>
         <div role="status" class="notice">
           ${this.show !== "ready" ? t[this.show] :
             this.refreshing ? t.refreshing : this.announcement ? t[this.announcement] : ""}
@@ -2245,7 +2400,7 @@ class DeviceHubPanel extends LitElement {
         ${this.show === "error" ? html`<button @click=${this.load}>${t.retry}</button>` : null}
         ${this.show === "ready" && catalog ? html`
           ${this.page === "source" ? this.renderCatalogSource() : this.page === "cards" ? html`
-            <button class="link" @click=${() => this.backToList()}>← ${t.backToDevices}</button>
+            ${this.renderCrumbs(t.installedCards)}
             ${this.renderDashboardCards() ?? html`<p>${t.noCards}</p>`}
           ` : this.page === "detail" || this.page === "catalog" ? this.renderDetail()
             : this.renderList()}
@@ -2256,7 +2411,7 @@ class DeviceHubPanel extends LitElement {
             ${this.blueprints.some((item) => item.test_only) ? html` · ${t.synthetic}` : null}
           </footer>
         ` : null}
-      </main>
+      </main></div>
     `;
   }
 }
