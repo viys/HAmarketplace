@@ -116,7 +116,7 @@ try {
       await panel.getByRole("button", { name: "Update", exact: true }).waitFor();
       await panel.getByRole("button", { name: "← Supported" }).click();
       assert.equal(await search.inputValue(), "panel");
-      assert.equal(await panel.locator(".supported-tools .summary").innerText(), "1 model · 1 update available");
+      assert.equal(await panel.locator(".supported-tools .summary").innerText(), "1 product · 1 update available");
     } finally {
       await browser.close();
     }

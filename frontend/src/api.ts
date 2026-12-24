@@ -95,7 +95,7 @@ export interface SupportedDevice {
   id: string;
   image_id?: string;
   manufacturer: string;
-  model: string;
+  model: string[];
   integrations: Array<"zha" | "mqtt">;
   blueprint_count: number;
   quirk_count: number;
@@ -108,7 +108,7 @@ export interface SupportedDevice {
 export interface CatalogDeviceDetail {
   id: string;
   manufacturer: string;
-  model: string;
+  model: string[];
   integrations: Array<"zha" | "mqtt">;
   blueprints: Array<{ id: string; name: string; source_path: string; test_only: boolean; integrations: ("zha" | "mqtt")[] }>;
   quirks: Array<{ id: string; quirk_path: string }>;
@@ -273,7 +273,7 @@ export function isDevice(value: unknown): value is Device {
 export function isSupportedDevice(value: unknown): value is SupportedDevice {
   return record(value) && typeof value.id === "string" && typeof value.manufacturer === "string" &&
     (value.image_id === undefined || (typeof value.image_id === "string" && /^[a-f0-9]{32}$/.test(value.image_id))) &&
-    typeof value.model === "string" && Array.isArray(value.integrations) &&
+    strings(value.model) && value.model.length > 0 && Array.isArray(value.integrations) &&
     value.integrations.every((item) => item === "zha" || item === "mqtt") &&
     ["blueprint_count", "quirk_count", "card_count", "extension_count", "matched_count"].every(
       (key) => Number.isSafeInteger(value[key]) && Number(value[key]) >= 0,
@@ -284,7 +284,7 @@ export function isSupportedDevice(value: unknown): value is SupportedDevice {
 /** Validate Supported catalog detail payload. */
 export function isCatalogDeviceDetail(value: unknown): value is CatalogDeviceDetail {
   return record(value) && typeof value.id === "string" && typeof value.manufacturer === "string" &&
-    typeof value.model === "string" && Array.isArray(value.integrations) &&
+    strings(value.model) && value.model.length > 0 && Array.isArray(value.integrations) &&
     value.integrations.every((item) => item === "zha" || item === "mqtt") &&
     Array.isArray(value.blueprints) && value.blueprints.every((item) => record(item) &&
       Array.isArray(item.integrations) && item.integrations.length > 0 &&

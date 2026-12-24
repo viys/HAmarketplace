@@ -27,7 +27,7 @@ from support.catalog_sample import sample_catalog_bytes, sample_catalog_text
 DEVICE = {
     "id": "test-panel",
     "manufacturer": "SONOFF",
-    "model": "TEST-PANEL",
+    "model": ["TEST-PANEL"],
     "match_rules": [
         {"id": "panel-zha", "integration": "zha", "predicates": {"manufacturer": "SONOFF", "model": "TEST-PANEL"}},
         {"id": "panel-mqtt", "integration": "mqtt", "predicates": {"manufacturer": "SONOFF", "model_id": "TEST-PANEL"}},

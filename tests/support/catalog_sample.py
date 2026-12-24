@@ -57,7 +57,7 @@ def sample_catalog() -> dict:
             {
                 "id": "test-sensor",
                 "manufacturer": "SONOFF",
-                "model": "TEST-SENSOR",
+                "model": ["TEST-SENSOR"],
                 "match_rules": [{
                     "id": "sensor-zha",
                     "integration": "zha",
@@ -68,7 +68,7 @@ def sample_catalog() -> dict:
             {
                 "id": "test-panel",
                 "manufacturer": "SONOFF",
-                "model": "TEST-PANEL",
+                "model": ["TEST-PANEL"],
                 "match_rules": [
                     {
                         "id": "panel-zha",
@@ -88,7 +88,7 @@ def sample_catalog() -> dict:
             {
                 "id": "test-valve",
                 "manufacturer": "SONOFF",
-                "model": "TEST-VALVE",
+                "model": ["TEST-VALVE"],
                 "match_rules": [
                     {
                         "id": "valve-zha",

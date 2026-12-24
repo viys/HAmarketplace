@@ -449,6 +449,7 @@ class ProductionSiteTests(CatalogTestCase):
                 original = {p.relative_to(site): p.read_bytes() for p in site.rglob("*") if p.is_file()}
                 # Rehearse the legacy cutover and rollback against a complete Pages tree.
                 legacy = json.loads((site / "catalog.json").read_bytes())
+                legacy["devices"][0]["model"] = legacy["devices"][0]["model"][0]
                 legacy["devices"][0]["blueprints"] = ["missing"]
                 (site / "catalog.json").write_text(json.dumps(legacy))
                 self.assert_cli_error("unverified legacy binding demo/missing", build, "unknown")

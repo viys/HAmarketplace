@@ -60,6 +60,29 @@ def production_devices(previous: list, current: list, plan: dict, verified: set[
     sources = {device["id"]: device for device in current}
     if len(sources) != len(current):
         raise ValueError("duplicate source device")
+    # Carry version-locked links across an exact regrouping of published variants.
+    for key, group in sources.items():
+        models = group.get("model")
+        if not isinstance(models, list) or len(models) < 2 or live.get(key, {}).get("model") == models:
+            continue
+        members = [d for d in live.values() if d["manufacturer"] == group["manufacturer"]
+                   and len(d["model"]) == 1 and d["model"][0] in models]
+        if not members:
+            continue
+        prior = members[0]
+        old_rules = sorted((r["integration"], sorted(r["predicates"].items()))
+                           for d in members for r in d["match_rules"])
+        wanted = sorted((r["integration"], sorted(r["predicates"].items())) for r in group["match_rules"])
+        # Ignore rule IDs only. Never transfer a held resource to a new identity.
+        if (sorted(d["model"][0] for d in members) != sorted(models)
+                or old_rules != wanted
+                or any(d.get(k) != prior.get(k) for d in members for k in KINDS)
+                or any(d["id"] in sources and d["id"] != key for d in members)
+                or (key in live and live[key] not in members)):
+            raise ValueError(f"conflicting device match rules: {key}")
+        for member in members:
+            del live[member["id"]]
+        live[key] = dict(prior, id=key, model=models, match_rules=group["match_rules"])
     result = []
     for key in dict.fromkeys([*live, *sources]):
         old, new = live.get(key, {}), sources.get(key, {})

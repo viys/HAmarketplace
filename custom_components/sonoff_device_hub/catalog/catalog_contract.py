@@ -114,8 +114,21 @@ def _validate_catalog(document: dict, *, package: bool = False) -> dict:
     if "built_at" in document:
         datetime.strptime(document["built_at"], "%Y-%m-%dT%H:%M:%SZ")
     devices = document["devices"]
+    owners = {}
     for device in devices:
+        # Reject identical matches across products before discovery can become ambiguous.
+        for rule in device["match_rules"]:
+            identity = (rule["integration"], tuple(sorted(rule["predicates"].items())))
+            if owners.setdefault(identity, device["id"]) != device["id"]:
+                raise ValueError(f"duplicate device match: {owners[identity]} and {device['id']}")
         integrations = {rule["integration"] for rule in device["match_rules"]}
+        if len(device["model"]) > 1:
+            # All variants share the same extensions, including Quirk preflight targets.
+            for kind in integrations:
+                field = "model_id" if kind == "mqtt" else "model"
+                targets = {r["predicates"].get(field) for r in device["match_rules"] if r["integration"] == kind}
+                if targets != set(device["model"]):
+                    raise ValueError(f"{device['id']}: incomplete {kind} model matches")
         for key, platforms in device["blueprints"].items():
             if not integrations.issuperset(platforms):
                 raise ValueError(f"{device['id']}/{key}: unsupported blueprint integration")

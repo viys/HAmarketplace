@@ -153,7 +153,7 @@ class Runtime:
                 try:
                     if quirk_extension_id(quirk_dir) == extension_id:
                         model = device.get("model")
-                        return model if isinstance(model, str) and model else None
+                        return " / ".join(model) if model else None
                 except QuirkSourceError:
                     continue
         return None

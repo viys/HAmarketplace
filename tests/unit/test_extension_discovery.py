@@ -30,7 +30,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.discovery = self.runtime.discovery
         self.full = validate_catalog_bundle(sample_catalog_bytes())
         self.initial = deepcopy(self.full)
-        self.valve = self.initial["devices"][-1]
+        self.valve = self.catalog_valve(self.initial)
         self.valve["dashboard"] = []
         self.valve["quirks"] = []
         self.inventory = [
@@ -59,8 +59,16 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 for device in self.view(user).devices if device.get("new_extensions")}
 
     @staticmethod
-    def receipt(device):
+    def catalog_valve(catalog):
+        """Locate the valve in each independent copy of the test catalog."""
+        # Match by fixture identity so adding or sorting devices cannot change the target.
+        return next(d for d in catalog["devices"] if d["id"] == "test-valve")
+
+    @staticmethod
+    def receipt(view, device_id):
         """Confirm exactly the additions that were offered for this device."""
+        # Receipts belong to a specific HA device regardless of display order.
+        device = next(d for d in view.devices if d["id"] == device_id)
         return {"device_id": device["id"], "discovery_token": device["discovery_token"],
                 "extensions": device["new_extensions"]}
 
@@ -70,20 +78,20 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         key = "test_target_link"
         # The same valve already has an MQTT card, so it stays visible.
         changed = deepcopy(self.full)
-        changed["devices"][-1]["blueprints"][key].append("mqtt")
+        self.catalog_valve(changed)["blueprints"][key].append("mqtt")
         await self.activate(changed)
         self.assertEqual(self.additions(), {"c": {key}})
         view = self.view()
-        self.assertTrue(await self.discovery.async_seen(view, "admin", self.receipt(view.devices[-1])))
+        self.assertTrue(await self.discovery.async_seen(view, "admin", self.receipt(view, "c")))
         await self.activate(changed)
         self.assertEqual(self.additions(), {})
 
     async def test_quirk_only_changes_zha_counts_updates_and_new(self):
         """A shared Blueprint stays available on both integrations when a Quirk is added."""
         changed = deepcopy(self.full)
-        changed["devices"][-1]["dashboard"] = []
+        self.catalog_valve(changed)["dashboard"] = []
         for doc in (self.initial, changed):
-            doc["devices"][-1]["blueprints"]["test_target_link"] = ["zha", "mqtt"]
+            self.catalog_valve(doc)["blueprints"]["test_target_link"] = ["zha", "mqtt"]
         await self.activate(self.initial)
         await self.activate(changed)
         updates = {("zha_quirk", "test-valve-quirk")}
@@ -107,7 +115,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_mqtt_valve_appears_only_when_a_card_matches(self):
         """A Quirk alone cannot list an MQTT device or mask its first compatible card."""
         changed = deepcopy(self.full)
-        valve = changed["devices"][-1]
+        valve = self.catalog_valve(changed)
         valve["blueprints"] = {}
         valve["dashboard"] = []
         await self.activate(changed)
@@ -127,7 +135,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         expected = {"a": {"test-valve-quirk"}, "b": {"test-valve-quirk"}, "c": {"test-valve-card"}}
         self.assertEqual(self.additions(), expected)
         view = self.view()
-        request = self.receipt(view.devices[0])
+        request = self.receipt(view, "a")
         self.assertFalse(await self.discovery.async_seen(view, "other", request))
         self.assertFalse(await self.discovery.async_seen(view, "admin", {**request, "device_id": "c"}))
         self.assertTrue(await self.discovery.async_seen(view, "admin", request))
@@ -141,7 +149,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_committed_refreshes_advance_discovery(self):
         """Exercise the runtime hook with rejected, identical, changed and cached responses."""
         changed = sample_catalog()
-        changed["devices"][-1]["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
+        self.catalog_valve(changed)["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
         fetch = AsyncMock(side_effect=[
             Response(200, body=sample_catalog_bytes()), Response(200, body=b"{}"),
             Response(200, body=json.dumps(changed).encode()), Response(304), Response(503),
@@ -157,7 +165,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.registry.async_refresh())["outcome"], "updated")
             self.assertEqual(len(self.additions()), 3)
             view = self.view()
-            self.assertTrue(await self.discovery.async_seen(view, "admin", self.receipt(view.devices[0])))
+            self.assertTrue(await self.discovery.async_seen(view, "admin", self.receipt(view, "a")))
             for expected in ("unchanged", "error"):
                 self.assertEqual((await self.registry.async_refresh())["outcome"], expected)
                 self.assertEqual(self.additions(), {"c": {"test_contact_link"}})
@@ -167,7 +175,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.activate(self.initial)
         await self.activate(self.full, "custom", "remote:https://example.test/one")
         view = self.view()
-        request = self.receipt(view.devices[0])
+        request = self.receipt(view, "a")
         self.assertTrue(await self.discovery.async_seen(view, "admin", request))
         await self.activate(self.full, "custom", "remote:https://example.test/two")
         self.assertEqual(self.additions(), {})
@@ -180,7 +188,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.activate(self.full, "package", "package:first")
         self.assertEqual(len(self.additions()), 3)
         newer = deepcopy(self.full)
-        newer["devices"][-1]["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
+        self.catalog_valve(newer)["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
         await self.activate(newer, "package", "package:second")
         self.assertEqual(self.additions()["c"], {"test-valve-card", "test_contact_link"})
         await self.activate(self.initial, "local", "pasted")
@@ -191,12 +199,12 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         """An old detail cannot clear a later association; partial reads merge safely."""
         await self.activate(self.initial)
         await self.activate(self.full)
-        old = self.receipt(self.view().devices[0])
-        self.full["devices"][-1]["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
+        old = self.receipt(self.view(), "a")
+        self.catalog_valve(self.full)["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
         await self.activate(self.full)
         view = self.view()
         self.assertFalse(await self.discovery.async_seen(view, "admin", old))
-        request = self.receipt(view.devices[0])
+        request = self.receipt(view, "a")
         self.assertEqual(len(request["extensions"]), 2)
         self.assertFalse(await self.discovery.async_seen(view, "admin", {
             **request, "extensions": [{"type": "blueprint", "id": "unrelated"}],
@@ -206,7 +214,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.additions()["a"]), 1)
         results = await asyncio.gather(
             self.discovery.async_seen(view, "admin", second),
-            self.discovery.async_seen(view, "other", self.receipt(self.view("other").devices[2])),
+            self.discovery.async_seen(view, "other", self.receipt(self.view("other"), "c")),
         )
         self.assertEqual(results, [True, True])
         self.assertEqual(set(self.additions()), {"c"})
@@ -217,7 +225,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         devices, self.inventory = self.inventory, []
         await self.activate(self.full)
         self.inventory = devices
-        self.full["devices"][-1]["image"] = "https://example.test/replacement.png"
+        self.catalog_valve(self.full)["image"] = "https://example.test/replacement.png"
         self.full["quirks"]["test-valve-quirk"]["version"] = "1.1.0"
         card = next(card for card in self.full["dashboard"] if card["id"] == "test-valve-card")
         url, card["download_url"] = card["download_url"], None
@@ -229,11 +237,13 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_card_only_matching_and_storage_failure(self):
         """A card may be the sole MQTT match. A failed save must leave its badge."""
         await self.activate(self.initial)
-        self.full["devices"][-1]["match_rules"] = self.valve["match_rules"][:1]
+        self.catalog_valve(self.full)["match_rules"] = [
+            rule for rule in self.valve["match_rules"] if rule["integration"] == "zha"
+        ]
         await self.activate(self.full)
         view = self.view()
         self.assertIsNone(view.supported_models["c"])
         self.assertEqual(self.additions()["c"], {"test-valve-card"})
         with patch.object(self.discovery.store, "async_save", AsyncMock(side_effect=OSError)):
-            self.assertFalse(await self.discovery.async_seen(view, "admin", self.receipt(view.devices[2])))
+            self.assertFalse(await self.discovery.async_seen(view, "admin", self.receipt(view, "c")))
         self.assertEqual(self.additions()["c"], {"test-valve-card"})

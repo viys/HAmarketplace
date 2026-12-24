@@ -1,0 +1,13 @@
+blueprint:
+  name: Fixture link
+  domain: automation
+  description: "version: 1.0.0"
+  input:
+    panel:
+      selector:
+        device:
+          filter:
+            - {integration: zha, model: TEST-PANEL}
+            - {integration: zha, model: TEST-PANEL-B}
+trigger: []
+action: []

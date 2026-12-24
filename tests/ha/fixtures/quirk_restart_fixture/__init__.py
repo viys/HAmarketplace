@@ -49,7 +49,7 @@ async def async_setup(hass, config):
         catalog = {
             "schema_version": 1, "blueprints": {}, "dashboard": {},
             "devices": [{
-                "id": "fixture", "manufacturer": "SONOFF", "model": _MODEL,
+                "id": "fixture", "manufacturer": "SONOFF", "model": [_MODEL],
                 "blueprints": {}, "dashboard": [], "quirks": [_EXTENSION],
                 "match_rules": [{"id": "zha-fixture", "integration": "zha",
                                  "predicates": {"manufacturer": "SONOFF", "model": _MODEL}}],

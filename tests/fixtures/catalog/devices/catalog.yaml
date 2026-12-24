@@ -1,0 +1,10 @@
+fixture-panel:
+  model: [TEST-PANEL, TEST-PANEL-B]
+  integrations: [zha, mqtt]
+  quirks: [panel-quirk]
+  dashboard: [local-card, remote-card]
+  blueprints:
+    fixture_link: [zha]
+fixture-sensor:
+  model: TEST-SENSOR
+  quirks: [sensor-quirk]

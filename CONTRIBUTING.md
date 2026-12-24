@@ -11,11 +11,15 @@ Include the extension definition, device references, and relevant tests in the s
 3. Reference existing extension IDs in the device's `blueprints` mapping or the `quirks` and `dashboard` lists. A device entry can omit extension references when you are only adding a model.
 4. If user-facing compatibility changes, describe the affected models, integrations, and verified prerequisites in the pull request.
 
+Use a string such as `model: TEST-A` or a list such as `model: [TEST-A, TEST-B]`. Group models only when they share the artwork, integrations and extensions. Supported shows one product and searches every model. My Devices keeps the actual model of each physical device.
+
+Generated catalogs and local ZIPs always store `devices[].model` as a nonempty list of unique strings. Each default rule targets one model on one integration. The limit is 20 rules per product. Explicit rules for a group must cover every model on each platform. A shared Quirk must register every ZHA model.
+
 ### Optional product artwork
 
 Place a static PNG up to 1 MiB and 2048 × 2048 pixels in `extensions/devices/images/`. Use lowercase letters, digits, underscores and hyphens in the basename, starting with a letter or digit. Set `image: images/trv-zbl.png` in `extensions/devices/catalog.yaml`. Share one path across models with the same artwork. Omit the field for a placeholder. Use a new filename for changed artwork because Hub caches URLs across restarts.
 
-The initial artwork comes from Zigbee2MQTT at `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`, for example [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png). The shared files `swv-zf.png` and `swv-zn.png` use SWV-ZFE and SWV-ZNE respectively. Only use shared artwork after checking the models.
+The initial artwork comes from Zigbee2MQTT at `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`, for example [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png). The single-channel valve group uses `swv-zf.png` from SWV-ZFE. Only use shared artwork after checking the models.
 
 ## Add or update a Blueprint
 

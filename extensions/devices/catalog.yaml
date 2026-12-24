@@ -25,92 +25,23 @@ snzb-02ul:
   dashboard:
   - snzb-02ul-memo-card
 
+swv-zf:
+  model: [SWV-ZFE, SWV-ZFU, SWV-ZNE, SWV-ZNU]
+  image: images/swv-zf.png
+  integrations:
+  - zha
+  - mqtt
+  quirks:
+  - swv1c-quirk
+  dashboard:
+  - swv-schedule
+
 swv-zf2:
-  model: SWV-ZF2
+  model: [SWV-ZF2, SWV-ZF2E, SWV-ZF2U, SWV-ZN2E, SWV-ZN2U]
   image: images/swv-zf2.png
   integrations:
   - zha
   - mqtt
-  dashboard:
-  - swv-schedule
-
-swv-zf2e:
-  model: SWV-ZF2E
-  image: images/swv-zf2.png
-  integrations:
-  - zha
-  - mqtt
-  dashboard:
-  - swv-schedule
-
-swv-zf2u:
-  model: SWV-ZF2U
-  image: images/swv-zf2.png
-  integrations:
-  - zha
-  - mqtt
-  dashboard:
-  - swv-schedule
-
-swv-zfe:
-  model: SWV-ZFE
-  image: images/swv-zf.png
-  integrations:
-  - zha
-  - mqtt
-  quirks:
-  - swv1c-quirk
-  dashboard:
-  - swv-schedule
-
-swv-zfu:
-  model: SWV-ZFU
-  image: images/swv-zf.png
-  integrations:
-  - zha
-  - mqtt
-  quirks:
-  - swv1c-quirk
-  dashboard:
-  - swv-schedule
-
-swv-zn2e:
-  model: SWV-ZN2E
-  image: images/swv-zf2.png
-  integrations:
-  - zha
-  - mqtt
-  dashboard:
-  - swv-schedule
-
-swv-zn2u:
-  model: SWV-ZN2U
-  image: images/swv-zf2.png
-  integrations:
-  - zha
-  - mqtt
-  dashboard:
-  - swv-schedule
-
-swv-zne:
-  model: SWV-ZNE
-  image: images/swv-zn.png
-  integrations:
-  - zha
-  - mqtt
-  quirks:
-  - swv1c-quirk
-  dashboard:
-  - swv-schedule
-
-swv-znu:
-  model: SWV-ZNU
-  image: images/swv-zn.png
-  integrations:
-  - zha
-  - mqtt
-  quirks:
-  - swv1c-quirk
   dashboard:
   - swv-schedule
 

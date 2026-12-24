@@ -181,6 +181,15 @@ def load_devices(path: Path) -> list[dict]:
             if not IMAGE_PATH.fullmatch(relative):
                 raise ValueError(f"{path}: invalid image for {device_id}")
             source["image"] = relative
+        # Keep display models separate from the individual scalar match predicates.
+        models = source.get("model")
+        if isinstance(models, str):
+            models = [models]
+        if (not isinstance(models, list) or not models
+                or any(not isinstance(m, str) or not m.strip() or m != m.strip() for m in models)
+                or len(set(models)) != len(models)):
+            raise ValueError(f"{path}: invalid or duplicate model for {device_id}")
+        source["model"] = models
         integrations = source.pop("integrations", ["zha"])
         if not isinstance(integrations, list) or any(kind not in ("zha", "mqtt") for kind in integrations):
             raise ValueError(f"{path}: invalid integrations")
@@ -188,9 +197,10 @@ def load_devices(path: Path) -> list[dict]:
             # Preserve IDs and predicates used by the existing catalog.
             source["match_rules"] = [
                 {
-                    "id": f"{kind}-{device_id}", "integration": kind,
-                    "predicates": {"manufacturer": "SONOFF", ("model" if kind == "zha" else "model_id"): source["model"]},
+                    "id": f"{kind}-{device_id}" + (f"-{index + 1}" if index else ""), "integration": kind,
+                    "predicates": {"manufacturer": "SONOFF", ("model" if kind == "zha" else "model_id"): model},
                 }
+                for index, model in enumerate(models)
                 for kind in integrations
             ]
         bindings = source.setdefault("blueprints", {})
@@ -270,6 +280,11 @@ def read_baseline(path: Path | None, url: str | None, initialize: bool) -> tuple
 def migrate_blueprint_bindings(previous: dict, live: dict) -> dict:
     """Convert the original Pages baseline without changing its rollback snapshot."""
     devices = previous["devices"]
+    # Normalize only the production baseline. Preserve the original bytes for rollback.
+    if any(isinstance(item["model"], str) for item in devices):
+        devices = [dict(item, model=[item["model"]]) if isinstance(item["model"], str) else item
+                   for item in devices]
+        previous = {**previous, "devices": devices}
     if not any(isinstance(item["blueprints"], list) for item in devices):
         return previous
     # Never infer legacy platforms from match rules or from unpublished logic.

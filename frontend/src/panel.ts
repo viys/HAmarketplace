@@ -527,7 +527,26 @@ class DeviceHubPanel extends LitElement {
       font-weight: 600;
       color: color-mix(in srgb, var(--success-color, #28a584) 70%, var(--hub-ink));
     }
-    .supported-product b { font-size: 1.05rem; }
+    .supported-title {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-width: 0;
+    }
+    .supported-product b {
+      font-size: 1.05rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .variant-count {
+      flex: none;
+      padding: 0.1rem 0.4rem;
+      border-radius: 1rem;
+      background: color-mix(in srgb, var(--hub-ink) 9%, transparent);
+      font-size: 0.78rem;
+      font-weight: 500;
+    }
     .supported-integrations, .supported-count {
       display: flex;
       align-items: center;
@@ -548,8 +567,7 @@ class DeviceHubPanel extends LitElement {
     .supported-integrations .zha::before { background: #ec0444; }
     .supported-integrations .mqtt::before { background: #ffc038; }
     .supported-count {
-      flex: 1 0 auto;
-      align-content: start;
+      margin-top: auto;
       padding-top: 0.65rem;
       border-top: 1px solid var(--hub-edge);
       justify-content: space-between;
@@ -1537,7 +1555,7 @@ class DeviceHubPanel extends LitElement {
       this.deviceMatches = detail.blueprints.map((item) => ({
         id: item.id,
         name: item.name,
-        models: [detail.model],
+        models: detail.model,
         publisher: "",
         repository: "",
         test_only: item.test_only,
@@ -1960,7 +1978,7 @@ class DeviceHubPanel extends LitElement {
                      a1 1 0 0 1-1-1v-3a3.5 3.5 0 0 0 0-7Z"/>
           </svg>
           <div>
-            <b>${this.device?.model ?? this.catalogDetail?.model ?? item.device_model}${this.renderNewBadge("zha_quirk", item.extension_id)}</b>
+            <b>${this.device?.model ?? this.catalogDetail?.model.join(" / ") ?? item.device_model}${this.renderNewBadge("zha_quirk", item.extension_id)}</b>
             <div class="card-meta">
               ${present ? html`<span class="installed">✓ ${t.quirkInstalled}</span>` : t.quirkNotInstalled}
               ${item.update_available ? html`<span class="update">↑ ${t.updateAvailable}</span>` : null}
@@ -2021,7 +2039,7 @@ class DeviceHubPanel extends LitElement {
     const detail = this.catalogDetail;
     if (!device && !row && !detail) return null;
     // Supported can show the selected row before the full model response arrives.
-    const title = device ? device.name : detail?.model ?? row?.model;
+    const title = device ? device.name : (detail?.model ?? row?.model)?.join(" / ");
     const subtitle = device ? device.model ?? t.unknown : detail?.manufacturer ?? row?.manufacturer;
     const integrations = device ? [device.integration] : detail?.integrations ?? row?.integrations ?? [];
     const imageId = device ? this.deviceImageIds.get(device.id) : row?.image_id;
@@ -2145,7 +2163,7 @@ class DeviceHubPanel extends LitElement {
     const term = this.supportedQuery.trim().toLowerCase();
     const supported = this.homeSegment === "supported";
     const supportedRows = supported ? this.supportedDevices.filter((item) =>
-      [item.model, item.manufacturer].some((text) => text.toLowerCase().includes(term))) : [];
+      [...item.model, item.manufacturer].some((text) => text.toLowerCase().includes(term))) : [];
     const updates = supportedRows.filter((item) => item.update_available).length;
     return html`
       <div class="segmented" role="group" aria-label=${t.title}>
@@ -2170,7 +2188,10 @@ class DeviceHubPanel extends LitElement {
               ${item.matched_count ? html`<span class="supported-owned">✓ ${t.inHome}: ${item.matched_count}</span>` : null}
               ${this.renderProductImage(item.image_id)}
             </span>
-            <b>${item.model}</b>
+            <span class="supported-title" title=${item.model.join(" / ")}>
+              <b>${item.model.find((model) => model.toLowerCase().includes(term)) ?? item.model[0]}</b>
+              ${item.model.length > 1 ? html`<span class="variant-count muted">+${item.model.length - 1}</span>` : null}
+            </span>
             <span class="supported-integrations muted">
               ${item.integrations.map((integration) => html`
                 <span class=${integration}>${integration === "mqtt" ? "Zigbee2MQTT" : "ZHA"}</span>`)}

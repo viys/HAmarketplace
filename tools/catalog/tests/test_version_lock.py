@@ -22,7 +22,7 @@ def catalog():
     return {
         "schema_version": 1,
         "devices": [{
-            "id": "demo", "manufacturer": "SONOFF", "model": "DEMO",
+            "id": "demo", "manufacturer": "SONOFF", "model": ["DEMO"],
             "match_rules": [{"id": "demo-zha", "integration": "zha",
                              "predicates": {"manufacturer": "SONOFF", "model": "DEMO"}}],
             "blueprints": {}, "quirks": ["demo"],

@@ -35,7 +35,7 @@ def fixture(extra=None, change=b"", wire=None, include_payload=True, image=None,
     import re
     version = re.search(rb"version:\s*(\d+\.\d+\.\d+)", raw)[1].decode()
     doc = {"schema_version": 1, "built_at": "2025-01-01T00:00:00Z", "devices": [{
-        "id": "demo", "manufacturer": "SONOFF", "model": "X", "blueprints": {KEY: ["zha"]}, "quirks": [],
+        "id": "demo", "manufacturer": "SONOFF", "model": ["X"], "blueprints": {KEY: ["zha"]}, "quirks": [],
         "match_rules": [{"id": "demo", "integration": "zha", "predicates": {"manufacturer": "SONOFF", "model": "X"}}],
     }], "dashboard": {}, "quirks": {}, "blueprints": {KEY: {"version": version, "import_url": PATH}}}
     if image:

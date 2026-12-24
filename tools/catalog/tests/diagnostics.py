@@ -2,8 +2,12 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from pathlib import Path
 import sys
 from unittest import TestCase
+
+
+FIXTURE_ROOT = Path(__file__).resolve().parents[3] / "tests/fixtures/catalog"
 
 
 class CatalogTestCase(TestCase):

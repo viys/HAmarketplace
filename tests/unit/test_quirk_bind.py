@@ -85,9 +85,9 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
         runtime.registry.catalog = MagicMock()
         runtime.registry.catalog.data = {
             "devices": [
-                {"id": "test-panel", "model": "TEST-PANEL", "manufacturer": "SONOFF",
+                {"id": "test-panel", "model": ["TEST-PANEL"], "manufacturer": "SONOFF",
                  "quirks": ["test-panel-quirk"]},
-                {"id": "test-valve", "model": "TEST-VALVE", "manufacturer": "SONOFF",
+                {"id": "test-valve", "model": ["TEST-VALVE"], "manufacturer": "SONOFF",
                  "quirks": ["test-valve-quirk"]},
             ],
             "quirks": {

@@ -29,7 +29,7 @@ async def async_setup(hass, config):
     mode = {"revision": 1, "bad": False}
     updated = asset + b"\n// isolated second release\n"
     device = {
-        "id": "test-panel", "manufacturer": "SONOFF", "model": model,
+        "id": "test-panel", "manufacturer": "SONOFF", "model": [model],
         "match_rules": [{"id": "fixture-panel", "integration": integration,
                          "predicates": {"manufacturer": "SONOFF", model_field: model}}],
         "blueprints": {}, "quirks": [], "dashboard": [card_id],

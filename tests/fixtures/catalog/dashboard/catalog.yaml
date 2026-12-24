@@ -1,0 +1,10 @@
+sonoff:
+  local-card:
+    title: Local fixture
+    version: 1.0.0
+    integrations: [zha]
+upstream:
+  remote-card:
+    title: Remote fixture
+    repository: example/cards
+    integrations: [mqtt]

@@ -10,7 +10,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import quote
 
-from tools.catalog.tests.diagnostics import CatalogTestCase
+from tools.catalog.tests.diagnostics import FIXTURE_ROOT, CatalogTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_sources import download, resolve_card, resolve_quirk
@@ -20,11 +20,11 @@ from generate_catalog import (
 )
 
 
-def catalog_groups():
+def catalog_groups(root=REPO_ROOT):
     """Split the authoring catalogs into the records a publish test must cover."""
-    cards = load_cards(REPO_ROOT / "dashboard" / "catalog.yaml")
+    cards = load_cards(root / "dashboard" / "catalog.yaml")
     return (
-        load_yaml(REPO_ROOT / "quirks" / "catalog.yaml"),
+        load_yaml(root / "quirks" / "catalog.yaml"),
         {key: source for key, source in cards.items() if "repository" not in source},
         {key: source for key, source in cards.items() if "repository" in source},
     )
@@ -86,7 +86,7 @@ class TestCatalogSources(CatalogTestCase):
 
     def test_download_keeps_reading_short_chunks(self):
         """A single short HTTP read must not be treated as the complete body."""
-        body = b'QuirkBuilder("SONOFF", "SNZB-02DR2")\n' * 40
+        body = self.script * 40
         response = PartialResponse(body, chunk=11, content_length=len(body))
         with patch("catalog_sources.urlopen", return_value=response):
             self.assertEqual(download("https://example.com/quirk.py"), body)
@@ -138,7 +138,26 @@ class TestCatalogSources(CatalogTestCase):
             "valve": {"model": "VALVE", "integrations": ["zha", "mqtt"], "blueprints": {"demo": ["zha"]}},
         }
         with patch("generate_catalog.load_yaml", return_value=manifest):
-            return load_devices(Path("devices.yaml"))
+            devices = {d["id"]: d for d in load_devices(Path("devices.yaml"))}
+            return devices["panel"], devices["valve"]
+
+    def test_model_groups(self):
+        """Expand all variants into precise rules with unique IDs and reject bad source lists."""
+        manifest = {"fixture": {"model": ["A", "B"], "integrations": ["zha", "mqtt"]}}
+        with patch("generate_catalog.load_yaml", return_value=manifest):
+            # Only the catalog device holds an array. Each predicate is a scalar.
+            device, = load_devices(Path("devices.yaml"))
+            rules = device["match_rules"]
+            self.assertEqual(device["model"], ["A", "B"])
+            self.assertEqual(len({r["id"] for r in rules}), 4)
+            for kind, field in (("zha", "model"), ("mqtt", "model_id")):
+                self.assertEqual([r["predicates"][field] for r in rules if r["integration"] == kind], ["A", "B"])
+            manifest["fixture"]["model"] = "A"
+            self.assertEqual(load_devices(Path("devices.yaml"))[0]["model"], ["A"])
+            for invalid in ([], ["A", "A"], [" "], ["A", 2], None):
+                manifest["fixture"]["model"] = invalid
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "model"):
+                    load_devices(Path("devices.yaml"))
 
     def test_selector_evidence(self):
         """Check grouped filters independently for each model and input."""
@@ -198,7 +217,7 @@ class TestCatalogSources(CatalogTestCase):
             {"integration": "zha", "model": "PANEL"}, mqtt,
         ]}}}}
         # The MQTT rule may identify a panel by model alone, or require both fields.
-        rule = panel["match_rules"][1]
+        rule = next(r for r in panel["match_rules"] if r["integration"] == "mqtt")
         rule["predicates"] = {"manufacturer": "SONOFF", "model": mqtt["model"]}
         with patch("sys.stderr", new_callable=StringIO) as log:
             check_blueprint_inputs(key, inputs, [panel])
@@ -306,10 +325,14 @@ class TestCatalogSources(CatalogTestCase):
         for path in set(images.values()):
             self.assertEqual(hosted_blobs[path], (REPO_ROOT / path).read_bytes())
         self.assertFalse(any(path.startswith("devices/") for path in preview_blobs))
-        self.assertTrue(any(f"/{sha}/extensions/blueprints/" in url for url in checked))
-        self.assertTrue(any(f"/{sha}/extensions/dashboard/" in url for url in checked))
-        self.assertFalse(any(path.startswith(("blueprints/", "dashboard/")) for path in preview_blobs))
+        # Verify every declared path in both runs, even when a category is empty.
         _, local, upstream = catalog_groups()
+        paths = set(images.values())
+        paths.update(f"blueprints/automation/sonoff/{key}.yaml" for key in hosted["blueprints"])
+        paths.update(f"dashboard/sonoff/{card_asset(key, source)}" for key, source in local.items())
+        self.assertCountEqual(checked, [f"https://raw.githubusercontent.com/example/fork/{sha}/extensions/{path}"
+                                        for path in paths] * 2)
+        self.assertFalse(any(path.startswith(("blueprints/", "dashboard/")) for path in preview_blobs))
         for key in upstream:
             self.assert_diagnostic(f"WARNING: {key}: latest release not refreshed (offline)")
         for key, entry in preview["blueprints"].items():
@@ -339,8 +362,20 @@ class TestCatalogSources(CatalogTestCase):
 
     def test_pushed_repository_resolves_links_and_keeps_digest(self):
         """A pushed ref supplies install links; Pages and fork Quirks share one digest."""
-        quirks, local, upstream = catalog_groups()
-        devices = load_devices(REPO_ROOT / "devices/catalog.yaml")
+        self.check_pushed_sources(REPO_ROOT)
+
+    def test_pushed_resource_failures(self):
+        """Verify missing and changed upstream files using a complete fictional catalog."""
+        # Patch both roots because blueprint paths are resolved independently.
+        self.enterContext(patch("generate_catalog.REPO_ROOT", FIXTURE_ROOT))
+        self.enterContext(patch("generate_catalog.BLUEPRINTS_ROOT", FIXTURE_ROOT / "blueprints"))
+        self.check_pushed_sources(FIXTURE_ROOT, check_failures=True)
+
+    def check_pushed_sources(self, root, *, check_failures=False):
+        """Check resolved URLs and digests for each resource in the supplied catalog."""
+        # Simulate GitHub responses for precisely the pins declared by this source.
+        quirks, local, upstream = catalog_groups(root)
+        devices = load_devices(root / "devices/catalog.yaml")
         responses = {}
         scripts = {}
         for key, source in quirks.items():
@@ -363,16 +398,14 @@ class TestCatalogSources(CatalogTestCase):
                 for rule in device["match_rules"] if rule["integration"] == "zha"
             ).encode()
         files = {
-            path.relative_to(REPO_ROOT).as_posix(): path.read_bytes()
-            for path in (REPO_ROOT / "blueprints").rglob("*.yaml")
+            path.relative_to(root).as_posix(): path.read_bytes()
+            for path in (root / "blueprints").rglob("*.yaml")
         }
-        for path in (REPO_ROOT / "devices/images").glob("*.png"):
-            files[path.relative_to(REPO_ROOT).as_posix()] = path.read_bytes()
+        for path in (root / "devices/images").glob("*.png"):
+            files[path.relative_to(root).as_posix()] = path.read_bytes()
         for key, source in local.items():
             relative = f"dashboard/sonoff/{card_asset(key, source)}"
-            files[relative] = (REPO_ROOT / relative).read_bytes()
-        sample = next(path for path in files if path.startswith("dashboard/sonoff/"))
-        sample_blueprint = next(path for path in files if path.startswith("blueprints/"))
+            files[relative] = (root / relative).read_bytes()
 
         def api(route, payload=True):
             """Answer Quirk ancestry and each curated card Release without GitHub."""
@@ -462,7 +495,12 @@ class TestCatalogSources(CatalogTestCase):
         for key in upstream:
             self.assert_diagnostic(f"WARNING: {key}: latest release not refreshed (rate limited)")
             self.assertEqual(fallback["dashboard"][key]["download_url"], doc["dashboard"][key]["download_url"])
-        self.assertTrue(build(missing={sample})["dashboard"][next(iter(local))]["download_url"].endswith("/" + sample))
+        if not check_failures:
+            return
+        # Missing-file tests need both resource types, irrespective of the working tree.
+        sample = "dashboard/sonoff/local-card.js"
+        sample_blueprint = "blueprints/automation/sonoff/fixture_link.yaml"
+        self.assertTrue(build(missing={sample})["dashboard"]["local-card"]["download_url"].endswith("/" + sample))
         with self.assertRaisesRegex(ValueError, "could not read"):
             build(pages="https://pages.example.com", publish=True, missing={sample})
         with self.assertRaisesRegex(ValueError, "differs"):
@@ -488,12 +526,12 @@ class TestCatalogSources(CatalogTestCase):
             ), patch("catalog_sources.download", side_effect=lambda url, headers=None: body(url, missing={sample})), patch(
                 "generate_catalog.download", side_effect=lambda url, headers=None: body(url, missing={sample}),
             ):
-                self.assert_cli_error(f"could not read published file {REPO_ROOT / sample}: missing", main)
+                self.assert_cli_error(f"could not read published file {root / sample}: missing", main)
             self.assertEqual(output.read_text(encoding="utf-8"), "keep\n")
 
     def test_remote_file_missing_or_different_fails(self):
         """Reject missing files and a remote branch whose content differs from the working tree."""
-        path = next((REPO_ROOT / "dashboard/sonoff").glob("*.js"))
+        path = FIXTURE_ROOT / "dashboard/sonoff/local-card.js"
         with patch("generate_catalog.download", side_effect=OSError("missing")), self.assertRaisesRegex(ValueError, "could not read"):
             verify_remote_file("https://example.com/card.js", path)
         with patch("generate_catalog.download", return_value=b"changed"), self.assertRaisesRegex(ValueError, "differs"):
@@ -564,21 +602,19 @@ class TestCatalogSources(CatalogTestCase):
             for key, source in load_cards(REPO_ROOT / "dashboard/catalog.yaml").items()
             if "repository" not in source
         }
-        self.assertTrue(local)
         for key, source in local.items():
             self.assertNotIn("license", source)
             self.assertRegex(source["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
             self.assertEqual(resolve_card(key, source, {}, REPO_ROOT)["version"], source["version"])
             script = REPO_ROOT / "dashboard/sonoff" / source.get("asset", f"{key}.js")
             self.assertFalse(script.read_bytes().startswith(b"// sonoff_version:"))
-        key, source = next(iter(local.items()))
+        key = "fixture-card"
         with TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "dashboard/sonoff" / "custom.js"
             path.parent.mkdir(parents=True)
             path.write_bytes(b"// sonoff_version: 9.9.9\nexport {};\n")
-            declared = {key: value for key, value in source.items() if key != "version"}
-            declared["asset"] = "custom.js"
+            declared = {"asset": "custom.js", "title": "Fixture", "integrations": ["zha"]}
             with self.assertRaisesRegex(ValueError, "SemVer"):
                 resolve_card(key, declared, {}, root)
             declared["version"] = "v1"

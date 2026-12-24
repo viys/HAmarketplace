@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from jsonschema import ValidationError
 
-from tools.catalog.tests.diagnostics import CatalogTestCase
+from tools.catalog.tests.diagnostics import FIXTURE_ROOT, CatalogTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from generate_catalog import build_from_sources, main
@@ -24,19 +24,29 @@ class PackageContractTest(CatalogTestCase):
         super().setUp()
         # Local builds must not query upstream releases.
         self.enterContext(patch("catalog_sources.github_api", side_effect=AssertionError("unexpected GitHub request")))
-        self.doc, _ = build_from_sources({}, repository="owner/repo", ref="master")
+        with patch("generate_catalog.REPO_ROOT", FIXTURE_ROOT), patch(
+            "generate_catalog.BLUEPRINTS_ROOT", FIXTURE_ROOT / "blueprints",
+        ):
+            self.doc, _ = build_from_sources({}, repository="owner/repo", ref="master")
 
     def test_device_bindings(self):
         """Reject ambiguous or invalid bindings in the shared contract."""
         # Start from a valid single-platform binding, independent of device ordering.
-        key = next(iter(self.doc["blueprints"]))
-        device = {"id": "demo", "model": "DEMO", "manufacturer": "SONOFF",
+        key = "fixture_link"
+        device = {"id": "demo", "model": ["DEMO"], "manufacturer": "SONOFF",
                   "match_rules": [{"id": "demo-zha", "integration": "zha",
                                    "predicates": {"manufacturer": "SONOFF", "model": "DEMO"}}],
                   "blueprints": {key: ["zha"]}}
         doc = {**self.doc, "devices": [device], "blueprints": {key: self.doc["blueprints"][key]},
                "quirks": {}, "dashboard": {}}
         validate_catalog(doc)
+        for bad in ("DEMO", [], [""], ["DEMO", "DEMO"]):
+            with self.subTest(model=bad), self.assertRaises(ValidationError):
+                validate_catalog(dict(doc, devices=[dict(device, model=bad)]))
+        with self.assertRaisesRegex(ValueError, "incomplete zha"):
+            validate_catalog(dict(doc, devices=[dict(device, model=["DEMO", "OTHER"])]))
+        with self.assertRaisesRegex(ValueError, "duplicate device match"):
+            validate_catalog(dict(doc, devices=[device, dict(device, id="other")]))
         for bad in ([key], {key: []}, {key: ["zha", "zha"]}, {key: ["z2m"]}):
             device["blueprints"] = bad
             with self.subTest(bad=bad):
@@ -52,10 +62,20 @@ class PackageContractTest(CatalogTestCase):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             json.loads('{"link":["zha"],"link":["mqtt"]}', object_pairs_hook=unique_json_object)
 
+    def test_fixture_paths(self):
+        """Keep traversal checks active even without real cards or Quirks."""
+        # Use the same URL and path checks as the workspace catalog.
+        self.check_paths(self.doc)
+
     def test_paths(self):
+        """Check all declared package paths in the working tree."""
+        # Real manifests may contain multiple resources of each type or none.
+        doc, _ = build_from_sources({}, repository="owner/repo", ref="master")
+        self.check_paths(doc)
+
+    def check_paths(self, remote):
         """Accept exact member names and reject URLs and traversal."""
         # Validate both controls before swapping a single URL or archive path.
-        remote = self.doc
         package = deepcopy(remote)
         for key, entry in package["blueprints"].items():
             entry["import_url"] = f"blueprints/automation/sonoff/{key}.yaml"
@@ -78,14 +98,15 @@ class PackageContractTest(CatalogTestCase):
                     with self.assertRaises(ValidationError) as error:
                         validate_catalog(remote)
                     self.assertEqual(list(error.exception.path), [kind, key, field])
-        for bad in ("../devices/images/a.png", "devices/images/x.svg", "https://example.org/device.png"):
-            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "invalid package image"):
-                with patch.dict(package["devices"][0], image=bad):
+        for device in package["devices"]:
+            for bad in ("../devices/images/a.png", "devices/images/x.svg", "https://example.org/device.png"):
+                with self.subTest(device=device["id"], bad=bad), patch.dict(device, image=bad):
+                    with self.assertRaisesRegex(ValueError, "invalid package image"):
+                        validate_package_catalog(package)
+        for key, card in package["dashboard"].items():
+            with self.subTest(card=key), patch.dict(card, download_url="../other.js"):
+                with self.assertRaisesRegex(ValueError, f"invalid package resource: {key}"):
                     validate_package_catalog(package)
-        key = next(iter(package["dashboard"]))
-        package["dashboard"][key]["download_url"] = "../other.js"
-        with self.assertRaisesRegex(ValueError, f"invalid package resource: {key}"):
-            validate_package_catalog(package)
 
     def test_timestamp(self):
         """Require a real UTC second, while keeping existing snapshots readable."""

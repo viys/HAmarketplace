@@ -739,17 +739,25 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await page.addScriptTag({ path: panelPath, type: "module" });
     const png = readFileSync(new URL("../fixtures/device.png", import.meta.url), "base64");
     await page.evaluate((picture) => {
-      const models = ["TEST-VALVE", "TEST-SENSOR", "TEST-PUMP", "X".repeat(80)].map((model, index) => ({
-        id: model.toLowerCase(), model, manufacturer: "SONOFF",
-        image_id: ["a".repeat(32), "a".repeat(32), "b".repeat(32)][index],
-        integrations: index === 0 ? ["mqtt", "zha"] : ["zha"],
-        blueprint_count: 1, quirk_count: 0, card_count: 0, extension_count: 1,
-        matched_count: index === 0 ? 2 : 0, matched_device_ids: index === 0 ? ["a", "b"] : [],
-        update_available: index === 0,
-      }));
-      const devices = ["a", "b", "unmatched"].map((id, index) => ({
-        id, name: ["Bedroom radiator", "Hall radiator", "X".repeat(90)][index],
-        model: "TEST-VALVE", integration: index === 1 ? "mqtt" : "zha",
+      // Assign capabilities to each fixture explicitly, independent of list position.
+      const single = {
+        manufacturer: "SONOFF", integrations: ["zha"], blueprint_count: 1,
+        quirk_count: 0, card_count: 0, extension_count: 1, matched_count: 0,
+        matched_device_ids: [], update_available: false,
+      };
+      const models = [
+        { ...single, id: "test-sensor", model: ["TEST-SENSOR"], image_id: "a".repeat(32) },
+        { ...single, id: "test-valve", model: ["TEST-VALVE", "TEST-ALIAS"], image_id: "a".repeat(32),
+          integrations: ["mqtt", "zha"], matched_count: 2, matched_device_ids: ["a", "b"], update_available: true },
+        { ...single, id: "test-pump", model: ["TEST-PUMP"], image_id: "b".repeat(32) },
+        { ...single, id: "long-label", model: ["X".repeat(80)] },
+      ];
+      const devices = [
+        { id: "a", name: "Bedroom radiator", integration: "zha" },
+        { id: "b", name: "Hall radiator", integration: "mqtt" },
+        { id: "unmatched", name: "X".repeat(90), integration: "zha" },
+      ].map((device) => ({
+        ...device, model: "TEST-VALVE",
         state: "compatible", reasons: ["supported"], compatible_count: 2, update_available: true,
       }));
       window.deviceInventory = devices;
@@ -829,15 +837,22 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     assert.deepEqual(await page.evaluate(() => window.imageRequests), ["/api/sonoff_device_hub/images/" + "a".repeat(32)]);
     await page.getByRole("button", { name: "Supported", exact: true }).click();
     const cards = page.getByRole("listitem").getByRole("button");
-    await cards.first().waitFor();
-    await cards.nth(1).locator("img").waitFor();
+    const valveCard = cards.filter({ hasText: "TEST-VALVE" });
+    const sensorCard = cards.filter({ hasText: "TEST-SENSOR" });
+    await valveCard.locator("img").waitFor();
+    await sensorCard.locator("img").waitFor();
     assert.equal(await cards.locator("img").count(), 2);
-    assert.equal(await cards.nth(2).locator("svg").count(), 1);
-    assert.equal(await cards.nth(3).locator("svg").count(), 1);
+    assert.equal(await cards.filter({ hasText: "TEST-PUMP" }).locator("svg").count(), 1);
+    assert.equal(await cards.filter({ hasText: "X".repeat(80) }).locator("svg").count(), 1);
     assert.deepEqual(await page.evaluate(() => window.imageRequests),
       ["a", "b"].map((key) => "/api/sonoff_device_hub/images/" + key.repeat(32)));
-    assert.match(await cards.first().innerText(), /In home: 2.*TEST-VALVE.*Zigbee2MQTT.*ZHA.*1 extension.*Update available/s);
-    assert.doesNotMatch(await cards.nth(1).innerText(), /In home|Zigbee2MQTT|Update available/);
+    assert.match(await valveCard.innerText(), /In home: 2.*TEST-VALVE.*Zigbee2MQTT.*ZHA.*1 extension.*Update available/s);
+    assert.doesNotMatch(await sensorCard.innerText(), /In home|Zigbee2MQTT|Update available/);
+    // The group stays compact while the full set remains available on hover.
+    assert.equal(await valveCard.locator("b").innerText(), "TEST-VALVE");
+    assert.equal(await valveCard.locator(".variant-count").innerText(), "+1");
+    assert.equal(await valveCard.locator(".supported-title").getAttribute("title"), "TEST-VALVE / TEST-ALIAS");
+    assert.equal(await sensorCard.locator(".variant-count").count(), 0);
 
     // The HA sidebar can narrow the panel even on a wide screen.
     for (const [width, columns, viewport = 1200] of [
@@ -858,19 +873,23 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await page.getByText("No results for this search.").waitFor();
     assert.equal(await cards.count(), 0);
     const summary = page.locator(".supported-tools .summary");
-    assert.equal(await summary.innerText(), "0 models");
+    assert.equal(await summary.innerText(), "0 products");
     await search.fill(" sensor ");
-    assert.equal(await summary.innerText(), "1 model");
+    assert.equal(await summary.innerText(), "1 product");
+    await search.fill("alias");
+    assert.equal(await cards.count(), 1);
+    assert.equal(await cards.locator("b").innerText(), "TEST-ALIAS");
+    assert.equal(await cards.locator(".variant-count").innerText(), "+1");
     await search.fill("sonoff");
     assert.equal(await cards.count(), 4);
-    assert.equal(await summary.innerText(), "4 models · 1 update available");
+    assert.equal(await summary.innerText(), "4 products · 1 update available");
     await search.fill("valve");
     assert.equal(await cards.count(), 1);
-    assert.equal(await summary.innerText(), "1 model · 1 update available");
+    assert.equal(await summary.innerText(), "1 product · 1 update available");
     await page.keyboard.press("Tab");
-    assert.equal(await cards.first().evaluate((button) => button.matches(":focus-visible")), true);
+    assert.equal(await cards.evaluate((button) => button.matches(":focus-visible")), true);
     await page.keyboard.press("Enter");
-    await page.getByRole("heading", { name: "TEST-VALVE" }).waitFor();
+    await page.getByRole("heading", { name: "TEST-VALVE / TEST-ALIAS" }).waitFor();
     await page.getByText("No extensions available for this model.").waitFor();
     assert.match(await hero.innerText(), /SONOFF.*Zigbee2MQTT.*ZHA.*In home: 2/s);
     assert.equal(await deviceLink.count(), 0);
@@ -902,7 +921,9 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await search.fill("sensor");
     await cards.click();
     await hero.getByText("TEST-SENSOR").waitFor();
-    await page.evaluate(() => { window.modelFixture.models[1].model = "Sensor revised"; });
+    await page.evaluate(() => {
+      window.modelFixture.models.find((item) => item.id === "test-sensor").model = ["Sensor revised"];
+    });
     await refresh();
     await hero.getByText("Sensor revised").waitFor();
     for (const [outcome, warning] of [
@@ -938,11 +959,16 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await page.evaluate(() => { window.modelFixture.missing = false; });
     await cards.click();
     await hero.waitFor();
-    await page.evaluate(() => { window.modelFixture.models.splice(1, 1); });
+    await page.evaluate(() => {
+      const { models } = window.modelFixture;
+      const index = models.findIndex((item) => item.id === "test-sensor");
+      if (index < 0) throw new Error("Missing sensor fixture");
+      models.splice(index, 1);
+    });
     await refresh();
     await retired.waitFor();
     assert.equal(await search.inputValue(), "sensor");
-    assert.equal(await summary.innerText(), "0 models");
+    assert.equal(await summary.innerText(), "0 products");
     await search.fill("xxx");
 
     // Two instances share a model and image. HA must receive the selected registry ID.
@@ -1001,7 +1027,7 @@ test("Supported groups extensions in English and adapts to the space left by the
     await page.addScriptTag({ path: panelPath, type: "module" });
     await page.evaluate(() => {
       const model = {
-        id: "test-valve", manufacturer: "SONOFF", model: "TEST-VALVE", integrations: ["zha", "mqtt"],
+        id: "test-valve", manufacturer: "SONOFF", model: ["TEST-VALVE"], integrations: ["zha", "mqtt"],
         blueprint_count: 2, quirk_count: 1, card_count: 1, extension_count: 4,
         matched_count: 0, matched_device_ids: [],
       };
@@ -1040,7 +1066,7 @@ test("Supported groups extensions in English and adapts to the space left by the
                 remove_in_settings: false,
               };
             case "sonoff_device_hub/get_quirk": return { quirk: {
-              extension_id: msg.extension_id, device_id: "catalog", device_model: model.model, state: "idle",
+              extension_id: msg.extension_id, device_id: "catalog", device_model: model.model.join(" / "), state: "idle",
               available_version: "1.0.0", installed_version: null, legacy_installed: false, update_available: false,
               operation_id: null, pending_action: null,
             } };
@@ -1182,7 +1208,7 @@ test("device-first home opens a managed device detail without top-level extensio
               }], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
             case "sonoff_device_hub/list_supported_devices":
               return { items: [{
-                id: "test-panel", manufacturer: "SONOFF", model: "TEST-PANEL", integrations: ["zha"],
+                id: "test-panel", manufacturer: "SONOFF", model: ["TEST-PANEL"], integrations: ["zha"],
                 blueprint_count: 1, quirk_count: 1, card_count: 0, extension_count: 2,
                 matched_count: 1, matched_device_ids: ["dev-1"], update_available: true,
               }], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
@@ -1241,7 +1267,7 @@ test("device-first home opens a managed device detail without top-level extensio
     await page.getByRole("button", { name: "All 1", pressed: true }).waitFor();
     await page.getByRole("button", { name: "Updates 1" }).waitFor();
     await page.getByRole("button", { name: "Supported", exact: true }).click();
-    await page.getByText("1 model · 1 update available", { exact: true }).waitFor();
+    await page.getByText("1 product · 1 update available", { exact: true }).waitFor();
     await page.getByRole("button", { name: /TEST-PANEL.*Update available/ }).waitFor();
     await page.getByRole("button", { name: "My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TEST-PANEL/ }).click();

@@ -94,10 +94,29 @@ class PublicationTests(CatalogTestCase):
         with self.assertRaisesRegex(ValueError, "conflicting"):
             production_devices([old], [dict(new, model="Y")], plan)
 
+    def test_group_published_models(self):
+        """Regroup identical held bindings without widening any match or changing the backup."""
+        from generate_catalog import migrate_blueprint_bindings
+        original = {"devices": [
+            dict(id=model.lower(), manufacturer="SONOFF", model=model, blueprints={}, quirks=["held"],
+                 match_rules=[dict(id=model.lower(), integration="zha", predicates={"model": model})])
+            for model in ("A", "B")
+        ]}
+        # The old site has scalar models and unrelated rule IDs.
+        old = migrate_blueprint_bindings(original, {})["devices"]
+        group = dict(old[0], id="group", model=["A", "B"],
+                     match_rules=[dict(d["match_rules"][0], id="group-" + d["id"]) for d in old])
+        plan = {"quirks": {"held": "keep"}, "blueprints": {}, "dashboard": {}}
+        self.assertEqual(production_devices(old, [group], plan), [group])
+        self.assertEqual(original["devices"][0]["model"], "A")
+        old[1]["quirks"] = []
+        with self.assertRaisesRegex(ValueError, "conflicting device"):
+            production_devices(old, [group], plan)
+
     def test_legacy_and_blocked_cards_during_blueprint_upgrade(self):
         """A card outage must not prevent a separate upgrade or restore a blocked URL."""
         base = "https://owner.github.io/repo"
-        devices = [dict(id="demo", manufacturer="SONOFF", model="Demo", quirks=[], blueprints={"demo": ["zha"]},
+        devices = [dict(id="demo", manufacturer="SONOFF", model=["Demo"], quirks=[], blueprints={"demo": ["zha"]},
                         dashboard=["card"], match_rules=[dict(id="zha-demo", integration="zha",
                         predicates=dict(manufacturer="SONOFF", model="Demo"))])]
         old_bp = dict(version="1.0.0", import_url=base + "/blueprints/automation/sonoff/demo.yaml")

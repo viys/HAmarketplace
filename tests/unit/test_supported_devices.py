@@ -26,6 +26,31 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         cls.data = validate_catalog_bundle(sample_catalog_bytes())
         cls.index_ids = [device["id"] for device in cls.data["devices"]]
 
+    def test_grouped_models_share_extensions_and_keep_physical_identity(self):
+        """Match the second model on both platforms without duplicating Supported rows."""
+        data = validate_catalog_bundle(sample_catalog_bytes())
+        valve = next(d for d in data["devices"] if d["id"] == "test-valve")
+        valve["model"].append("TEST-ALIAS")
+        for rule in list(valve["match_rules"]):
+            field = "model" if rule["integration"] == "zha" else "model_id"
+            valve["match_rules"].append(dict(rule, id=rule["id"] + "-alt",
+                                             predicates={"manufacturer": "SONOFF", field: "TEST-ALIAS"}))
+        # MQTT reports the actual SKU in model_id, while ZHA reports model.
+        inventory = ([
+            LocalDevice("a", "First", "SONOFF", "TEST-VALVE", None, "zha"),
+            LocalDevice("b", "Second", "SONOFF", "TEST-ALIAS", None, "zha"),
+            LocalDevice("c", "Third", "SONOFF", "Valve", "TEST-ALIAS", "mqtt"),
+        ], 0)
+        rows = [row for row in build_supported_devices(inventory, data) if row["id"] == valve["id"]]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["matched_device_ids"], ["a", "b", "c"])
+        self.assertEqual(catalog_device_detail(data, valve["id"])["model"], valve["model"])
+        view = build_view(inventory, data, "test")
+        self.assertEqual(view.card_models["c", "test-valve-card"], valve["id"])
+        self.assertEqual({d["id"]: d["model"] for d in view.devices},
+                         {"a": "TEST-VALVE", "b": "TEST-ALIAS", "c": "TEST-ALIAS"})
+        self.assertIn("TEST-ALIAS", view.blueprints("b")[0]["models"])
+
     def test_platform_scoped_blueprint_queries(self):
         """Select by actual integration even when no valve is paired."""
         data = validate_catalog_bundle(sample_catalog_bytes())
@@ -88,7 +113,8 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(detail)
         self.assertEqual(detail["blueprints"][0]["integrations"], ["zha"])
         data = validate_catalog_bundle(sample_catalog_bytes())
-        data["devices"][-1]["blueprints"]["test_target_link"].append("mqtt")
+        valve = next(item for item in data["devices"] if item["id"] == "test-valve")
+        valve["blueprints"]["test_target_link"].append("mqtt")
         row = next(r for r in build_supported_devices(([], 0), data) if r["id"] == "test-valve")
         self.assertEqual(row["blueprint_count"], 1)
         self.assertEqual(catalog_device_detail(data, "test-valve")["blueprints"][0]["integrations"], ["zha", "mqtt"])
@@ -160,4 +186,4 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({row["id"] for row in supported if row["update_available"]}, {"test-sensor", "test-panel"})
         self.assertTrue(next(row for row in supported_from_cards if row["id"] == "test-panel")["update_available"])
         for call in runtime.cards.async_list.await_args_list:
-            self.assertEqual([card["id"] for card in call.args[0]], ["test-panel-schedule-card", "test-valve-card"])
+            self.assertCountEqual([card["id"] for card in call.args[0]], ["test-panel-schedule-card", "test-valve-card"])

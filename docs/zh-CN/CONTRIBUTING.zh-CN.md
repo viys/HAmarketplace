@@ -11,11 +11,15 @@
 3. 在设备的 `blueprints` 映射、`quirks` 或 `dashboard` 列表中引用已有扩展 ID。仅新增型号时可省略扩展引用。
 4. 若影响用户兼容性，请在 PR 中说明受影响型号、集成与已验证前提。
 
+单型号可写为 `model: TEST-A`，多型号可写为 `model: [TEST-A, TEST-B]`。仅将共用图片、集成和扩展的型号归到同一条目。Supported 每个条目展示一张产品卡片，支持按任一型号搜索。My Devices 保留每台实际设备的型号。
+
+生成的 Catalog 和本地 ZIP 中，`devices[].model` 始终为非空字符串数组，型号不能重复。默认按型号和集成逐一生成匹配规则，每个产品最多 20 条。分组手写匹配规则时，每个平台都要覆盖组内全部型号。共用的 Quirk 必须注册所有 ZHA 型号。
+
 ### 可选产品图片
 
 将不超过 1 MiB、尺寸不超过 2048 × 2048 像素的静态 PNG 放入 `extensions/devices/images/`。文件名主体使用小写字母、数字、下划线和连字符，以字母或数字开头。在 `extensions/devices/catalog.yaml` 中填写 `image: images/trv-zbl.png`。相同图片的多个型号共用一个路径。省略该字段时显示占位图。Hub 重启后仍按 URL 复用缓存，替换图片时请使用新文件名。
 
-首批图片来自 Zigbee2MQTT 的 `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`，例如 [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png)。共用文件 `swv-zf.png` 和 `swv-zn.png` 分别取自 SWV-ZFE 和 SWV-ZNE。请先核对型号再共用图片。
+首批图片来自 Zigbee2MQTT 的 `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`，例如 [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png)。单通道水阀组共用取自 SWV-ZFE 的 `swv-zf.png`。请先核对型号再共用图片。
 
 ## 添加或更新 Blueprint
 

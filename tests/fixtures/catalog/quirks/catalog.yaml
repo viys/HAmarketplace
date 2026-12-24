@@ -1,0 +1,12 @@
+panel-quirk:
+  repository: example/handlers
+  commit: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  branch: panel
+  file: zhaquirks/panel.py
+  version: 1.0.0
+sensor-quirk:
+  repository: example/handlers
+  commit: cccccccccccccccccccccccccccccccccccccccc
+  branch: sensor
+  file: zhaquirks/sensor.py
+  version: 1.0.0

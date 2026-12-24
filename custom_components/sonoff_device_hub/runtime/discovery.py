@@ -197,10 +197,11 @@ def build_view(
             for integration in cards[card_id]["integrations"]:
                 manufacturer = catalog_device["manufacturer"]
                 field = "model_id" if integration == "mqtt" else "model"
-                card_identities[(integration, manufacturer, catalog_device["model"], card_id)] = catalog_device["id"]
-                card_rules[f"{integration}:{manufacturer}"].append((
-                    card_id, {"manufacturer": manufacturer, field: catalog_device["model"]},
-                ))
+                for model in catalog_device["model"]:
+                    card_identities[(integration, manufacturer, model, card_id)] = catalog_device["id"]
+                    card_rules[f"{integration}:{manufacturer}"].append((
+                        card_id, {"manufacturer": manufacturer, field: model},
+                    ))
     models = {key: item["model"] for key, item in catalog_devices.items()}
     update_ids = updates or set()
     # Display name only; downloads use ExtensionsSource (const / config options).
@@ -217,7 +218,7 @@ def build_view(
             "id": identity, "type": "blueprint", "selection": selected,
             "device_ids": device_ids, "source_path": relative,
         })
-        model_labels = [models[key] for key in device_ids]
+        model_labels = [model for key in device_ids for model in models[key]]
         summary = {
             "id": identity,
             "name": humanize_blueprint(relative, model_labels),
@@ -360,7 +361,7 @@ def build_supported_devices(
                 if not card or device.integration not in card.get("integrations", []):
                     continue
                 field = "model_id" if device.integration == "mqtt" else "model"
-                if device.manufacturer == item["manufacturer"] and getattr(device, field) == item["model"]:
+                if device.manufacturer == item["manufacturer"] and getattr(device, field) in item["model"]:
                     if device.id not in matched[catalog_id]:
                         matched[catalog_id].append(device.id)
 
@@ -408,7 +409,7 @@ def catalog_device_detail(catalog: dict | None, catalog_device_id: str) -> dict 
         identity = blueprint_id(relative)
         blueprints.append({
             "id": identity,
-            "name": humanize_blueprint(relative, [item["model"]]),
+            "name": humanize_blueprint(relative, item["model"]),
             "integrations": list(platforms),
             "source_path": relative,
             "test_only": False,

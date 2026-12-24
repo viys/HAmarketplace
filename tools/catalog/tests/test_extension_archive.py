@@ -8,16 +8,20 @@ from zipfile import ZipFile
 
 from jsonschema import ValidationError
 
-from tools.catalog.tests.diagnostics import CatalogTestCase
+from tools.catalog.tests.diagnostics import FIXTURE_ROOT, CatalogTestCase
 from tools.package import package_extensions as pkg
 
 
-class ExtensionArchiveTests(CatalogTestCase):
+class ArchiveCase(CatalogTestCase):
     """Exercise workspace bytes, pinned scripts and release metadata together."""
 
+    source = pkg.gen.REPO_ROOT
+
     def setUp(self):
-        """Use real manifests, replacing network bytes with isolated fixtures."""
+        """Use the selected manifests, replacing network bytes with isolated fixtures."""
         super().setUp()
+        self.enterContext(patch.object(pkg.gen, "REPO_ROOT", self.source))
+        self.enterContext(patch.object(pkg.gen, "BLUEPRINTS_ROOT", self.source / "blueprints"))
         # Include all declared models in the fixture registration.
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -27,13 +31,11 @@ class ExtensionArchiveTests(CatalogTestCase):
         devices = pkg.gen.load_devices(pkg.gen.REPO_ROOT / "devices/catalog.yaml")
         self.images = {d["id"]: d["image"] for d in devices if "image" in d}
         self.scripts = {}
-        self.models = {}
         for device in devices:
             for key in device["quirks"]:
                 for rule in device["match_rules"]:
                     if rule["integration"] == "zha":
                         model = rule["predicates"]["model"]
-                        self.models.setdefault(key, model)
                         self.scripts.setdefault(key, bytearray()).extend(f'QuirkBuilder("SONOFF", "{model}")\n'.encode())
         self.pin = self.enterContext(patch.object(pkg.sources, "resolve_quirk",
                                                   side_effect=lambda key, *_: ({}, bytes(self.scripts[key]))))
@@ -41,20 +43,25 @@ class ExtensionArchiveTests(CatalogTestCase):
         self.asset = self.enterContext(patch.object(pkg.sources, "download", return_value=b"module"))
         cards = pkg.gen.load_cards(pkg.gen.REPO_ROOT / "dashboard/catalog.yaml")
         upstream = {k: v for k, v in cards.items() if "repository" in v}
-        self.card = next(iter(upstream))
-        releases = {}
+        self.releases = {}
         for key, source in upstream.items():
             repo = source["repository"]
             asset = source.get("asset", key + ".js")
             url = f"https://github.com/{repo}/releases/download/v1.2.3/{asset}"
-            release = releases.setdefault(f"repos/{repo}/releases/latest", dict(
+            release = self.releases.setdefault(f"repos/{repo}/releases/latest", dict(
                 id=1, tag_name="v1.2.3", draft=False, prerelease=False, assets=[],
             ))
             if not any(item["name"] == asset for item in release["assets"]):
                 release["assets"].append(dict(name=asset, size=6, browser_download_url=url))
-        self.release = releases[f"repos/{upstream[self.card]['repository']}/releases/latest"]
-        self.api = self.enterContext(patch.object(pkg.sources, "github_api", side_effect=releases.__getitem__))
-        self.key = next(iter(pkg.gen.load_yaml(pkg.gen.REPO_ROOT / "quirks/catalog.yaml")))
+        self.api = self.enterContext(patch.object(pkg.sources, "github_api", side_effect=self.releases.__getitem__))
+
+
+class ExtensionArchiveTests(ArchiveCase):
+    """Exercise cache and failure paths with a controlled set of resources."""
+
+    source = FIXTURE_ROOT
+    key = "panel-quirk"
+    card = "remote-card"
 
     def test_cached_build(self):
         """Warm default and offline builds never query GitHub, including releases."""
@@ -71,23 +78,25 @@ class ExtensionArchiveTests(CatalogTestCase):
 
     def test_offline_and_repair(self):
         """Missing or damaged entries fail offline and reload individually online."""
-        with self.assertRaisesRegex(ValueError, self.key):
+        with self.assertRaisesRegex(ValueError, "offline cache"):
             pkg.build([], mode="offline")
         self.pin.assert_not_called()
         expected = pkg.build([])
-        self.pin.reset_mock()
-        self.api.reset_mock()
-        self.asset.reset_mock()
-        # Corrupt one file of each kind, without changing the declarations.
+        # Damage each cache entry in isolation and verify only its source is fetched.
         for kind in ("dashboard", "quirks"):
-            entry = next((self.cache / kind).glob("*.cache"))
-            entry.write_bytes(entry.read_bytes() + b"x")
-            with self.assertRaisesRegex(ValueError, "offline cache"):
-                pkg.build([], mode="offline")
-            self.assertEqual(pkg.build([]), expected)
-        self.pin.assert_called_once()
-        self.api.assert_called_once()
-        self.asset.assert_called_once()
+            entries = list((self.cache / kind).glob("*.cache"))
+            self.assertTrue(entries, kind)
+            for entry in entries:
+                self.pin.reset_mock()
+                self.api.reset_mock()
+                self.asset.reset_mock()
+                entry.write_bytes(entry.read_bytes() + b"x")
+                with self.assertRaisesRegex(ValueError, "offline cache"):
+                    pkg.build([], mode="offline")
+                self.assertEqual(pkg.build([]), expected)
+                self.assertEqual(self.pin.call_count, int(kind == "quirks"))
+                self.assertEqual(self.api.call_count, int(kind == "dashboard"))
+                self.assertEqual(self.asset.call_count, int(kind == "dashboard"))
 
     def test_refresh(self):
         """Explicit refresh updates both pins and card releases, retaining good bytes on failure."""
@@ -99,8 +108,10 @@ class ExtensionArchiveTests(CatalogTestCase):
         # Change the upstream tag and asset without touching the declaration.
         self.asset.side_effect = None
         self.asset.return_value = b"new js"
-        self.release["tag_name"] = "v2.0.0"
-        for asset in self.release["assets"]:
+        source = pkg.gen.load_cards(self.source / "dashboard/catalog.yaml")[self.card]
+        release = self.releases[f"repos/{source['repository']}/releases/latest"]
+        release["tag_name"] = "v2.0.0"
+        for asset in release["assets"]:
             asset["browser_download_url"] = asset["browser_download_url"].replace("v1.2.3", "v2.0.0")
         self.pin.reset_mock()
         doc, files = pkg.build([], mode="refresh")
@@ -145,18 +156,9 @@ class ExtensionArchiveTests(CatalogTestCase):
             self.assertIn(b'\n  "blueprints": {\n', raw)
             doc = json.loads(raw)
             pkg.validate_package_catalog(doc)
-            preview, _ = pkg.gen.build_from_sources({}, repository="owner/repo")
-            self.assertEqual({d["id"]: d["blueprints"] for d in doc["devices"]},
-                             {d["id"]: d["blueprints"] for d in preview["devices"]})
-            legacy = dict(doc["devices"][0], blueprints=list(doc["devices"][0]["blueprints"]))
-            with self.assertRaises(ValidationError):
-                pkg.validate_package_catalog({**doc, "devices": [legacy, *doc["devices"][1:]]})
-            self.assertEqual({d["id"]: d["image"] for d in doc["devices"] if "image" in d}, self.images)
-            images = self.images.values()
-            self.assertCountEqual(set(images), [p for p in archive.namelist() if p.endswith(".png")])
-            for path in set(images):
-                self.assertEqual(archive.read(path), (pkg.gen.REPO_ROOT / path).read_bytes())
-            self.assertLessEqual(second.stat().st_size, 32 * 1024 * 1024)
+            panel = next(d for d in doc["devices"] if d["id"] == "fixture-panel")
+            with patch.dict(panel, blueprints=list(panel["blueprints"])), self.assertRaises(ValidationError):
+                pkg.validate_package_catalog(doc)
             self.assertEqual(doc["built_at"], "2026-12-18T07:30:42Z")
             card = doc["dashboard"][self.card]
             self.assertEqual(card["version"], "1.2.3")
@@ -199,7 +201,7 @@ class ExtensionArchiveTests(CatalogTestCase):
     def test_cross_quirk_alias(self):
         """An extra registration can conflict even when the declared IDs differ."""
         # Reuse a model registered by a different Quirk.
-        alias = next(model for key, model in self.models.items() if key != self.key)
+        alias = "TEST-SENSOR"
         script = self.root / "conflict.py"
         script.write_bytes(self.scripts[self.key].rstrip() + f'.also_applies_to("SONOFF","{alias}")'.encode())
         with self.assertRaisesRegex(ValueError, "duplicate Quirk registration") as error:
@@ -219,3 +221,36 @@ class ExtensionArchiveTests(CatalogTestCase):
                 with self.assertRaisesRegex(ValueError, f"{self.card}: {reason}"):
                     pkg.build([])
         self.assert_diagnostic(f"WARNING: {self.card}: latest release not refreshed (no allowed stable release)")
+
+
+class WorkspaceArchiveTests(ArchiveCase):
+    """Verify the complete working tree independently of synthetic cache tests."""
+
+    def test_declared_assets(self):
+        """Compare the actual ZIP with declared resources, including shared artwork."""
+        # Derive the expected paths from each manifest, including empty categories.
+        preview, _ = pkg.gen.build_from_sources({}, repository="owner/repo")
+        with ZipFile(pkg.export(self.root, [])) as archive:
+            doc = json.loads(archive.read("catalog.json"))
+            pkg.validate_package_catalog(doc)
+            self.assertCountEqual((d["id"] for d in doc["devices"]), (d["id"] for d in preview["devices"]))
+            for field in ("model", "match_rules", "blueprints", "quirks", "dashboard"):
+                self.assertEqual({d["id"]: d.get(field) for d in doc["devices"]},
+                                 {d["id"]: d.get(field) for d in preview["devices"]}, field)
+            self.assertEqual({d["id"]: d["image"] for d in doc["devices"] if "image" in d}, self.images)
+            expected = {"catalog.json", *self.images.values()}
+            for path in set(self.images.values()):
+                self.assertEqual(archive.read(path), (self.source / path).read_bytes())
+            for kind, field in (("blueprints", "import_url"), ("dashboard", "download_url"), ("quirks", "download_url")):
+                self.assertEqual(doc[kind].keys(), preview[kind].keys())
+                expected.update(entry[field] for entry in doc[kind].values())
+            self.assertCountEqual(archive.namelist(), expected)
+            for bp in doc["blueprints"].values():
+                self.assertEqual(archive.read(bp["import_url"]), (self.source / bp["import_url"]).read_bytes())
+            for key, script in self.scripts.items():
+                self.assertEqual(archive.read(doc["quirks"][key]["download_url"]), script)
+            for key, source in pkg.gen.load_cards(self.source / "dashboard/catalog.yaml").items():
+                body = (b"module" if "repository" in source else
+                        (self.source / "dashboard/sonoff" / source.get("asset", key + ".js")).read_bytes())
+                self.assertEqual(archive.read(doc["dashboard"][key]["download_url"]), body)
+            self.assertLessEqual(Path(archive.filename).stat().st_size, 32 * 1024 * 1024)
