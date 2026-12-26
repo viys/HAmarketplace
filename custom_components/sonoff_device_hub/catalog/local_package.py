@@ -25,6 +25,7 @@ from ..quirks.quirk_preflight import MAX_QUIRK_BYTES, catalog_quirk_target
 MAX_UPLOAD = 32 * 1024 * 1024
 MAX_TOTAL = 128 * 1024 * 1024
 PUBLIC = "sonoff_device_hub/blueprints"
+_LOCAL_ROUTE = "sonoff_device_hub.local_route"
 
 
 @dataclass
@@ -156,6 +157,28 @@ def publish(root: Path, private: Path, package: Package | None) -> None:
     for name in owned.keys() - desired.keys():
         (directory / name).unlink(missing_ok=True)
     atomic_file(ledger, json.dumps({k: [sha256(v).hexdigest()] for k, v in desired.items()}).encode())
+
+
+async def async_ensure_local(hass) -> None:
+    """Serve config/www at /local when HA started before that directory existed."""
+    data = getattr(hass, "data", None)
+    config = getattr(hass, "config", None)
+    http = getattr(hass, "http", None)
+    if data is None or config is None or http is None or not hasattr(http, "async_register_static_paths"):
+        return
+    if data.get(_LOCAL_ROUTE):
+        return
+    www = Path(config.path("www"))
+    if not await hass.async_add_executor_job(www.is_dir):
+        return
+    from homeassistant.components.http import StaticPathConfig
+    try:
+        # cache_headers=False keeps a replaced blueprint visible to the importer.
+        await http.async_register_static_paths([StaticPathConfig("/local", str(www), False)])
+    except Exception:
+        # Frontend already owns /local when www existed at process start.
+        pass
+    data[_LOCAL_ROUTE] = True
 
 
 async def check_static(hass, package: Package, key: str) -> str:

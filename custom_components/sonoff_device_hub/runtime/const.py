@@ -11,6 +11,8 @@ CONF_CATALOG_URL = "catalog_url"
 CONF_CATALOG_FAKE_IP = "catalog_fake_ip"
 CONF_CATALOG_INSTALL = "catalog_install"
 CONF_CATALOG_LOCAL_DIGEST = "catalog_local_digest"
+CONF_DEVELOPER = "developer"
+DEVELOPER_ENV = "SONOFF_DEVICE_HUB_DEVELOPER"
 
 # ---------------------------------------------------------------------------
 # Production GitHub hosting (single place to retarget Hub + Extensions)
@@ -43,4 +45,3 @@ DEFAULT_EXTENSIONS_OWNER = DEFAULT_EXTENSIONS_REPOSITORY.split("/", 1)[0]
 DEFAULT_EXTENSIONS_REPO_NAME = DEFAULT_EXTENSIONS_REPOSITORY.split("/", 1)[1]
 DEFAULT_EXTENSIONS_URL = f"https://github.com/{DEFAULT_EXTENSIONS_REPOSITORY}"
 PAGES_BASE_URL = f"https://{DEFAULT_EXTENSIONS_OWNER}.github.io/{DEFAULT_EXTENSIONS_REPO_NAME}"
-PUBLISHED_CATALOG_URL = f"{PAGES_BASE_URL}/catalog.json"

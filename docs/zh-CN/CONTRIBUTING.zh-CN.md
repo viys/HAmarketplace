@@ -27,7 +27,7 @@
 2. 在 YAML 中描述角色与所需设备或实体，并声明最低 Home Assistant 版本。
 3. 在每个设备的 `blueprints` 映射下填写蓝图 ID 和平台。例如 TP-WGZBA 填写 `trv_target_temperature_link_tp_wgzba: [zha, mqtt]`，TRV-ZBL 填写 `trv_target_temperature_link_tp_wgzba: [zha]`。根据实际自动化逻辑核实选择器警告。在 [`extensions/blueprints/tests/`](../../extensions/blueprints/tests) 添加或更新匹配的 `test_<filename>.py`，覆盖支持的集成、输入校验，以及变更涉及的状态流转或时序。
 
-正式发布把每个蓝图放到一个固定的 Pages 地址，地址中不包含版本号。Home Assistant 更新时会再次获取已保存的地址。同版本修改会保留生产站原 YAML 文件。
+Hub 打包会把每个蓝图放进随包 extensions ZIP。Home Assistant 更新时会再次获取已保存的 `/local/` 地址。YAML 逻辑变化时提高蓝图版本。
 
 ## 注册或更新 ZHA Quirk
 
@@ -43,7 +43,7 @@
 
 Dashboard 只收录 SONOFF 官方模块。本地卡片的平台列表不能为空，且必须属于该设备平台。同一张本地卡片出现在两台设备上时，平台列表必须一致。Hub 会拒绝 Dashboard 下载地址指向 GitHub Release 资产的目录。
 
-正式发布把 SONOFF 官方模块放到固定的 `dashboard/sonoff/<file>.js` 地址。模块变化时提高 `@version`。同版本修改会保留生产站原文件。每个 SONOFF 官方模块都要在 [`extensions/dashboard/tests/`](../../extensions/dashboard/tests) 保留一个专用的 `<stem>.test.mjs`。公共检查放在 `extensions/dashboard/tests/common/`。Dashboard 测试会查找每个本地模块和专用测试对应的模块；模块或专用测试缺少、多余时失败。
+Hub 打包把 SONOFF 官方模块放进随包 ZIP 的 `dashboard/sonoff/<file>.js`。模块变化时提高 `@version`。每个 SONOFF 官方模块都要在 [`extensions/dashboard/tests/`](../../extensions/dashboard/tests) 保留一个专用的 `<stem>.test.mjs`。公共检查放在 `extensions/dashboard/tests/common/`。Dashboard 测试会查找每个本地模块和专用测试对应的模块；模块或专用测试缺少、多余时失败。
 
 ## 提交前校验
 

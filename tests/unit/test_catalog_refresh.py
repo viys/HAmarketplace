@@ -9,19 +9,19 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, call, patch
 
 from custom_components.sonoff_device_hub import _refresh_until_reachable
-from custom_components.sonoff_device_hub.config_flow import DeviceHubOptionsFlow
+from custom_components.sonoff_device_hub.runtime.developer import developer_enabled
 from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, build_view
 from custom_components.sonoff_device_hub.runtime.events import EventLog
-from custom_components.sonoff_device_hub.catalog.registry import Registry, Response, read_local_catalog
+from custom_components.sonoff_device_hub.catalog.registry import Registry, read_local_catalog
 from custom_components.sonoff_device_hub.runtime.const import (
     DEFAULT_EXTENSIONS_REF,
     DEFAULT_EXTENSIONS_REPOSITORY,
     PAGES_BASE_URL,
-    PUBLISHED_CATALOG_URL,
 )
 from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError
 from custom_components.sonoff_device_hub.catalog.public_urls import PublicResolver
-from support.catalog_sample import sample_catalog_bytes, sample_catalog_text
+from support.bundled_package import write_bundled_package
+from support.catalog_sample import sample_catalog_text
 
 
 DEVICE = {
@@ -50,7 +50,7 @@ class FakeHass:
 
 
 class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
-    """Exercise single-request Pages refresh and isolated local files."""
+    """Exercise bundled catalog refresh and isolated local files."""
 
     async def asyncSetUp(self):
         """Make independent cache and HA config paths for each test."""
@@ -59,6 +59,13 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.hass.config = SimpleNamespace(path=lambda *parts: str(self.root.joinpath(*parts)))
         self.cache = self.root / ".storage" / "sonoff_device_hub.catalog"
         self.fetch = AsyncMock()
+        self.bundled = self.root / "bundled" / "extensions.zip"
+        write_bundled_package(self.bundled)
+        self.enterContext(patch(
+            "custom_components.sonoff_device_hub.catalog.registry.bundled_archive_path",
+            return_value=self.bundled,
+        ))
+        self.enterContext(patch("homeassistant.helpers.network.get_url", return_value="http://127.0.0.1:18123"))
 
     def catalog(self, version="1.0.0"):
         """Build a valid schema 1 body with one device, Blueprint and Quirk."""
@@ -85,68 +92,43 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
             }},
         }).encode()
 
-    async def test_reload_after_array_cache(self):
-        """Discard obsolete device arrays and fetch the mapping without a stale ETag."""
-        registry = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
-        self.fetch.return_value = Response(200, '"current"', self.catalog())
-        await registry.async_refresh()
-        # Preserve a realistic envelope while simulating the previous wire shape.
-        cache = json.loads(registry.path.read_bytes())
-        raw = json.loads(cache["wire"])
-        raw["devices"][0]["blueprints"] = ["test_contact_link"]
-        cache["wire"] = json.dumps(raw)
-        registry.path.write_text(json.dumps(cache), encoding="utf-8")
-        reboot = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
-        await reboot.async_load()
-        self.assertIsNone(reboot.catalog)
-        self.assertFalse(reboot.path.exists())
-        self.fetch.reset_mock()
-        self.assertEqual((await reboot.async_refresh())["outcome"], "updated")
-        self.fetch.assert_awaited_once_with(None)
-        self.assertEqual(reboot.catalog.raw, self.catalog())
-
-    async def test_official_uses_one_request_per_refresh(self):
-        """Cache valid bytes, replace a changed catalog, and reject an invalid body."""
-        registry = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
-        await registry.async_load()
-        original = self.catalog()
-        self.fetch.return_value = Response(200, '"v3"', original)
+    async def test_bundled_refresh_reloads_the_shipped_archive(self):
+        """Startup and refresh read the packaged extensions ZIP without a network request."""
+        registry = Registry(self.hass, self.cache, EventLog(), catalog_file="")
+        await registry.async_restore_source({})
+        self.assertEqual(registry.mode, "bundled")
+        self.assertTrue(registry.allow_install)
+        self.assertEqual(registry.catalog.data["blueprints"]["test_contact_link"]["version"], "1.0.0")
+        status = registry.status()
+        self.assertEqual(status["active_digest"], registry.package.digest)
+        self.assertIsNone(status["package_digest"])
+        self.assertIsNone(status["imported_at"])
+        write_bundled_package(self.bundled, version="2.0.0")
         self.assertEqual((await registry.async_refresh())["outcome"], "updated")
-        for response, error in (
-            (Response(304), None),
-            (Response(200, body=b"{}"), "invalid_schema"),
-        ):
-            self.fetch.reset_mock()
-            self.fetch.return_value = response
-            self.assertEqual((await registry.async_refresh())["safe_error"], error)
-            self.fetch.assert_awaited_once_with('"v3"')
-            self.assertEqual(registry.catalog.raw, original)
-        updated = self.catalog(version="2.0.0")
-        self.fetch.reset_mock()
-        self.fetch.return_value = Response(200, '"v4"', updated)
-        self.assertIsNone((await registry.async_refresh())["safe_error"])
-        self.assertEqual(registry.catalog.raw, updated)
-        self.fetch.side_effect = TimeoutError
-        self.assertEqual((await registry.async_refresh())["safe_error"], "timeout")
-        self.assertEqual(registry.catalog.raw, updated)
+        self.assertEqual(registry.catalog.data["blueprints"]["test_contact_link"]["version"], "2.0.0")
+        self.fetch.assert_not_awaited()
+
+    async def test_invalid_bundled_archive_keeps_the_last_catalog(self):
+        """A damaged shipped archive reports an error and leaves the previous catalog."""
+        registry = Registry(self.hass, self.cache, EventLog(), catalog_file="")
+        await registry.async_restore_source({})
+        original = registry.catalog.raw
+        self.bundled.write_bytes(b"not-a-zip")
+        self.assertEqual((await registry.async_refresh())["safe_error"], "package_invalid")
+        self.assertEqual(registry.catalog.raw, original)
 
     async def test_refresh_compares_extensions_before_the_panel_sees_it(self):
-        """A finished refresh includes the version comparison; a rejected body does not."""
-        registry = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
-        await registry.async_load()
+        """A finished bundled refresh includes the version comparison."""
+        registry = Registry(self.hass, self.cache, EventLog(), catalog_file="")
+        await registry.async_restore_source({})
         seen = []
 
         async def after_catalog():
             seen.append(registry.outcome)
 
         registry.after_catalog = after_catalog
-        self.fetch.return_value = Response(200, '"v3"', self.catalog())
         self.assertEqual((await registry.async_refresh())["outcome"], "updated")
-        self.fetch.return_value = Response(304)
-        self.assertEqual((await registry.async_refresh())["outcome"], "unchanged")
-        self.fetch.return_value = Response(200, body=b"{}")
-        self.assertEqual((await registry.async_refresh())["safe_error"], "invalid_schema")
-        self.assertEqual(seen, ["refreshing", "refreshing"])
+        self.assertEqual(seen, ["updated"])
 
     async def test_local_accepts_rebuild_and_keeps_separate_last_good(self):
         """Replace local bytes at the same revision without a network fetch."""
@@ -169,118 +151,71 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(other.catalog)
         self.fetch.assert_not_awaited()
 
-    async def test_options_validate_target_before_switching(self):
-        """Keep existing options on failure and reuse the verified official cache."""
-        raw = sample_catalog_bytes()
-        initial = {"other_option": "kept"}
-        registry = Registry(self.hass, self.cache, EventLog(), self.fetch, mode="official")
-        await registry.async_load()
-        self.fetch.return_value = Response(200, '"official"', self.catalog())
-        await registry.async_refresh()
-        entry = SimpleNamespace(options=initial, runtime_data=SimpleNamespace(registry=registry))
-        flow = DeviceHubOptionsFlow(entry)
-        with patch.object(flow, "async_create_entry", side_effect=lambda **fields: fields), patch.object(
-            flow, "async_show_form", side_effect=lambda **fields: fields,
-        ):
-            form = await flow.async_step_init()
-            source = next(
-                validator
-                for key, validator in form["data_schema"].schema.items()
-                if getattr(key, "schema", key) == "catalog_source"
-            )
-            self.assertEqual(source.config["translation_key"], "catalog_source")
-            self.assertEqual(source.config["options"], ["official", "custom", "local"])
-            rejected = await flow.async_step_init({"catalog_source": "local", "catalog_json": "{}"})
-            self.assertEqual(rejected["errors"], {"base": "invalid_schema"})
-            self.assertEqual(entry.options, initial)
-            saved = await flow.async_step_init({"catalog_source": "local", "catalog_json": raw.decode()})
-            self.assertEqual(saved["data"], {**initial, "catalog_mode": "local", "catalog_url": "",
-                                             "catalog_install": False, "catalog_fake_ip": False})
-            self.assertEqual(registry.catalog.raw, raw)
-            self.assertEqual((await registry.async_refresh(manual=True))["safe_error"], "local_catalog")
-            self.fetch.assert_awaited_once()
-
-    async def test_custom_refresh_waits_for_switch_and_isolates_cache(self):
-        """One request per refresh, isolated ETags and preservation on invalid switches."""
-        raw = sample_catalog_bytes()
+    async def test_legacy_remote_options_restore_the_bundled_catalog(self):
+        """Ignore saved Official, Custom URL and Paste JSON options after an upgrade."""
         registry = Registry(self.hass, self.cache, EventLog(), mode="official")
-        first = "https://example.com/first.json"
-        second = "https://example.com/second.json"
-        entered, release = asyncio.Event(), asyncio.Event()
-
-        async def fetch_catalog(url, *, etag=None, allow_fake_ip=False, official=False):
-            """Hold a refresh while a new source is selected."""
-            if url == first and etag:
-                entered.set()
-                await release.wait()
-                return Response(304)
-            return Response(200, '"one"' if url == first else '"two"', raw)
-
-        with patch("custom_components.sonoff_device_hub.catalog.registry._fetch_json", side_effect=fetch_catalog) as fetch:
-            await registry.async_select("custom", first, None, False)
-            first_path = registry.path
-            refreshing = asyncio.create_task(registry.async_refresh())
-            await asyncio.wait_for(entered.wait(), 2)
-            changing = asyncio.create_task(registry.async_select("custom", second, None, True))
-            await asyncio.sleep(0)
-            self.assertEqual(registry.url, first)
-            release.set()
-            await refreshing
-            await changing
-            self.assertEqual(fetch.await_args_list, [
-                call(first, etag=None, allow_fake_ip=False, official=False),
-                call(first, etag='"one"', allow_fake_ip=False, official=False),
-                call(second, etag=None, allow_fake_ip=False, official=False),
-            ])
-            self.assertEqual(registry.url, second)
-            self.assertNotEqual(registry.path, first_path)
-            self.assertFalse(registry.allow_install)
-            await registry.async_select("custom", second, None, True)
-            self.assertTrue(registry.allow_install)
-            with self.assertRaisesRegex(CatalogError, "invalid_source_path"):
-                await registry.async_select("custom", "https://127.0.0.1/catalog.json", None, False)
-            with self.assertRaises(CatalogError):
-                await registry.async_select("local", "", "{}", False)
-            self.assertEqual(registry.url, second)
-            self.assertEqual(registry.catalog.etag, '"two"')
-
-    async def test_pasted_source_restores_without_network(self):
-        """Pasted state survives restart, handles same revision updates, and revokes prior trust."""
-        raw = sample_catalog_text()
-        registry = Registry(self.hass, self.cache, EventLog(), mode="official")
-        await registry.async_select("local", "", raw, True)
-        self.assertFalse(registry.allow_install)
-        await registry.async_select("local", "", None, True)
+        await registry.async_restore_source({
+            "catalog_mode": "custom", "catalog_url": "https://example.com/catalog.json",
+        })
+        self.assertEqual(registry.mode, "bundled")
         self.assertTrue(registry.allow_install)
-        changed = raw.replace("TEST-PANEL Weekly Schedule", "Fork schedule")
-        await registry.async_select("local", "", changed, True)
-        self.assertFalse(registry.allow_install)
-        restored = Registry(self.hass, self.cache, EventLog(), self.fetch, mode="local")
-        await restored.async_load()
-        self.assertEqual(restored.catalog.raw, changed.encode())
-        self.assertEqual((await restored.async_refresh(manual=True))["safe_error"], "local_catalog")
-        self.fetch.assert_not_awaited()
+        self.assertIsNotNone(registry.catalog)
 
-    async def test_remembered_url_and_paste_survive_other_sources(self):
-        """Keep the last custom URL and pasted catalog after another source is saved."""
-        raw = sample_catalog_text()
-        url = "https://example.com/catalog.json"
-        registry = Registry(self.hass, self.cache, EventLog(), mode="official")
-        with patch(
-            "custom_components.sonoff_device_hub.catalog.registry._fetch_json",
-            return_value=Response(200, '"saved"', sample_catalog_bytes()),
-        ) as fetch:
-            await registry.async_select("custom", url, None, False)
-            await registry.async_select("local", "", raw, False)
-            self.assertEqual(registry.url, url)
-            self.assertEqual(registry.remembered_pasted(), raw)
-            await registry.async_select("official", "", None, False)
-            self.assertEqual(registry.mode, "official")
-            self.assertEqual(registry.url, url)
-            self.assertEqual(registry.remembered_pasted(), raw)
-            fetch.assert_awaited_with(PUBLISHED_CATALOG_URL, etag=None, allow_fake_ip=False, official=True)
-        await registry.async_select("local", "", None, False)
-        self.assertEqual(registry.catalog.raw.decode(), raw)
+    async def test_developer_package_restores_only_when_developer_mode_is_on(self):
+        """A saved Local ZIP stays active only while developer mode is enabled."""
+        registry = Registry(self.hass, self.cache, EventLog())
+        registry.developer = True
+        await registry.async_restore_source({})
+        from support.bundled_package import bundled_package_bytes
+        from custom_components.sonoff_device_hub.catalog.local_package import parse_package
+        blob = bundled_package_bytes(change=b"\n# developer\n")
+        package = parse_package(blob)
+        registry.preview = ("admin", "token", registry.source_generation, 10**12, package, blob)
+        with patch("custom_components.sonoff_device_hub.catalog.registry.check_static", AsyncMock()):
+            await registry.async_activate("admin", "token")
+        options = registry.source_options()
+        restored = Registry(self.hass, self.cache, EventLog())
+        restored.developer = True
+        await restored.async_restore_source(options)
+        self.assertEqual(restored.mode, "package")
+        self.assertEqual(restored.status()["active_digest"], package.digest)
+        closed = Registry(self.hass, self.cache, EventLog())
+        await closed.async_restore_source(options)
+        self.assertEqual(closed.mode, "bundled")
+        await registry.async_use_bundled()
+        status = registry.status()
+        self.assertEqual(status["active_digest"], registry.package.digest)
+        self.assertEqual(status["package_digest"], package.digest)
+        self.assertNotEqual(status["active_digest"], status["package_digest"])
+
+    async def test_corrupt_saved_zip_falls_back_on_bundled_startup(self):
+        """A damaged developer ZIP must not leave the production startup path without a catalog."""
+        registry = Registry(self.hass, self.cache, EventLog())
+        registry.developer = True
+        await registry.async_restore_source({})
+        from support.bundled_package import bundled_package_bytes
+        from custom_components.sonoff_device_hub.catalog.local_package import parse_package
+        blob = bundled_package_bytes(change=b"\n# developer\n")
+        package = parse_package(blob)
+        registry.preview = ("admin", "token", registry.source_generation, 10**12, package, blob)
+        with patch("custom_components.sonoff_device_hub.catalog.registry.check_static", AsyncMock()):
+            await registry.async_activate("admin", "token")
+        options = registry.source_options()
+        (registry.package_dir / f"{package.digest}.zip").write_bytes(b"bad")
+        restored = Registry(self.hass, self.cache, EventLog())
+        restored.developer = True
+        await restored.async_restore_source(options)
+        self.assertEqual(restored.mode, "bundled")
+        self.assertTrue(restored.allow_install)
+        self.assertIsNotNone(restored.catalog)
+        self.assertEqual(restored.status()["active_digest"], restored.package.digest)
+
+    async def test_developer_flag_reads_yaml_and_environment(self):
+        """Open Local ZIP only from configuration.yaml or the process environment."""
+        self.assertFalse(developer_enabled(config={}))
+        self.assertTrue(developer_enabled(config={"sonoff_device_hub": {"developer": True}}))
+        with patch.dict("os.environ", {"SONOFF_DEVICE_HUB_DEVELOPER": "1"}):
+            self.assertTrue(developer_enabled(config={}))
 
     async def test_public_resolver_rejects_private_results(self):
         """Reject a private result, and allow the fake-IP range used by local proxies."""
@@ -298,41 +233,14 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(OSError):
                     await proxy.resolve("example.com")
 
-    async def test_fake_ip_validation_error(self):
-        """Only suggest proxy opt-in when it can resolve the DNS rejection."""
-        registry = Registry(self.hass, self.cache, EventLog(), mode="official")
-        # Use the real aiohttp connector so wrapped DNS failures reach the form.
-        for hosts, code in ((["198.18.0.1"], "fake_ip_blocked"),
-                            (["198.18.0.1", "192.168.1.1"], "offline")):
-            with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": ip} for ip in hosts]):
-                with self.assertRaisesRegex(CatalogError, code):
-                    await registry.async_select("custom", "https://example.com/catalog.json", None, False)
-            self.assertEqual(registry.mode, "official")
-
-    async def test_fake_ip_custom_source(self):
-        """Require explicit opt-in and revoke install approval when DNS policy changes."""
-        registry = Registry(self.hass, self.cache, EventLog(), mode="official")
-        url = "https://example.com/catalog.json"
-        with patch("custom_components.sonoff_device_hub.catalog.registry._fetch_json",
-                   return_value=Response(200, None, self.catalog())) as fetch:
-            await registry.async_select("custom", url, None, False, allow_fake_ip=True)
-            fetch.assert_awaited_with(url, etag=None, official=False, allow_fake_ip=True)
-            options = registry.source_options()
-            restored = Registry(self.hass, self.cache, EventLog(), mode="custom", url=url)
-            await restored.async_restore_source(options)
-            self.assertTrue(restored.allow_fake_ip)
-            # Saving the same URL with strict DNS must repeat validation.
-            await registry.async_select("custom", url, None, True)
-            self.assertFalse(registry.allow_install)
-            fetch.assert_awaited_with(url, etag=None, official=False, allow_fake_ip=False)
-            await registry.async_select("local", "", sample_catalog_text(), False, allow_fake_ip=True)
-            self.assertFalse(registry.allow_fake_ip)
-
     async def test_catalog_links_project_updates_by_id(self):
         """Render device bindings and update flags by stable id."""
-        raw = sample_catalog_text()
-        registry = Registry(self.hass, self.cache, EventLog(), mode="official")
-        await registry.async_select("local", "", raw, False)
+        from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
+        from support.catalog_sample import sample_catalog_bytes
+
+        raw = sample_catalog_bytes()
+        registry = Registry(self.hass, self.cache, EventLog())
+        registry.catalog = type("Catalog", (), {"data": validate_catalog_bundle(raw), "raw": raw})()
         devices = ([LocalDevice("panel", "Panel", "SONOFF", "TEST-PANEL", None, "zha")], 0)
         updates = {("zha_quirk", "test-panel-quirk"), ("dashboard_card", "test-panel-schedule-card"),
                    ("blueprint", "test_contact_link")}

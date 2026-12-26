@@ -10,6 +10,7 @@ __pycache__/
 node_modules/
 /custom_components/sonoff_device_hub/frontend/panel.js
 /custom_components/sonoff_device_hub/frontend/THIRD_PARTY_LICENSES.md
+/custom_components/sonoff_device_hub/bundled/extensions.zip
 .Python
 build/
 develop-eggs/

@@ -89,7 +89,28 @@ async def async_setup(hass, config):
             "boot": boot, "clusters": sorted(active.endpoints[1].in_clusters),
         })
 
-    registry._fetch_json = offline_catalog
+    async def load_fixture_catalog(target):
+        """Serve the fixture catalog through the bundled-catalog restore path."""
+        from datetime import UTC, datetime
+        from custom_components.sonoff_device_hub.catalog.registry import CachedCatalog
+        from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
+
+        response = await offline_catalog("")
+        target.catalog = CachedCatalog(
+            response.body, validate_catalog_bundle(response.body), None, datetime.now(UTC), {},
+        )
+        target.mode = "bundled"
+        target.allow_install = True
+        target.package = None
+        target.outcome = "updated"
+        target.error = None
+
+    async def restore_fixture(target, _options):
+        """Ignore saved source options and load the fixture catalog."""
+        await load_fixture_catalog(target)
+
+    registry.Registry.async_load_bundled = load_fixture_catalog
+    registry.Registry.async_restore_source = restore_fixture
     runtime.fetch_published_quirk = offline_quirk
     websocket_api.async_register_command(hass, fixture_status)
     return True

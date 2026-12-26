@@ -12,9 +12,9 @@
 
 - 集成、管理面板、设备匹配、目录客户端和共享目录契约在 `custom_components/sonoff_device_hub`。面板源码在 `frontend/`。Hub 测试在 `tests/`。
 - 设备匹配数据、自动化蓝图、ZHA Quirk 来源和 Dashboard 卡片在 `extensions/`。离线工具在 `tools/`。
-- 目录 `schema_version` 为 1。Hub 读取一个目录 URL。1.0.0 之前，不要兼容更早的目录协议、文件布局、缓存形态或未发布快照，包括本协议的草稿。1.0.0 及之后视为已发布。
+- 目录 `schema_version` 为 1。Hub 读取随 Hub 安装包发布的目录。1.0.0 之前，不要兼容更早的目录协议、文件布局、缓存形态或未发布快照，包括本协议的草稿。1.0.0 及之后视为已发布。
 - Hub 忽略它不认识的目录字段，但仍校验它使用的字段。目录生成和 CI 拒绝未知字段。
-- 已发布目录地址是 `https://viys.github.io/HAmarketplace/catalog.json`。已停用的预览地址是 `https://viys.github.io/HAmarketplace/preview/catalog.json`。
+- Hub 打包会写入 `custom_components/sonoff_device_hub/bundled/extensions.zip`。普通安装使用该压缩包。只有 `configuration.yaml` 设置 `sonoff_device_hub: developer: true`，或环境变量 `SONOFF_DEVICE_HUB_DEVELOPER=1` 时，才提供本地 ZIP。
 - 托管默认值在 `custom_components/sonoff_device_hub/runtime/const.py`。修改 `DEFAULT_HUB_REPOSITORY` 和 `DEFAULT_EXTENSIONS_REPOSITORY` 时一起改。集成 domain 保持 `sonoff_device_hub`。显示名称是 Sonoff Device Hub。制造商匹配保持 `SONOFF`。
 - README 只写当前检出可以执行的安装、使用和命令。
 
@@ -46,7 +46,7 @@ tools/package/package_local.py
 - SONOFF 官方模块放在 `extensions/dashboard/sonoff/<id>.js`。文件头必须有且仅有一个含 `@name` 和 `@version` 的 `/** … */` 块。`@description` 可选。生成器读取这些字段，不执行 JavaScript。
 - 设备用 `dashboard: { <id>: [平台] }` 声明本地卡片。平台列表不能为空，且必须属于该设备平台。同一张本地卡片出现在两台设备上时，平台声明必须一致。
 - Dashboard 只收录 SONOFF 官方模块，不声明第三方卡片。Hub 会拒绝 Dashboard 下载地址指向 GitHub Release 资产的目录。
-- 正式发布从固定的 Pages 路径提供 SONOFF 官方模块。预览使用 `master` 上的 raw 地址，并且不复制文件。地址和相同版本检查见目录生成。模块字节变化时提高 `@version`。
+- Hub 从随包 extensions ZIP 读取 SONOFF 官方模块。模块字节变化时提高 `@version`。
 - SONOFF 官方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。每个官方模块主干保留一个专用的 `<stem>.test.mjs`。公共检查放在 `extensions/dashboard/tests/common/`。运行 Dashboard 测试时，会查找每个本地模块，以及每个专用测试对应的模块。模块缺失、未登记，或专用测试缺少、多余，都会使测试失败。
 
 ## 蓝图
@@ -57,7 +57,7 @@ tools/package/package_local.py
 
 自动化 YAML 放在 `extensions/blueprints/automation/sonoff/`。去掉 `.yaml` 的文件名就是蓝图 ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，蓝图变更时更新版本。在各设备文件的 `blueprints` 映射中显式列出支持的平台。例如 TP-WGZBA 填写 `trv_target_temperature_link_tp_wgzba: [zha, mqtt]`，TRV-ZBL 填写 `trv_target_temperature_link_tp_wgzba: [zha]`。无蓝图时可省略该映射。每个文件名在 `extensions/blueprints/tests/` 下保留一个专用测试。
 
-面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。正式导入地址是固定的 Pages 路径。预览导入地址是本仓库的 `master` blob 链接，不带 commit SHA。Home Assistant 更新蓝图时会再次获取这个已保存的地址。
+面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。导入地址是当前软件包发布到实例 `/local/sonoff_device_hub/blueprints/<id>.yaml` 的地址。Home Assistant 更新蓝图时会再次获取这个已保存的地址。
 
 Hub 根据当前目录里该条目的导入地址定位已安装蓝图，并且只检查目录中列出的蓝图。GitHub 地址对应 `blueprints/automation/<所有者>/<id>.yaml`，所有者来自该地址。其他地址，包括 GitHub Pages，对应 `blueprints/automation/<主机名>/<id>.yaml`。
 
@@ -79,17 +79,11 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 python -B -m unittest discover -s tools/catalog/tests
 ```
 
-本地生成读取当前工作树。这条命令不发布 Pages 文件。它的蓝图和 SONOFF 官方 Dashboard 链接使用仓库引用，Quirk 链接使用上游固定提交。
+本地生成读取当前工作树。这条命令不发布 Hub 目录。它的蓝图和 SONOFF 官方 Dashboard 链接使用仓库引用，Quirk 链接使用上游固定提交。
 
-正式发布和预览使用不同地址。版本号留在目录条目中，不写进路径。生产站把选中的文件复制到 `catalog.json` 旁边的固定路径：
+Hub 发版是目录的发布通道。打包会生成带相对路径的 extensions ZIP，并放进 Hub ZIP 的 `bundled/extensions.zip`。启动和刷新都读取该压缩包。GitHub Pages 不再发布 `catalog.json`。
 
-- `blueprints/automation/sonoff/<id>.yaml`
-- `dashboard/sonoff/<file>.js`
-- `quirks/<id>/quirk.py`
-
-预览站已暂停自动更新。正式发布和回滚均不读取或保留预览目录。下次实际部署后，`preview/catalog.json` 将不再可用。预览蓝图使用本仓库的 `blob/master` 链接。预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件。预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
-
-新资源合并前先在 GitHub 个人分支验证。master CI 通过后，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。已有蓝图关联在同版本且源文件与发布文件一致时允许修正平台标注。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。各项结果见发布日志。
+开发用本地 ZIP 与随包目录使用相同的压缩包格式。
 
 ## 面板
 
@@ -107,7 +101,7 @@ npm --prefix frontend run build
 python tools/package/package_local.py
 ```
 
-Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。本地打包脚本写出 `dist/<version>/sonoff_device_hub.zip` 和 `SHA256SUMS.txt`。ZIP 包含集成，不包含 `extensions/` 源码。
+Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。本地打包脚本写出 `dist/<version>/sonoff_device_hub.zip` 和 `SHA256SUMS.txt`。ZIP 包含集成和 `bundled/extensions.zip`。
 
 ## 变更
 
@@ -164,8 +158,6 @@ npm --prefix frontend test
 
 Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览器测试需要 Playwright Chromium。两个隔离验收脚本都需要 Docker 和脚本指定的本地 HA 镜像。运行 `pwsh -File tests/ha/run-quirk-restart.ps1` 验证安装、更新和卸载后的重启效果。运行 `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage`，再用 `-Mode yaml` 验证两种 Dashboard 资源模式。两个脚本均可通过 `-HubZip` 复用本地包，Dashboard 脚本还支持 `-ExtensionsZip`。
 
-仅 Hub 使用发布标签。`vX.Y.Z` 必须指向当前 master 顶端，用于发布该提交已构建的安装包。Pages 会核验部署并支持恢复上一份快照。资源选择规则见目录生成。工作流还没运行时，执行上面的本地检查。
+仅 Hub 使用发布标签。`vX.Y.Z` 必须指向当前 master 顶端，用于发布该提交已构建的安装包。该安装包包含随包目录。工作流还没运行时，执行上面的本地检查。
 
-CI 同时运行隔离 HA 镜像中的完整 Hub Python 测试及面板类型、规范和 Chromium 检查。手动验收要求当前 master 顶端提交的最新 CI 成功。Pages 与 Hub 发布分别排队。恢复后再次验证，并保留原运行的失败状态。详见[发布检查](development.zh-CN.md#ci-与发布检查)。
-
-Pages 部署前备份线上生产目录及其托管文件。跳过过期的生产提交。只有线上内容持续不一致或文件持续缺失才触发自动回滚。运行环境或网络故障只报告失败，保留当前部署。
+CI 同时运行隔离 HA 镜像中的完整 Hub Python 测试及面板类型、规范和 Chromium 检查。手动验收要求当前 master 顶端提交的最新 CI 成功。Hub 发布使用独立队列。详见[发布检查](development.zh-CN.md#ci-与发布检查)。

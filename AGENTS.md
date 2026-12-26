@@ -12,9 +12,9 @@ Some documents exist in English and in Chinese. The language link at the top of 
 
 - The integration, management panel, device matching, catalog client, and shared catalog contract live under `custom_components/sonoff_device_hub`. Panel source is `frontend/`. Hub tests are `tests/`.
 - Device matching data, automation Blueprints, ZHA Quirk sources, and Dashboard cards live under `extensions/`. Offline tooling lives under `tools/`.
-- The catalog `schema_version` is 1. Hub reads one catalog URL. Until version 1.0.0, do not keep compatibility with earlier catalog protocols, file layouts, cache shapes, or unpublished snapshots, including drafts of this protocol. Version 1.0.0 and later counts as released.
+- The catalog `schema_version` is 1. Hub reads the catalog shipped inside the Hub package. Until version 1.0.0, do not keep compatibility with earlier catalog protocols, file layouts, cache shapes, or unpublished snapshots, including drafts of this protocol. Version 1.0.0 and later counts as released.
 - Hub ignores catalog fields it does not recognize and still checks the fields it uses. Catalog generation and CI reject unknown fields.
-- The published catalog URL is `https://viys.github.io/HAmarketplace/catalog.json`. The retired Preview URL is `https://viys.github.io/HAmarketplace/preview/catalog.json`.
+- Hub packaging writes `custom_components/sonoff_device_hub/bundled/extensions.zip`. Ordinary installs use that archive. Local ZIP is available only when `configuration.yaml` sets `sonoff_device_hub: developer: true` or `SONOFF_DEVICE_HUB_DEVELOPER=1`.
 - Hosting defaults live in `custom_components/sonoff_device_hub/runtime/const.py`. Change `DEFAULT_HUB_REPOSITORY` and `DEFAULT_EXTENSIONS_REPOSITORY` together. The integration domain stays `sonoff_device_hub`. The display name is Sonoff Device Hub. Manufacturer matching stays `SONOFF`.
 - Keep the README focused on installation, usage, and commands that work with the current checkout.
 
@@ -46,7 +46,7 @@ My Devices, Supported and their detail pages use the optional device field `imag
 - Define official SONOFF modules as `extensions/dashboard/sonoff/<id>.js`. The file header must contain one `/** … */` block with `@name` and `@version`. `@description` is optional. The generator reads those fields and does not execute the JavaScript.
 - Devices declare local cards as `dashboard: { <id>: [platforms] }`. The platform list must be nonempty and stay inside the device platforms. The same local card on two devices must declare the same platforms.
 - Dashboard cards are official SONOFF modules only. Do not declare third-party cards. Hub rejects a catalog whose Dashboard download URL is a GitHub Release asset.
-- Production serves an official SONOFF module from a fixed Pages path. Preview uses the raw `master` URL and does not copy the file. The addresses and the same-version check are defined under Catalog. Raise `@version` when the module bytes change.
+- Hub reads an official SONOFF module from the bundled extensions ZIP. Raise `@version` when the module bytes change.
 - Cover official SONOFF protocol helpers with Node tests under `extensions/dashboard/tests/`. Keep one dedicated `<stem>.test.mjs` per official module stem. Shared checks live under `extensions/dashboard/tests/common/`. Running the Dashboard suite looks up each local module and each dedicated test's module. Missing modules, unlisted modules, or missing or extra dedicated tests fail the suite.
 
 ## Blueprints
@@ -57,7 +57,7 @@ Catalog generation and CI check device selectors, including grouped inputs. An e
 
 Store automation YAML under `extensions/blueprints/automation/sonoff/`. The filename without `.yaml` is the Blueprint id. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update it when the Blueprint changes. In each device file's `blueprints` mapping, list supported integrations explicitly. For example, use `trv_target_temperature_link_tp_wgzba: [zha, mqtt]` for TP-WGZBA and `trv_target_temperature_link_tp_wgzba: [zha]` for TRV-ZBL. Omit the mapping for devices without Blueprints. Keep one dedicated test per stem under `extensions/blueprints/tests/`.
 
-The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files. The production import URL is a fixed Pages path. The preview import URL is the `master` blob link in this repository, without a commit SHA. Home Assistant updates a Blueprint by fetching that stored address again.
+The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files. The import URL is the instance’s `/local/sonoff_device_hub/blueprints/<id>.yaml` address published from the active package. Home Assistant updates a Blueprint by fetching that stored address again.
 
 Hub locates each installed Blueprint from that entry's import URL in the catalog it is using. It checks only the Blueprints listed there. A GitHub address is stored at `blueprints/automation/<owner>/<id>.yaml`, using the owner in the address. Any other address, including GitHub Pages, is stored at `blueprints/automation/<host>/<id>.yaml`.
 
@@ -79,17 +79,11 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 python -B -m unittest discover -s tools/catalog/tests
 ```
 
-Local generation reads the working tree. This command does not publish Pages files. Its Blueprint and official SONOFF Dashboard links use the repository ref, and its Quirk links use the upstream pin.
+Local generation reads the working tree. This command does not publish a Hub catalog. Its Blueprint and official SONOFF Dashboard links use the repository ref, and its Quirk links use the upstream pin.
 
-Production and preview publish different addresses. The version stays in the catalog entry and is not part of the path. Production copies the selected files to fixed paths beside `catalog.json`:
+Hub releases are the catalog publication channel. Packaging builds an extensions ZIP with relative paths and stores it at `bundled/extensions.zip` inside the Hub ZIP. Startup and refresh read that archive. GitHub Pages no longer publishes `catalog.json`.
 
-- `blueprints/automation/sonoff/<id>.yaml`
-- `dashboard/sonoff/<file>.js`
-- `quirks/<id>/quirk.py`
-
-Automatic Preview updates are paused. Production deployment and rollback omit Preview. The next deployment removes `preview/catalog.json` from Pages. Preview Blueprint links use `blob/master` in this repository. Preview official SONOFF Dashboard links use the raw file at `master`. Preview Quirk links stay on the upstream pin. Those preview links omit this repository's commit SHA.
-
-Verify new resources on a GitHub branch before merging. After master CI succeeds, Production publishes new IDs and higher numeric versions independently. Equal or lower versions retain their live files, metadata and device links. For an existing Blueprint link, a same-version platform correction is allowed when the source matches the published file. Downgrades generate warnings. Removing a declaration and its references retires the resource and its hosted file. Renaming an ID removes the old one and adds the new one. Check the publication log for each decision.
+Developer Local ZIP uses the same archive format as the bundled package.
 
 ## Panel
 
@@ -107,7 +101,7 @@ npm --prefix frontend run build
 python tools/package/package_local.py
 ```
 
-Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonoff_device_hub/frontend/`. The local package script writes `dist/<version>/sonoff_device_hub.zip` and `SHA256SUMS.txt`. The ZIP contains the integration, not the `extensions/` sources.
+Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonoff_device_hub/frontend/`. The local package script writes `dist/<version>/sonoff_device_hub.zip` and `SHA256SUMS.txt`. The ZIP contains the integration and `bundled/extensions.zip`.
 
 ## Changes
 
@@ -164,8 +158,6 @@ npm --prefix frontend test
 
 Hub Python tests need an environment that can import Home Assistant and ZHA. Browser tests need Playwright Chromium. Both isolated runners require Docker and the pinned local HA image. Run `pwsh -File tests/ha/run-quirk-restart.ps1` for install, update and removal across restarts. Run `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage` and repeat with `-Mode yaml` for Dashboard resources. Both accept `-HubZip` and the Dashboard runner also accepts `-ExtensionsZip` to reuse local builds.
 
-Only Hub uses a release tag. `vX.Y.Z` must point at the current master tip and publishes the package already built for that commit. Pages verifies each deployment and can restore the previous snapshot. See Catalog for resource selection. Run the local checks above when CI has not run.
+Only Hub uses a release tag. `vX.Y.Z` must point at the current master tip and publishes the package already built for that commit. That package includes the bundled extensions catalog. Run the local checks above when CI has not run.
 
-CI also runs the Hub Python suite in an isolated HA image and the panel type, lint and Chromium checks. Manual acceptance requires the latest successful master CI result for the current tip. Pages and Hub releases use separate queues. Verify restores and keep the failed run visible. See [publication checks](docs/development.md#ci-and-publication-checks).
-
-Pages backs up the live Production catalog and its hosted files before deployment. Skip stale production SHAs. Only repeated live mismatches or missing files trigger automatic rollback. Report runner and network failures without changing the deployed site.
+CI also runs the Hub Python suite in an isolated HA image and the panel type, lint and Chromium checks. Manual acceptance requires the latest successful master CI result for the current tip. Hub releases use their own queue. See [publication checks](docs/development.md#ci-and-publication-checks).

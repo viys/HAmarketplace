@@ -6,6 +6,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import sys
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +50,7 @@ RUNTIME_FILES = (
     "panel/websocket.py",
     "runtime/__init__.py",
     "runtime/const.py",
+    "runtime/developer.py",
     "runtime/discovery.py",
     "runtime/events.py",
     "runtime/extension_discovery.py",
@@ -75,7 +77,22 @@ RUNTIME_FILES = (
     "quirks/quirk_source.py",
     "translations/en.json",
     "translations/zh-Hans.json",
+    "bundled/extensions.zip",
 )
+
+
+def _bundled_extensions() -> bytes:
+    """Build the extensions archive that Hub ships and reads at startup."""
+    package_dir = str(Path(__file__).resolve().parent)
+    if package_dir not in sys.path:
+        sys.path.insert(0, package_dir)
+    from package_extensions import archive_bytes
+
+    blob = archive_bytes()
+    dest = COMPONENT / "bundled" / "extensions.zip"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(blob)
+    return blob
 
 
 def build_package(version: str, output: Path) -> None:
@@ -88,7 +105,8 @@ def build_package(version: str, output: Path) -> None:
         raise ValueError("hacs.json must enable ZIP delivery and name the integration asset")
 
     # Read only the explicitly distributed files and verify the source version.
-    files = {name: (COMPONENT / name).read_bytes() for name in RUNTIME_FILES}
+    files = {name: (COMPONENT / name).read_bytes() for name in RUNTIME_FILES if name != "bundled/extensions.zip"}
+    files["bundled/extensions.zip"] = _bundled_extensions()
     files["LICENSE"] = (ROOT / "LICENSE").read_bytes()
     manifest = json.loads(files["manifest.json"])
     if manifest["domain"] != DOMAIN or manifest["name"] != repository.get("name"):

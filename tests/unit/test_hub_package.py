@@ -29,3 +29,7 @@ class HubPackageTests(unittest.TestCase):
         }
         listed = {name for name in RUNTIME_FILES if name.startswith("translations/")}
         self.assertSetEqual(translations, listed)
+
+    def test_package_lists_the_bundled_extensions_archive(self):
+        """Hub packaging must ship the extensions archive that runtime loads."""
+        self.assertIn("bundled/extensions.zip", RUNTIME_FILES)

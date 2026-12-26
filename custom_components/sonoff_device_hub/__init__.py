@@ -4,13 +4,15 @@ import asyncio
 import logging
 
 from homeassistant.components import frontend
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.start import async_at_started
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.loader import async_get_integration
 
-from .runtime.const import CONF_CATALOG_INSTALL, CONF_CATALOG_LOCAL_DIGEST, CONF_CATALOG_MODE, CONF_CATALOG_URL, DOMAIN
+from .runtime.const import CONF_CATALOG_MODE, CONF_DEVELOPER, DOMAIN
+from .runtime.developer import developer_enabled
 from .blueprints.blueprint_journal import JournalError
 from .diagnostics import HubDiagnosticsView
 from .catalog.extensions_source import ExtensionsSource
@@ -20,6 +22,11 @@ from .panel.websocket import DeviceImageView, PackageUploadView, register_comman
 
 type HubEntry = ConfigEntry[Runtime]
 _LOGGER = logging.getLogger(__name__)
+CONFIG_SCHEMA = vol.Schema({
+    vol.Optional(DOMAIN): vol.Schema({
+        vol.Optional(CONF_DEVELOPER, default=False): bool,
+    }),
+}, extra=vol.ALLOW_EXTRA)
 # Container DNS is often down for the first request. These waits stay off the setup path.
 _STARTUP_REFRESH_DELAYS = (5, 10, 20, 40)
 
@@ -46,6 +53,7 @@ async def _refresh_until_reachable(refresh, sleep=asyncio.sleep) -> dict:
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Register authenticated routes and commands once per HA process."""
+    hass.data[DOMAIN] = {DOMAIN: config.get(DOMAIN) or {}, "developer": developer_enabled(config=config)}
     register_commands(hass)
     hass.http.register_view(HubDiagnosticsView)
     hass.http.register_view(DeviceImageView)
@@ -63,17 +71,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
     version = str(integration.version)
     source = ExtensionsSource.from_entry()
     runtime = Runtime(
-        hass, version, source, catalog_file="", catalog_mode=entry.options.get(CONF_CATALOG_MODE, "official"),
-        catalog_url=entry.options.get(CONF_CATALOG_URL, ""),
-        catalog_install=entry.options.get(CONF_CATALOG_INSTALL, False),
+        hass, version, source, catalog_file="", catalog_mode="bundled",
+        catalog_url="", catalog_install=True,
     )
+    runtime.registry.developer = developer_enabled(hass)
     await runtime.registry.async_restore_source(entry.options)
-    # A crash between replacing the cache and saving options must not grant trust to new pasted bytes.
-    if runtime.registry.mode == "local" and (
-        runtime.registry.catalog is None
-        or runtime.registry.catalog.digest != entry.options.get(CONF_CATALOG_LOCAL_DIGEST)
-    ):
-        runtime.registry.allow_install = False
     await runtime.cards.async_load()
     try:
         await runtime.blueprints.journal.async_load()
@@ -117,9 +119,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
 async def _async_update_listener(hass: HomeAssistant, entry: HubEntry) -> None:
     """Reload external option updates after an in-place panel switch is persisted."""
     registry = entry.runtime_data.registry
-    if (entry.options.get(CONF_CATALOG_MODE, "official") == registry.mode
-            and entry.options.get(CONF_CATALOG_URL, "") == registry.url
-            and (registry.mode == "official" or entry.options.get(CONF_CATALOG_INSTALL, False) == registry.allow_install)):
+    if entry.options.get(CONF_CATALOG_MODE, "bundled") == registry.mode:
         return
     await hass.config_entries.async_reload(entry.entry_id)
 

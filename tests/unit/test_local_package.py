@@ -62,7 +62,8 @@ class PackageTests(IsolatedAsyncioTestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.path = self.root / ".storage/catalog"
         self.hass = SimpleNamespace(async_add_executor_job=asyncio.to_thread)
-        self.registry = Registry(self.hass, self.path, EventLog(), mode="official")
+        self.registry = Registry(self.hass, self.path, EventLog(), mode="bundled")
+        self.registry.developer = True
         self.enterContext(patch("homeassistant.helpers.network.get_url", return_value="http://127.0.0.1:18123"))
         self.check = self.enterContext(patch(REG + "check_static", new_callable=AsyncMock))
         self.file = self.root / "www/sonoff_device_hub/blueprints" / f"{KEY}.yaml"
@@ -148,9 +149,6 @@ class PackageTests(IsolatedAsyncioTestCase):
         pasted = json.dumps({"blueprints": {KEY: {"version": "1.0.0", "import_url": PATH}}})
         self.assertTrue(pasted_package_paths(pasted.encode()))
         self.assertFalse(pasted_package_paths(b'{"blueprints":{"demo":{"import_url":"https://example.com/a.yaml"}}}'))
-        with self.assertRaises(CatalogError) as caught:
-            await self.registry.async_select("local", "", pasted, False)
-        self.assertEqual(str(caught.exception), "use_zip")
 
     async def test_owner_expiry_and_cancel(self):
         """Require the same admin, valid deadline and live generation."""
@@ -189,16 +187,22 @@ class PackageTests(IsolatedAsyncioTestCase):
         # Simulate a crash between publication and the source pointer commit.
         publish(self.root, self.registry.package_dir, parse_package(fixture(change=b"\n# staged\n")))
         restored = Registry(self.hass, self.path, EventLog(), mode="package")
+        restored.developer = True
         await restored.async_restore_source(options)
         self.assertEqual(restored.source_options(), options)
         self.assertEqual(self.file.read_bytes(), old)
         self.assertEqual((await restored.async_refresh())["source_mode"], "package")
         self.assertEqual(list((self.root/"www").rglob("*.*")), [self.file])
         (restored.package_dir / (restored.package.digest + ".zip")).write_bytes(b"bad")
-        broken = Registry(self.hass, self.path, EventLog(), mode="package")
-        await broken.async_restore_source(options)
-        self.assertFalse(broken.allow_install)
-        self.assertEqual(broken.error, "package_invalid")
+        broken = Registry(self.hass, self.path, EventLog())
+        broken.developer = True
+        from support.bundled_package import write_bundled_package
+        bundled = self.root / "bundled" / "extensions.zip"
+        write_bundled_package(bundled)
+        with patch(REG + "bundled_archive_path", return_value=bundled):
+            await broken.async_restore_source(options)
+        self.assertEqual(broken.mode, "bundled")
+        self.assertTrue(broken.allow_install)
         publish(self.root, restored.package_dir, None)
         self.assertFalse(self.file.exists())
 
@@ -312,32 +316,23 @@ class PackageTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.registry.imported_at, imported)
 
     async def test_leaving_package_removes_public_yaml(self):
-        """Switching back to an existing source unpublishes blueprint copies only."""
-        from support.catalog_sample import sample_catalog_text
+        """Returning to the bundled catalog unpublishes developer blueprint copies only."""
+        from support.bundled_package import write_bundled_package
 
-        async def ready(self):
-            self.catalog = SimpleNamespace(digest="remote")
-
-        async def refreshed(self):
-            return {"outcome": "updated"}
-
-        switches = (
-            ("official", "", None),
-            ("custom", "https://example.com/catalog.json", None),
-            ("local", "", sample_catalog_text()),
-        )
-        with patch.object(Registry, "async_load", ready), patch.object(Registry, "async_refresh", refreshed):
-            for mode, url, pasted in switches:
-                self.stage()
-                await self.registry.async_activate("admin", "token")
-                digest, imported = self.registry.package.digest, self.registry.imported_at
-                self.assertTrue(self.file.is_file())
-                await self.registry.async_select(mode, url, pasted, False)
-                self.assertFalse(self.file.exists(), mode)
-                self.assertIsNone(self.registry.package)
-                self.assertEqual(self.registry.remembered.digest, digest)
-                self.assertEqual(self.registry.remembered_imported_at, imported)
-                self.assertEqual(self.registry.mode, mode)
+        bundled = self.root / "bundled" / "extensions.zip"
+        write_bundled_package(bundled)
+        with patch(REG + "bundled_archive_path", return_value=bundled):
+            self.stage()
+            await self.registry.async_activate("admin", "token")
+            digest, imported = self.registry.package.digest, self.registry.imported_at
+            self.assertTrue(self.file.is_file())
+            await self.registry.async_use_bundled()
+            self.assertEqual(self.registry.mode, "bundled")
+            self.assertEqual(self.registry.remembered.digest, digest)
+            self.assertEqual(self.registry.remembered_imported_at, imported)
+            self.assertEqual(self.registry.status()["active_digest"], self.registry.package.digest)
+            self.assertEqual(self.registry.status()["package_digest"], digest)
+            self.assertTrue(self.file.is_file())
 
     async def test_reuse_republishes_the_saved_package(self):
         """Switching back uses the retained archive and its original import time."""
@@ -353,14 +348,15 @@ class PackageTests(IsolatedAsyncioTestCase):
         async def refreshed(self):
             return {"outcome": "updated"}
 
-        with patch.object(Registry, "async_load", ready), patch.object(Registry, "async_refresh", refreshed):
-            await self.registry.async_select("official", "", None, False)
-        self.assertFalse(self.file.exists())
-        self.assertIsNone(self.registry.package)
+        from support.bundled_package import write_bundled_package
+
+        bundled = self.root / "bundled" / "extensions.zip"
+        write_bundled_package(bundled)
+        with patch(REG + "bundled_archive_path", return_value=bundled):
+            await self.registry.async_use_bundled()
+        self.assertEqual(self.registry.mode, "bundled")
         with self.assertRaisesRegex(CatalogError, "package_expired"):
             await self.registry.async_reuse("0"*64)
-        self.assertFalse(self.file.exists())
-        self.assertEqual(self.registry.mode, "official")
         await self.registry.async_reuse(digest)
         self.assertTrue(self.file.is_file())
         self.assertEqual(self.registry.mode, "package")

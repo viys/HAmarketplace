@@ -43,7 +43,7 @@ Sonoff Device Hub 是一个 Home Assistant 集成，帮助你为通过 ZHA 或 Z
 
 ## 使用 Hub
 
-- [使用指南](user-guide.zh-CN.md) · 查找设备、管理扩展、切换目录来源和下载诊断。
+- [使用指南](user-guide.zh-CN.md) · 查找设备、管理扩展和下载诊断。Hub 使用当前已安装 Hub 版本随包发布的目录。
 
 ## 开发
 

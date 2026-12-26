@@ -121,7 +121,7 @@ test("More actions closes on an outside press or Escape", async () => {
 
     await toggle.click();
     await menu.waitFor();
-    await page.getByRole("menuitem", { name: "Catalog source" }).focus();
+    await page.getByRole("menuitem", { name: "Refresh catalog" }).focus();
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "detached" });
     assert.equal(await toggle.evaluate((button) => button.matches(":focus")), true);
@@ -206,101 +206,33 @@ test("The app bar returns to the parent list and keeps one row on narrow screens
   }
 });
 
-test("catalog menu switches between URL and pasted JSON, and explains a local refresh", async () => {
+test("catalog source stays hidden until developer mode is enabled", async () => {
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage();
     await page.setContent("<sonoff-device-hub></sonoff-device-hub>");
     await page.addScriptTag({ path: panelPath, type: "module" });
     await page.evaluate(() => {
-      const state = { mode: "official", url: "", pasted: "", requests: [] };
-      const snapshot = () => ({ revision: 3, freshness: "fresh", last_checked_at: null,
-        generated_at: null, outcome: "updated", safe_error: null, source_mode: state.mode });
-      window.catalogSourceTest = state;
       document.querySelector("sonoff-device-hub").hass = {
         connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: async (msg) => {
           if (msg.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
-          state.requests.push(msg);
           switch (msg.type) {
             case "sonoff_device_hub/get_status": return { api_version: 1, app_version: "0.4.0", readiness: "ready",
               capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-            case "sonoff_device_hub/get_catalog_status": return snapshot();
-            case "sonoff_device_hub/refresh_catalog": return { ...snapshot(), safe_error: "local_catalog" };
-            case "sonoff_device_hub/get_catalog_source": return {
-              mode: state.mode, url: state.url, pasted: state.pasted, allow_install: false };
-            case "sonoff_device_hub/set_catalog_source":
-              if (msg.mode === "custom" && !msg.allow_fake_ip) {
-                await new Promise((resolve) => { state.rejectProxy = resolve; });
-                throw Object.assign(new Error("Blocked"), { code: "fake_ip_blocked" });
-              }
-              if (msg.pasted === "bad") throw Error("invalid_json");
-              Object.assign(state, { mode: msg.mode, url: msg.url ?? state.url, pasted: msg.pasted ?? state.pasted });
-              return snapshot();
+            case "sonoff_device_hub/get_catalog_status": return { revision: 3, freshness: "fresh", last_checked_at: null,
+              generated_at: null, outcome: "updated", safe_error: null, source_mode: "bundled", developer: false };
             default: return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
           }
         },
       };
     });
-    const open = async () => {
-      await page.getByRole("button", { name: "More actions" }).click();
-      await page.getByRole("menuitem", { name: "Catalog source" }).click();
-    };
-    await open();
-    await page.getByRole("button", { name: "Back to My Devices" }).click();
-    await page.getByLabel("Search devices…").waitFor();
-    await open();
-    await page.getByRole("radio", { name: "Custom URL" }).check();
-    const proxy = page.getByRole("checkbox", { name: /Fake-IP DNS/ });
-    assert.equal(await proxy.isChecked(), false);
-    await proxy.check();
-    await page.getByLabel("Catalog URL").fill("https://example.com/catalog.json");
-    assert.equal(await proxy.isChecked(), false);
-    await page.getByRole("radio", { name: "Official" }).check();
-    await page.getByRole("radio", { name: "Custom URL" }).check();
-    assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
-    await page.getByRole("button", { name: "Use Custom URL" }).click();
-    await page.waitForFunction(() => !!window.catalogSourceTest.rejectProxy);
-    assert.equal(await page.getByLabel("Catalog URL").isDisabled(), true);
-    await page.evaluate(() => window.catalogSourceTest.rejectProxy());
-    const hint = page.getByText(/Fake-IP detected/);
-    await hint.waitFor();
-    assert.equal(await page.evaluate(() => window.catalogSourceTest.mode), "official");
-    await proxy.check();
-    await hint.waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: "Use Custom URL" }).click();
-    await page.waitForFunction(() => window.catalogSourceTest.mode === "custom");
-    assert.equal(await page.evaluate(() => window.catalogSourceTest.requests.find(
-      (msg) => msg.type === "sonoff_device_hub/set_catalog_source").allow_fake_ip), false);
-    assert.equal(await page.getByRole("button", { name: "Use Custom URL" }).count(), 0);
-    assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
-    await open();
-    await page.getByRole("radio", { name: "Paste JSON" }).check();
-    await page.getByLabel("Catalog JSON").fill("bad");
-    await page.getByRole("button", { name: "Use Paste JSON" }).click();
-    await page.getByText("The catalog source could not be saved.", { exact: false }).waitFor();
-    assert.equal(await page.evaluate(() => window.catalogSourceTest.mode), "custom");
-    const pasted = '{"schema_version":1}';
-    await page.getByLabel("Catalog JSON").fill(pasted);
-    await page.getByRole("radio", { name: "Custom URL" }).check();
-    assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
-    await page.getByRole("radio", { name: "Paste JSON" }).check();
-    assert.equal(await page.getByLabel("Catalog JSON").inputValue(), pasted);
-    await page.getByRole("button", { name: "Use Paste JSON" }).click();
-    await page.waitForFunction(() => window.catalogSourceTest.mode === "local");
-    assert.equal(await page.getByLabel("Catalog JSON").inputValue(), pasted);
     await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
-    await page.getByRole("button", { name: "Update local catalog" }).click();
-    await page.getByRole("radio", { name: "Official" }).check();
-    await page.getByRole("button", { name: "Use Official" }).click();
-    await page.waitForFunction(() => window.catalogSourceTest.mode === "official");
-    assert.equal(await page.getByRole("button", { name: "Use Official" }).count(), 0);
-    await open();
-    await page.getByRole("radio", { name: "Custom URL" }).check();
-    assert.equal(await page.getByLabel("Catalog URL").inputValue(), "https://example.com/catalog.json");
-    await page.getByRole("radio", { name: "Paste JSON" }).check();
-    assert.equal(await page.getByLabel("Catalog JSON").inputValue(), pasted);
+    await page.getByRole("menuitem", { name: "Refresh catalog" }).waitFor();
+    assert.equal(await page.getByRole("menuitem", { name: "Catalog source" }).count(), 0);
+    assert.equal(await page.getByRole("radio", { name: "Official" }).count(), 0);
+    assert.equal(await page.getByRole("radio", { name: "Custom URL" }).count(), 0);
+    assert.equal(await page.getByRole("radio", { name: "Paste JSON" }).count(), 0);
   } finally {
     await browser.close();
   }
@@ -584,10 +516,10 @@ async function loadDiscoveryPanel(page, preview = false) {
           case "sonoff_device_hub/get_status": return { api_version: 1, app_version: "0.4.8", readiness: "ready",
             capabilities: ["status", "catalog", "discovery", "diagnostics"] };
           case "sonoff_device_hub/get_catalog_status": return { revision: 1, freshness: "fresh",
-            local_preview: state.preview, source_mode: "local",
+            local_preview: state.preview, source_mode: "bundled", developer: true,
             outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null };
           case "sonoff_device_hub/get_catalog_source":
-            return { mode: "local", url: "", pasted: "{}", allow_install: !state.preview };
+            return { mode: "bundled", developer: true, allow_install: !state.preview };
           case "sonoff_device_hub/list_blueprint_installations":
             return { items: [{ extension_id: "average", imported: true }] };
           case "sonoff_device_hub/compare_extension_updates": return { compared: true };
@@ -732,7 +664,7 @@ test("Preview explains hidden installs once and opens the saved source without g
     assert.equal(await groups.getByRole("button", { name: /^(Install|Import|Update|Reinstall)$/ }).count(), 0);
     assert.ok(await groups.evaluate(el => el.scrollWidth <= el.clientWidth));
     await groups.getByRole("button", { name: "Catalog source" }).click();
-    assert.equal(await page.getByRole("checkbox", { name: "Allow installation from this source" }).isChecked(), false);
+    await page.getByRole("radio", { name: "Local ZIP" }).waitFor();
     assert.equal(await notice.count(), 0);
   } finally {
     await browser.close();
@@ -1356,7 +1288,7 @@ test("Supported groups extensions in English and adapts to the space left by the
             };
             case "sonoff_device_hub/get_catalog_status": return {
               freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null,
-              local_preview: !!window.preview, source_mode: "custom",
+              local_preview: !!window.preview, source_mode: "bundled",
             };
             case "sonoff_device_hub/compare_extension_updates": return { compared: true };
             case "sonoff_device_hub/get_catalog_device": return {
@@ -1863,14 +1795,15 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.addScriptTag({ path: panelPath, type: "module" });
       await page.evaluate(() => {
         const state = {
-          mode: "official", uploadOk: true, saved: null, cancelled: null,
+          mode: "bundled", uploadOk: true, saved: null, cancelled: null,
           digest: null, imported: null, built: null,
         };
         window.packageSourceTest = state;
         const snapshot = () => ({
           revision: 3, freshness: "fresh", last_checked_at: null, generated_at: null, outcome: "updated",
-          safe_error: null, source_mode: state.mode, built_at: state.mode === "package" ? state.built : null,
+          safe_error: null, source_mode: state.mode, developer: true, built_at: state.mode === "package" ? state.built : null,
           imported_at: state.imported, package_digest: state.digest, package_built_at: state.built,
+          active_digest: state.mode === "package" ? state.digest : "b".repeat(64),
         });
         document.querySelector("sonoff-device-hub").hass = {
           language: "en",
@@ -1891,7 +1824,7 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
             if (message.type === "sonoff_device_hub/get_catalog_status") return snapshot();
             if (message.type === "sonoff_device_hub/refresh_catalog") return { ...snapshot(), safe_error: "local_catalog" };
             if (message.type === "sonoff_device_hub/get_catalog_source") return {
-              mode: state.mode, url: "", pasted: "", allow_install: state.mode !== "custom",
+              mode: state.mode, developer: true, allow_install: true,
             };
             if (message.type === "sonoff_device_hub/cancel_package") {
               state.cancelled = message.token;
@@ -1910,7 +1843,8 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
               return snapshot();
             }
             if (message.type === "sonoff_device_hub/package_blueprint") {
-              if (message.digest !== "d".repeat(64)) throw { code: "package_expired" };
+              const expected = window.packageSourceTest.mode === "package" ? "d".repeat(64) : "b".repeat(64);
+              if (message.digest !== expected) throw { code: "package_expired" };
               return { url: "http://127.0.0.1:18123/local/sonoff_device_hub/blueprints/door window.yaml" };
             }
             if (message.type === "sonoff_device_hub/prepare_quirk") return {
@@ -1947,7 +1881,7 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.getByText(built).waitFor();
       await page.getByText("Only use trusted packages.").waitFor();
       assert.equal(await page.getByRole("button", { name: "Cancel" }).count(), 0);
-      await page.getByRole("radio", { name: "Official" }).check();
+      await page.getByRole("radio", { name: "Bundled catalog" }).check();
       await page.waitForFunction(() => window.packageSourceTest.cancelled === "preview-token");
       await page.getByRole("radio", { name: "Local ZIP" }).check();
       await page.getByLabel("Extension ZIP").setInputFiles({
@@ -1958,17 +1892,11 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
       assert.equal(await page.getByText(built).count(), 1);
       assert.equal(await page.getByRole("button", { name: "Activate package" }).count(), 0);
-      await page.getByRole("radio", { name: "Official" }).check();
+      await page.getByRole("radio", { name: "Bundled catalog" }).check();
       assert.equal(await page.getByText(/Imported ·/).count(), 0);
       assert.equal(await page.getByText(/Switching away/).count(), 0);
-      await page.getByRole("button", { name: "Use Official" }).waitFor();
-      await page.getByRole("button", { name: "Cancel" }).click();
-      await page.getByRole("group", { name: "Catalog source" }).waitFor();
-      await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
-      assert.equal(await page.getByRole("button", { name: "Back to My Devices" }).count(), 1);
-      await page.getByRole("radio", { name: "Official" }).check();
-      await page.getByRole("button", { name: "Use Official" }).click();
-      await page.waitForFunction(() => window.packageSourceTest.mode === "official");
+      await page.getByRole("button", { name: "Use bundled catalog" }).click();
+      await page.waitForFunction(() => window.packageSourceTest.mode === "bundled");
       await page.getByRole("radio", { name: "Local ZIP" }).check();
       await page.getByText("Imported · 2026-12-18 07:35:16 UTC").waitFor();
       await page.getByRole("button", { name: "Use Local ZIP" }).click();

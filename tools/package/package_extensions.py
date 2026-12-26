@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+from io import BytesIO
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -129,6 +130,21 @@ def build(overrides: list[str], *, mode: str = "auto") -> tuple[dict, dict[str, 
     doc["built_at"] = gen.utc_second()
     validate_package_catalog(doc)
     return doc, files
+
+
+def archive_bytes(overrides: list[str] | None = None, *, mode: str = "auto") -> bytes:
+    """Return one verified extensions ZIP, including its catalog.json member."""
+    doc, files = build(overrides or [], mode=mode)
+    files["catalog.json"] = (json.dumps(doc, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode()
+    archive = BytesIO()
+    with ZipFile(archive, "w", ZIP_DEFLATED) as output:
+        for path, raw in files.items():
+            output.writestr(path, raw)
+    blob = archive.getvalue()
+    with ZipFile(BytesIO(blob)) as check:
+        if set(check.namelist()) != files.keys() or any(check.read(key) != raw for key, raw in files.items()):
+            raise ValueError("package verification failed")
+    return blob
 
 
 def export(directory: Path, overrides: list[str], *, mode: str = "auto") -> Path:

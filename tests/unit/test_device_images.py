@@ -25,7 +25,7 @@ class DeviceImageTests(IsolatedAsyncioTestCase):
         """Two models share one real, transparent PNG."""
         root = Path(self.enterContext(TemporaryDirectory()))
         self.hass = SimpleNamespace(async_add_executor_job=asyncio.to_thread)
-        self.registry = Registry(self.hass, root / "hub.catalog", EventLog(), mode="official")
+        self.registry = Registry(self.hass, root / "hub.catalog", EventLog(), mode="bundled")
         self.cache = DeviceImages(self.registry)
         self.url = "https://example.org/images/valve.png"
         self.key = image_id(self.registry.source_key, self.url)
@@ -46,7 +46,7 @@ class DeviceImageTests(IsolatedAsyncioTestCase):
         reads = await asyncio.gather(*(self.cache.async_read(self.key) for _ in range(10)))
         self.assertEqual(reads, [self.raw] * 10)
         self.assertEqual(len(list(self.cache.directory.glob("*.png"))), 1)
-        restarted = Registry(self.hass, self.registry.base_path, EventLog(), mode="official")
+        restarted = Registry(self.hass, self.registry.base_path, EventLog(), mode="bundled")
         restarted.catalog = self.registry.catalog
         self.assertEqual(await DeviceImages(restarted).async_read(self.key), self.raw)
         self.fetch.assert_awaited_once()

@@ -131,6 +131,8 @@ class PackageUploadView(http.HomeAssistantView):
         runtime = active_runtime(hass)
         if runtime is None or runtime.registry.uploading:
             return web.Response(status=409)
+        if not runtime.registry.developer:
+            return web.Response(status=403)
         registry = runtime.registry
         registry.uploading = True
         generation = registry.source_generation
@@ -179,9 +181,8 @@ async def _handle(
     elif suffix == "get_catalog_source":
         registry = runtime.registry
         reply = {
-            "mode": registry.mode or "official", "url": registry.url,
-            "allow_fake_ip": registry.allow_fake_ip,
-            "pasted": registry.remembered_pasted(), "allow_install": registry.allow_install,
+            "mode": registry.mode or "bundled", "developer": registry.developer,
+            "allow_install": registry.allow_install,
         }
     elif suffix == "cancel_package":
         runtime.registry.cancel_preview(msg["token"], connection.user.id)
@@ -198,14 +199,17 @@ async def _handle(
     elif suffix == "set_catalog_source":
         registry = runtime.registry
         try:
+            if not registry.developer:
+                raise CatalogError("invalid_source_path")
             if msg["mode"] == "package":
                 if msg.get("token"):
                     await registry.async_activate(connection.user.id, msg["token"])
                 else:
                     await registry.async_reuse(msg.get("digest", ""))
+            elif msg["mode"] == "bundled":
+                await registry.async_use_bundled()
             else:
-                await registry.async_select(msg["mode"], msg.get("url", "").strip(), msg.get("pasted"),
-                                            msg.get("allow_install", False), allow_fake_ip=msg.get("allow_fake_ip", False))
+                raise CatalogError("invalid_source_path")
         except (CatalogError, OSError) as error:
             code = str(error) if isinstance(error, CatalogError) else "cache_write"
             connection.send_error(message_id, code, "Catalog source could not be saved")
@@ -481,7 +485,7 @@ def register_commands(hass: HomeAssistant) -> None:
         "cancel_package": {"token": _OPERATION},
         "package_blueprint": {"extension_id": _EXTENSION, "digest": _DIGEST},
         "set_catalog_source": {
-            "mode": probatio.All(str, probatio.Match(r"^(official|custom|local|package)\Z")),
+            "mode": probatio.All(str, probatio.Match(r"^(bundled|package)\Z")),
             probatio.Optional("token"): _OPERATION,
             probatio.Optional("digest"): _DIGEST,
             probatio.Optional("url"): probatio.All(str, probatio.Length(max=2048)),

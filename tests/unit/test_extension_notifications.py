@@ -29,7 +29,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.hass = HomeAssistant(str(self.folder))
         self.hass.config.language = "en"
-        self.runtime = Runtime(self.hass, "0.6.1", catalog_mode="official")
+        self.runtime = Runtime(self.hass, "0.6.1", catalog_mode="bundled")
         self.hub = self.runtime.notifications
         self.entry = SimpleNamespace(async_on_unload=self.addCleanup)
         self.events = []
@@ -54,7 +54,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         if NOTIFICATION_ID in items:
             self.events.append((action, items[NOTIFICATION_ID]["message"]))
 
-    async def activate(self, data, mode="official"):
+    async def activate(self, data, mode="bundled"):
         """Run the production discovery and comparison path for a committed catalog."""
         registry = self.runtime.registry
         registry.mode = mode
@@ -207,7 +207,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
             await self.hub._refresh(None)
             registry.mode = "custom"
             await self.hub._refresh(None)
-            registry.mode = "official"
+            registry.mode = "bundled"
             await self.hub.async_close()
             await self.hub._refresh(None)
             refresh.assert_awaited_once_with()

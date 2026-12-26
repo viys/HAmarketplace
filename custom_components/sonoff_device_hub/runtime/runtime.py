@@ -72,7 +72,7 @@ class Runtime:
             fetch=None,
             source=self.source,
             catalog_file=catalog_file,
-            mode=catalog_mode, url=catalog_url, allow_install=catalog_install,
+            mode=catalog_mode or "bundled", url=catalog_url, allow_install=catalog_install,
         )
         self.images = DeviceImages(self.registry)
         self.blueprints = BlueprintLifecycle(hass, self.registry, version)
@@ -380,10 +380,7 @@ class Runtime:
             # Resolve authoring defaults into operation metadata after catalog validation.
             cards = [
                 {**card, **({"package": self.registry.package} if self.registry.package else {}),
-                 "allow_fake_ip": self.registry.allow_fake_ip, "official_origin": self.registry.mode == "official", "source": "github_release" if (
-                    (url := card.get("download_url")) and urlsplit(url).hostname == "github.com"
-                    and "/releases/download/" in urlsplit(url).path
-                ) else "extensions"}
+                 "allow_fake_ip": False, "official_origin": False, "source": "extensions"}
                 for card in current.data["dashboard"]
             ]
             if device_id is None:

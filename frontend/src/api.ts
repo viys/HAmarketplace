@@ -76,11 +76,13 @@ export interface Catalog {
   outcome: "idle" | "refreshing" | "updated" | "unchanged" | "error" | "rate_limited";
   safe_error: string | null;
   local_preview?: boolean;
-  source_mode?: "official" | "custom" | "local" | "package";
+  source_mode?: "bundled" | "package";
+  developer?: boolean;
   built_at?: string | null;
   imported_at?: string | null;
   package_digest?: string | null;
   package_built_at?: string | null;
+  active_digest?: string | null;
 }
 export type MatchState = "compatible" | "unknown" | "incompatible";
 export type NewExtension = { type: "blueprint" | "zha_quirk" | "dashboard_card"; id: string };
@@ -253,6 +255,9 @@ export function isSeen(value: unknown): value is { seen: true } {
 export function isCatalog(value: unknown): value is Catalog {
   return record(value) &&
     (value.local_preview === undefined || typeof value.local_preview === "boolean") &&
+    (value.developer === undefined || typeof value.developer === "boolean") &&
+    (value.source_mode === undefined || value.source_mode === "bundled" || value.source_mode === "package") &&
+    (value.active_digest === undefined || value.active_digest === null || typeof value.active_digest === "string") &&
     ["fresh", "stale", "missing"].includes(String(value.freshness)) &&
     ["idle", "refreshing", "updated", "unchanged", "error", "rate_limited"].includes(String(value.outcome)) &&
     (value.safe_error === null || typeof value.safe_error === "string") &&

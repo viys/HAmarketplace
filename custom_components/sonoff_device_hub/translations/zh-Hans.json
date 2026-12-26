@@ -6,47 +6,7 @@
     "step": {
       "user": {
         "title": "Sonoff Device Hub",
-        "description": "使用官方目录设置 Device Hub。你可以稍后在 Hub 面板中选择其他来源。"
-      }
-    }
-  },
-  "options": {
-    "error": {
-      "fake_ip_blocked": "检测到 Fake-IP。如果你信任当前代理，请选择“允许 Fake-IP DNS”后重试。",
-      "invalid_source_path": "请输入公开的 HTTPS 目录 URL。",
-      "artifact_unavailable": "无法存储或加载该目录。",
-      "not_ready": "Device Hub 尚未就绪。",
-      "missing_cache": "请粘贴目录 JSON 以继续。",
-      "invalid_schema": "目录未通过校验。",
-      "invalid_json": "目录不是有效的 JSON。",
-      "duplicate_key": "目录包含重复的键。",
-      "too_large": "目录文件超过 1 MiB。",
-      "too_deep": "目录 JSON 嵌套过深。",
-      "catalog_unavailable": "官方目录不可用。",
-      "http_status": "官方目录服务器返回了错误。",
-      "timeout": "官方目录请求超时。",
-      "offline": "无法访问官方目录。"
-    },
-    "step": {
-      "init": {
-        "title": "目录来源",
-        "description": "选择目录来源。远程目录使用 URL，已保存的本地目录可粘贴 JSON。",
-        "data": {
-          "catalog_source": "来源",
-          "catalog_url": "目录 URL",
-          "catalog_json": "目录 JSON",
-          "catalog_fake_ip": "允许 Fake-IP DNS",
-          "catalog_install": "允许从此来源安装"
-        }
-      }
-    }
-  },
-  "selector": {
-    "catalog_source": {
-      "options": {
-        "official": "官方",
-        "custom": "自定义 URL",
-        "local": "粘贴 JSON"
+        "description": "使用此 Hub 版本随包发布的目录设置 Device Hub。"
       }
     }
   }

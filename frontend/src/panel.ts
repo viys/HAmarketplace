@@ -11,7 +11,7 @@ import {
 import { formatLabel, labelsFor, type Label } from "./strings";
 
 type Page = "list" | "detail" | "cards" | "catalog" | "source";
-type SourceMode = "official" | "custom" | "local" | "package";
+type SourceMode = "bundled" | "package";
 type PackagePreview = {
   token: string; digest: string; built_at?: string; blueprints: number; quirks: number; dashboard: number;
 };
@@ -875,7 +875,7 @@ class DeviceHubPanel extends LitElement {
     this.blueprintStatuses = {};
     this.refreshing = false;
     this.menuOpen = false;
-    this.sourceMode = "official";
+    this.sourceMode = "bundled";
     this.sourceFakeIp = this.sourceSavedFakeIp = false;
     this.sourceUrl = this.sourceSavedUrl = this.sourceText = this.sourceSavedText = "";
     this.sourceInstall = this.sourceSavedInstall = this.sourceBusy = this.sourceSaving = false;
@@ -1206,14 +1206,12 @@ class DeviceHubPanel extends LitElement {
     if (!this.hass || this.sourceBusy) return;
     try {
       const source = await this.hass.callWS<{
-        mode: SourceMode; url: string; pasted?: string; allow_install: boolean; allow_fake_ip?: boolean;
+        mode: SourceMode; developer?: boolean; allow_install: boolean;
       }>({
         type: "sonoff_device_hub/get_catalog_source",
       });
-      this.sourceMode = source.mode;
-      this.sourceFakeIp = this.sourceSavedFakeIp = source.mode === "custom" && source.allow_fake_ip === true;
-      this.sourceUrl = this.sourceSavedUrl = source.url;
-      this.sourceText = this.sourceSavedText = source.pasted ?? "";
+      if (!source.developer) throw new Error("developer");
+      this.sourceMode = source.mode === "package" ? "package" : "bundled";
       this.sourceInstall = this.sourceSavedInstall = source.allow_install;
       this.announcement = undefined;
       this.homeSegment = "devices";
@@ -1267,13 +1265,7 @@ class DeviceHubPanel extends LitElement {
         ...(this.sourceMode === "package"
           ? this.packagePreview ? { token: this.packagePreview.token } : { digest: this.catalog?.package_digest }
           : {}),
-        ...(this.sourceMode === "custom" ? { url: this.sourceUrl, allow_fake_ip: this.sourceFakeIp } : {}),
-        ...(this.sourceMode === "local" && this.sourceText !== this.sourceSavedText ? { pasted: this.sourceText } : {}),
-        allow_install: this.sourceInstall,
       });
-      if (this.sourceMode === "custom") this.sourceSavedUrl = this.sourceUrl;
-      if (this.sourceMode === "local") this.sourceSavedText = this.sourceText;
-      this.sourceSavedFakeIp = this.sourceMode === "custom" && this.sourceFakeIp;
       this.sourceSavedInstall = this.sourceInstall;
       this.announcement = undefined;
       await this.load();
@@ -1295,7 +1287,7 @@ class DeviceHubPanel extends LitElement {
     this.announcement = undefined;
     this.discardPreview();
     const saved = this.catalog?.source_mode;
-    if (saved === "official" || saved === "custom" || saved === "local" || saved === "package") {
+    if (saved === "bundled" || saved === "package") {
       this.sourceMode = saved;
     }
     this.sourceUrl = this.sourceSavedUrl;
@@ -1311,31 +1303,25 @@ class DeviceHubPanel extends LitElement {
     const catalog = this.catalog;
     // Display the wire second unchanged regardless of browser timezone.
     const utc = (value?: string | null) => value ? value.replace("T", " ").replace("Z", " UTC") : t.packageUnknown;
-    const sameSource = this.sourceMode === catalog?.source_mode
-      && (this.sourceMode !== "local" || this.sourceText === this.sourceSavedText)
-      && (this.sourceMode !== "custom" || (this.sourceUrl === this.sourceSavedUrl && this.sourceFakeIp === this.sourceSavedFakeIp));
+    const sameSource = this.sourceMode === catalog?.source_mode;
     const packageActive = sameSource && this.sourceMode === "package";
     const savedMode = catalog?.source_mode;
-    const sourceDirty = !!preview || !sameSource || this.sourceInstall !== this.sourceSavedInstall;
+    const sourceDirty = !!preview || !sameSource;
     const reusePackage = this.sourceMode === "package" && !preview && !packageActive && !!catalog?.package_digest;
     const saveLabel = this.sourceMode === "package" ? (preview ? t.packageConfirm : t.sourceUsePackage)
-      : this.sourceMode !== savedMode ? {
-        official: t.sourceUseOfficial, custom: t.sourceUseCustom, local: t.sourceUseLocal,
-      }[this.sourceMode] : t.sourceSave;
+      : t.sourceUseBundled;
     return html`
       <form class="catalog-source" @submit=${this.saveCatalogSource}>
         <fieldset ?disabled=${this.sourceBusy}>
           <legend>${t.catalogSource}</legend>
           <div class="source-choices">
-            ${(["official", "custom", "local", "package"] as const).map((mode) => html`
+            ${(["bundled", "package"] as const).map((mode) => html`
               <label><input type="radio" name="catalog-source" .value=${mode}
                 .checked=${this.sourceMode === mode} @change=${() => {
                   this.discardPreview();
                   this.sourceMode = mode;
                   this.announcement = undefined;
-                  this.sourceFakeIp = mode === "custom" && this.sourceUrl === this.sourceSavedUrl && this.sourceSavedFakeIp;
-                  this.sourceInstall = mode === savedMode ? this.sourceSavedInstall : false;
-                }}>${{ official: t.sourceOfficial, custom: t.sourceCustom, local: t.sourceLocal, package: t.sourcePackage }[mode]}</label>
+                }}>${{ bundled: t.sourceBundled, package: t.sourcePackage }[mode]}</label>
             `)}
           </div>
         </fieldset>
@@ -1354,38 +1340,9 @@ class DeviceHubPanel extends LitElement {
             <p>${formatLabel(t.packagePreviewCounts, preview)}</p>
             <p>${t.packageWarning}</p>
           </div>` : null}` : null}
-        ${this.sourceMode === "custom" ? html`<label>${t.sourceUrl}
-          <input type="url" required maxlength="2048" .value=${this.sourceUrl} ?disabled=${this.sourceBusy}
-            @input=${(e: Event) => {
-              this.announcement = undefined;
-              this.sourceUrl = (e.target as HTMLInputElement).value;
-              this.sourceFakeIp = false;
-              this.sourceInstall = false;
-            }}>
-        </label>` : null}
-        ${this.sourceMode === "custom" ? html`<label>
-          <input type="checkbox" .checked=${this.sourceFakeIp} ?disabled=${this.sourceBusy}
-            @change=${(e: Event) => {
-              this.sourceFakeIp = (e.target as HTMLInputElement).checked;
-              this.announcement = undefined;
-              this.sourceInstall = false;
-            }}>${t.sourceFakeIp}
-        </label>` : null}
-        ${this.sourceMode === "local" ? html`<label>${t.sourceJson}
-          <textarea rows="8" maxlength="1048576" required
-            .value=${this.sourceText} @input=${(e: Event) => {
-              this.sourceText = (e.target as HTMLTextAreaElement).value;
-              this.sourceInstall = false;
-            }}></textarea>
-        </label>` : null}
-        ${this.sourceMode !== "official" && this.sourceMode !== "package" && sameSource ? html`<label>
-          <input type="checkbox" .checked=${this.sourceInstall}
-            @change=${(e: Event) => { this.sourceInstall = (e.target as HTMLInputElement).checked; }}>${t.sourceInstall}
-        </label>` : null}
-        ${(sourceDirty || this.sourceSaving) && (this.sourceMode !== "package" || preview || reusePackage || this.sourceSaving) ? html`
+        ${(sourceDirty || this.sourceSaving) && (this.sourceMode !== "package" || preview || reusePackage || this.sourceSaving || savedMode === "package") ? html`
           <div class="actions">
             <button type="submit" class="primary ${this.sourceSaving ? "is-saving" : ""}" ?disabled=${this.sourceBusy}>${this.sourceSaving ? t.sourceSaving : saveLabel}</button>
-            ${this.sourceMode === "package" || this.sourceSaving ? null : html`<button type="button" ?disabled=${this.sourceBusy} @click=${() => this.cancelSourceEdits()}>${t.cancel}</button>`}
           </div>` : null}
       </form>`;
   }
@@ -1689,7 +1646,7 @@ class DeviceHubPanel extends LitElement {
   /** Local ZIP updates require a newer version. Preserve digest-based remote releases. */
   private canUpdateCard(card: DashboardCard) {
     return card.state === "installed" && card.owned && !card.withdrawn &&
-      (card.update_available || (this.catalog?.source_mode !== "package" && !!card.candidate_digest));
+      card.update_available;
   }
 
   /** Confirm the exact version displayed and reload the current card state. */
@@ -1908,10 +1865,12 @@ class DeviceHubPanel extends LitElement {
     const selection = this.selection;
     this.announcement = undefined;
     try {
-      if (this.catalog?.source_mode === "package") {
+      const digest = this.catalog?.active_digest
+        ?? (this.catalog?.source_mode === "package" ? this.catalog.package_digest : null);
+      if (digest) {
         this.blueprintBusy = true;
         const result = await this.hass?.callWS<{url: string}>({
-          type: "sonoff_device_hub/package_blueprint", extension_id: extensionId, digest: this.catalog.package_digest,
+          type: "sonoff_device_hub/package_blueprint", extension_id: extensionId, digest,
         });
         if (selection !== this.selection) return;
         if (result?.url !== url) throw new Error("source changed");
@@ -1919,7 +1878,8 @@ class DeviceHubPanel extends LitElement {
       this.rememberDetail();
       openHaBlueprintImport(url);
     } catch {
-      this.announcement = this.catalog?.source_mode === "package" ? "packageStatic" : "blueprintImportFailed";
+      this.announcement = (this.catalog?.active_digest || this.catalog?.source_mode === "package")
+        ? "packageStatic" : "blueprintImportFailed";
     } finally {
       if (selection === this.selection) this.blueprintBusy = false;
     }
@@ -2148,7 +2108,7 @@ class DeviceHubPanel extends LitElement {
           ${this.catalog?.local_preview ? html`
             <div class="preview-notice">
               <div><strong>${t.previewMode}</strong><span>${t.previewDisabled}</span></div>
-              ${this.catalog.source_mode === "custom" || this.catalog.source_mode === "local" ? html`
+              ${this.catalog.developer ? html`
                 <button type="button" class="link" @click=${this.openCatalogSource}>
                   ${t.catalogSource}<span aria-hidden="true">&nbsp;↗</span>
                 </button>` : null}
@@ -2344,7 +2304,7 @@ class DeviceHubPanel extends LitElement {
               <div class="menu-panel" role="menu">
                 <button role="menuitem" type="button" ?disabled=${this.refreshDisabled}
                   @click=${this.refresh}>${t.refresh}</button>
-                <button role="menuitem" type="button" @click=${this.openCatalogSource}>${t.catalogSource}</button>
+                ${this.catalog?.developer ? html`<button role="menuitem" type="button" @click=${this.openCatalogSource}>${t.catalogSource}</button>` : null}
                 <button role="menuitem" type="button" @click=${this.download}>${t.download}</button>
                 <button role="menuitem" type="button" @click=${this.showInstalledCards}>${t.installedCards}</button>
               </div>

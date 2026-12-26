@@ -2,14 +2,14 @@
 
 English · [简体中文](zh-CN/user-guide.zh-CN.md)
 
-Install the integration from the [README](../README.md), then open **Sonoff Device Hub** from the sidebar with a Home Assistant administrator account. The Hub follows the current user's Home Assistant language. The labels below are the English interface. Catalog sources and how they are maintained are described under [extensions](../README.md#extensions).
+Install the integration from the [README](../README.md), then open **Sonoff Device Hub** from the sidebar with a Home Assistant administrator account. The Hub follows the current user's Home Assistant language. The labels below are the English interface. The Hub uses the catalog shipped with the installed Hub version.
 
 ## Find devices and extensions
 
 - **My Devices** shows SONOFF devices with at least one matching extension. Combine search with **All**, **Updates** or **New** and an integration filter. Counts refer to devices. A device can appear in both **Updates** and **New**. Only ZHA devices include Quirks in their details and counts. Select **View in Home Assistant** on a device to open its native settings.
 - **Supported** has its own search. The summary counts matching models and models with updates. **In home** counts local matches. Refreshing a model keeps its details open if the same model ID is still available. If it disappears, the Hub returns to the filtered grid.
 
-Details group applicable extensions under **Recommended Automations**, **Device Enhancements** and **Dashboard Cards**. In **Preview mode**, installation and updates are disabled. Review the source in **Catalog source** before allowing installation.
+Details group applicable extensions under **Recommended Automations**, **Device Enhancements** and **Dashboard Cards**. In **Preview mode**, installation and updates are disabled.
 
 **New** tracks newly available extensions by model and integration. The first catalog sets a baseline. A first switch to another source compares it with the previous catalog. Returning to a known source uses that source's history. Version changes alone do not create a **NEW** badge.
 
@@ -21,7 +21,7 @@ A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home**
 
 ## Extension notifications
 
-Hub checks the official catalog at startup and every 24 hours. Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions. The notification follows the Home Assistant instance language.
+Hub reads the bundled catalog at startup and again when you refresh. Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions. The notification follows the Home Assistant instance language.
 
 Dismiss the notification to silence those additions and versions. Each administrator keeps their own **New** badges in the panel.
 
@@ -52,32 +52,19 @@ When a card shows **Update**, start the update from the device or model details 
 
 Check that the entities required by the card are available in Home Assistant.
 
-## Refresh or switch the catalog
+## Refresh the catalog
 
-Hub disables **Refresh catalog** while an extension change is in progress. During a refresh, wait for it to finish before changing extensions. Allow 10 seconds between manual refreshes of an online catalog. If you try again too soon, Hub asks you to wait and keeps the last catalog status.
+Hub disables **Refresh catalog** while an extension change is in progress. During a refresh, wait for it to finish before changing extensions. A refresh reloads the catalog shipped with the installed Hub version. Upgrade the Hub to receive a newer catalog.
 
-Choose a source under **More actions → Catalog source**.
-
-| Source | How to use it |
-| --- | --- |
-| **Official** | Use the default published catalog. Select **Refresh catalog** to check again. |
-| **Custom URL** | Use a public HTTPS catalog URL. This suits a test catalog that Home Assistant can reach. |
-| **Paste JSON** | Paste generated catalog content to preview it. Paste new content here to update that preview. |
-| **Local ZIP** | Upload an Extensions ZIP built from the working tree. To refresh the catalog, upload a new ZIP in **Catalog source**. |
-
-Save Official, Custom URL, or Paste JSON with **Validate and save**. To install extensions from a custom URL or pasted catalog, save and review the content first, then open the settings, select **Allow installation from this source**, and save. Confirm again after changing the source, URL, or pasted content. Those catalogs still need Home Assistant to reach each extension address. A pasted catalog that contains package file paths is rejected; upload that file with **Local ZIP**.
-
-**Allow Fake-IP DNS** is off by default. Enable it under **Custom URL** only if you trust a proxy that resolves domains to `198.18.0.0/15`. It applies to the catalog, Quirk downloads and Dashboard cards fetched by Hub. It does not change official, pasted or ZIP sources, Home Assistant’s native blueprint importer, or the checks for other private addresses. Changing this setting requires a fresh validation and installation approval.
-
-Hub keeps the last activated ZIP when switching away. After a replacement, it clears older managed archives after a short recovery window. If another administrator replaces the saved ZIP, reopen the source settings before activating it.
+Developer mode can open **More actions → Catalog source** for **Local ZIP**. Enable it with `sonoff_device_hub: developer: true` in `configuration.yaml`, or with the environment variable `SONOFF_DEVICE_HUB_DEVELOPER=1`, then restart Home Assistant. Ordinary installs do not show this menu.
 
 For **Local ZIP**, choose the ZIP and read the preview. It shows the package build time in UTC, the resource counts, and the warning that blueprint YAML becomes public and that Python and JavaScript can run after installation. **Activate package** only switches the catalog. It does not install extensions. The panel then shows that build time and a separate import time, also in UTC. Times are not used to decide which package is active.
 
-For Blueprints, Quirks and Dashboard cards, **Update** appears only when the ZIP offers a newer version. Replacing a ZIP with the same extension versions does not add **Update** or **Reinstall** buttons. To reload a same-version Blueprint, use **Re-import** in Home Assistant’s Blueprint settings while the intended ZIP is active.
+For Blueprints, Quirks and Dashboard cards, **Update** appears only when the active catalog offers a newer version. Replacing a ZIP with the same extension versions does not add **Update** or **Reinstall** buttons. To reload a same-version Blueprint, use **Re-import** in Home Assistant’s Blueprint settings while the intended ZIP is active.
 
 Quirk installation asks you to restart Home Assistant so ZHA loads the file. Blueprint import opens Home Assistant’s own import dialog. If the dialog was already open, close it and open it again after a package replacement so the preview matches the current YAML.
 
-If activation says the static files cannot be read, restart Home Assistant after `www` is created and upload the ZIP again. A failed upload or a failed replacement leaves the previous usable package in place. If the saved package is missing after a restart, the panel says so and still lets you upload again or choose another source. Switching away from **Local ZIP** removes the public blueprint copies. Files already installed in Home Assistant stay. The old local import links stop working.
+If Import or Local ZIP activation says the static files cannot be read, restart Home Assistant after `www` is created. For Local ZIP, upload the ZIP again after that restart. A failed upload or a failed replacement leaves the previous usable package in place. If the saved package is missing after a restart, the panel says so and still lets you upload again or return to the bundled catalog. Returning to the bundled catalog removes the public blueprint copies from the developer ZIP. Files already installed in Home Assistant stay.
 
 ## Diagnose common problems
 
@@ -85,7 +72,7 @@ If activation says the static files cannot be read, restart Home Assistant after
 | --- | --- |
 | The sidebar entry is missing | Confirm the integration is installed and added, use an administrator account, then refresh the browser. |
 | A device is listed but an extension is missing | Check the integration, the extension prerequisites, the selected catalog, and when that catalog was updated. |
-| Catalog refresh fails | When a validated catalog is available, the Hub keeps showing it. If none is available yet, the Hub says so. At startup, Hub retries for a short time if the catalog cannot be reached. Check that Home Assistant can reach the catalog source, then try again. |
+| Catalog refresh fails | When a validated catalog is available, the Hub keeps showing it. If none is available yet, the Hub says so. Check that the installed Hub package still contains its bundled catalog, then try again. |
 | Install or Update is unavailable | Check whether this is a catalog preview, whether a downloadable asset exists, whether an external entry already manages the card, and whether the page says the catalog is stale or there is a conflict. |
 
 To record a problem, select **Download diagnostics** under **More actions** and save the diagnostics JSON. When you report it, include the Home Assistant and Hub versions, the model, the integration, the steps, and the message on the page.

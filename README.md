@@ -43,7 +43,7 @@ Open the repository in your Home Assistant using the button above. Follow the pr
 
 ## Use the Hub
 
-- [User guide](docs/user-guide.md) · Find devices, manage extensions, switch catalog sources, and download diagnostics.
+- [User guide](docs/user-guide.md) · Find devices, manage extensions, and download diagnostics. The Hub uses the catalog shipped with the installed Hub version.
 
 ## Development
 

@@ -54,7 +54,7 @@ python -m tools.package.package_extensions --offline
 
 ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编码和两空格缩进。输出目录中的文件始终对应最近一次成功打包。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。正式与预览各自在目录内容变化时更新时间。Hub 忽略它不认识的目录字段，也能读取没有 `built_at` 的旧目录。目录生成和 CI 拒绝未知字段。
 
-管理员在 **更多操作 → 目录来源 → 本地 ZIP** 上传这个 ZIP。上传只生成预览，不会安装扩展。确认后，只有蓝图 YAML 会公开到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`，Home Assistant 以 `/local/sonoff_device_hub/blueprints/<id>.yaml` 提供该文件，访问不需要登录。Quirk 和 Dashboard 文件留在 Hub 私有目录。导入地址是实例的内部地址加上该路径，例如 `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant，再重新上传 ZIP。切换到官方、自定义 URL 或粘贴 JSON 会删除这些公开副本。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。粘贴 JSON 会拒绝资源地址是包内相对路径的目录。
+Hub 打包会生成相同格式的 ZIP，并放到 `sonoff_device_hub.zip` 内的 `custom_components/sonoff_device_hub/bundled/extensions.zip`。普通安装读取该压缩包。开发者模式可在 `configuration.yaml` 设置 `sonoff_device_hub: developer: true`，或设置 `SONOFF_DEVICE_HUB_DEVELOPER=1` 后，从 **更多操作 → 目录来源 → 本地 ZIP** 安装工作区 ZIP。上传只生成预览，不会安装扩展。确认后，只有蓝图 YAML 会公开到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`，Home Assistant 以 `/local/sonoff_device_hub/blueprints/<id>.yaml` 提供该文件，访问不需要登录。Quirk 和 Dashboard 文件留在 Hub 私有目录。导入地址是实例的内部地址加上该路径，例如 `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant，再重新上传 ZIP。回到随包目录会删除这些公开副本。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。
 
 ### 支持的设备产品图片
 
@@ -87,13 +87,9 @@ python -m pip install -r config/testing/requirements.txt
 python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
 ```
 
-这条命令读取当前工作树，不发布 Pages 文件。蓝图和 SONOFF 官方 Dashboard 使用命令里的仓库引用，Quirk 使用上游固定提交。在 Hub 中打开 **更多操作 → 目录来源 → 粘贴 JSON**，粘贴 `build/catalog.json`，再选择 **验证并保存**，可以预览设备匹配。要从该来源安装，目录中的扩展地址必须能从 Home Assistant 访问。
+这条命令读取当前工作树，不发布 Hub 目录。蓝图和 SONOFF 官方 Dashboard 使用命令里的仓库引用，Quirk 使用上游固定提交。Hub 打包会把工作树转成 `bundled/extensions.zip`。普通 Hub 安装读取该压缩包。开发者模式可以用本地 ZIP 加载相同格式的压缩包。
 
-正式站点和预览站点的地址不同，版本号留在目录条目中，不写进路径。生产站把选中的文件复制到 `catalog.json` 旁边：`blueprints/automation/sonoff/<id>.yaml`、`dashboard/sonoff/<file>.js`、`quirks/<id>/quirk.py`。Home Assistant 更新蓝图时会再次获取导入时保存的地址，所以正式地址保持不变。Hub 根据该目录条目定位已安装副本：GitHub 地址是 `blueprints/automation/<所有者>/<id>.yaml`，其他地址，包括 GitHub Pages，是 `blueprints/automation/<主机名>/<id>.yaml`。预览站已暂停自动更新。正式发布和回滚均不读取或保留预览目录。下次实际部署后，`preview/catalog.json` 将不再可用。预览蓝图使用本仓库的 `blob/master` 链接，预览的 SONOFF 官方 Dashboard 使用 `master` 上的 raw 文件，预览 Quirk 保持上游固定提交。这些预览链接不包含本仓库的 commit SHA。
-
-新资源合并前先在 GitHub 个人分支验证。master CI 通过后，生产站逐项发布新增和升版资源。同版或降版保留线上文件、元数据和设备关联，降版还会告警。已有蓝图关联在同版本且源文件与发布文件一致时允许修正平台标注。移除源声明和关联后，生产站自动下架该资源并删除站内文件。更名等同于删除旧 ID 并发布新 ID。各项结果见发布日志。
-
-首次切换前备份完整的生产站目录、摘要及对应 Hub 构建。重建本地 ZIP，协调发布 Hub 和目录后刷新缓存。旧客户端和数组格式的 ZIP 与新协议不兼容。生产仅为已知型号且文件与线上一致的旧关联转换平台。遇到未知关联先核实清单，文件不同则先恢复发布版 YAML。失败时成套恢复站点快照和配套 Hub。迁移后常规回退使用映射格式快照。
+Hub 发版会随集成一起发布目录。GitHub Pages 不再发布 `catalog.json`。
 
 蓝图覆盖率、Dashboard 覆盖率和 Catalog 测试从仓库根目录运行，命令见[贡献指南](CONTRIBUTING.zh-CN.md)。
 
@@ -111,12 +107,6 @@ python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --
 
 CI 执行 TypeScript 类型检查、Oxlint、面板构建和 Playwright Chromium 测试，并在固定版本的断网 Home Assistant 镜像中运行完整 Hub Python 测试。发布保护、蓝图测试与覆盖率、Dashboard 覆盖率和 Catalog 测试也会执行。
 
-需要重试 Pages 时，在 master 上运行 **CI**。手动重建 Hub 时，在 **Accept Hub package** 中选择 `master`，输入当前分支顶端的完整 40 位 SHA。该提交在 master 上最新一次由推送或手动触发的 CI 必须成功。缺少记录、检查未完成、检查失败或查询失败都会阻止重建。必要时先在 master 上运行 **CI**。
+手动重建 Hub 时，在 **Accept Hub package** 中选择 `master`，输入当前分支顶端的完整 40 位 SHA。该提交在 master 上最新一次由推送或手动触发的 CI 必须成功。缺少记录、检查未完成、检查失败或查询失败都会阻止重建。必要时先在 master 上运行 **CI**。
 
-仅首次部署空站时，在仓库 Actions 变量中将 `PAGES_INITIALIZE_SHA` 设为当前 master 完整的 40 位提交 SHA，手动在 master 运行 **CI**，完成后删除该变量。此时直接初始化生产站。普通推送和其他提交仍需已有站点。已有站点异常时请勿开启初始化。
-
-Pages 按队列串行部署生产站。Hub 发布使用独立队列。每个队列最多等待 100 次运行。生成各站点前和部署前分别核对 CI 提交与 master 最新提交。过期任务跳过部署和验证，无法查询时任务失败。
-
-部署前，Pages 将线上生产目录、托管文件及元数据保存到独立的工作流工件，并记录 SHA256。快照不完整时阻止部署。某个环境首次部署时没有可恢复的上一版。
-
-线上检查最多执行 30 次。仅当最后连续两次确认内容不一致或文件缺失时，才允许恢复。检出、依赖安装、工件下载、网络超时或服务器故障会让任务失败并保留当前部署。重试前请查看验证日志。恢复时先校验文件清单和摘要，按备份还原站点，排除仅新版存在的文件，再在线验证受影响的环境。恢复成功后，原工作流仍标记为失败。
+Hub 发布使用独立队列。验收通过的安装包包含 `bundled/extensions.zip`。GitHub Pages 不再部署目录。

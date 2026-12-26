@@ -39,7 +39,7 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             LocalDevice("c", "C", "SONOFF", "Valve", "TEST-VALVE", "mqtt"),
         ]
 
-    async def activate(self, data, mode="official", key="official"):
+    async def activate(self, data, mode="bundled", key="bundled"):
         """Expose a committed snapshot through the same discovery hook as the runtime."""
         self.registry.mode = mode
         self.registry.source_key = key
@@ -150,25 +150,42 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         """Exercise the runtime hook with rejected, identical, changed and cached responses."""
         changed = sample_catalog()
         self.catalog_valve(changed)["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
-        fetch = AsyncMock(side_effect=[
-            Response(200, body=sample_catalog_bytes()), Response(200, body=b"{}"),
-            Response(200, body=json.dumps(changed).encode()), Response(304), Response(503),
-        ])
+        snapshots = [
+            validate_catalog_bundle(sample_catalog_bytes()),
+            None,
+            validate_catalog_bundle(json.dumps(changed).encode()),
+            validate_catalog_bundle(json.dumps(changed).encode()),
+            None,
+        ]
+
+        async def load_bundled(registry=self.registry):
+            data = snapshots.pop(0)
+            if data is None:
+                raise CatalogError("package_invalid")
+            from datetime import UTC, datetime
+            registry.catalog = SimpleNamespace(data=data, digest="bundled", checked=datetime.now(UTC))
+            registry.mode = "bundled"
+            registry.outcome = "updated"
+            registry.error = None
+
+        from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError
         with (
-            patch("custom_components.sonoff_device_hub.catalog.registry._fetch_json", fetch),
+            patch.object(self.registry, "async_load_bundled", load_bundled),
             patch.object(self.runtime, "async_refresh_extension_updates", AsyncMock()),
         ):
+            self.registry.after_catalog = self.runtime.async_catalog_changed
             self.assertEqual((await self.registry.async_refresh())["outcome"], "updated")
             self.assertEqual(self.additions(), {})
-            self.assertEqual((await self.registry.async_refresh())["outcome"], "error")
+            self.assertEqual((await self.registry.async_refresh())["safe_error"], "package_invalid")
             self.assertEqual(self.additions(), {})
             self.assertEqual((await self.registry.async_refresh())["outcome"], "updated")
             self.assertEqual(len(self.additions()), 3)
             view = self.view()
             self.assertTrue(await self.discovery.async_seen(view, "admin", self.receipt(view, "a")))
-            for expected in ("unchanged", "error"):
-                self.assertEqual((await self.registry.async_refresh())["outcome"], expected)
-                self.assertEqual(self.additions(), {"c": {"test_contact_link"}})
+            self.assertEqual((await self.registry.async_refresh())["outcome"], "updated")
+            self.assertEqual(self.additions(), {"c": {"test_contact_link"}})
+            self.assertEqual((await self.registry.async_refresh())["safe_error"], "package_invalid")
+            self.assertEqual(self.additions(), {"c": {"test_contact_link"}})
 
     async def test_first_switch_return_and_package_replacement(self):
         """Compare new sources to the previous one and returning sources to themselves."""

@@ -27,7 +27,7 @@ The initial artwork comes from Zigbee2MQTT at `https://www.zigbee2mqtt.io/images
 2. Describe the roles and required devices or entities in the YAML, and declare the minimum Home Assistant version.
 3. Map the ID to the supported integrations for each device under `blueprints`. For example, use `trv_target_temperature_link_tp_wgzba: [zha, mqtt]` for TP-WGZBA and `trv_target_temperature_link_tp_wgzba: [zha]` for TRV-ZBL. Check selector warnings against the actual automation. Add or update the matching `test_<filename>.py` in [`extensions/blueprints/tests/`](extensions/blueprints/tests). Cover supported integrations, input validation, and any state transitions or timing affected by the change.
 
-Production publishes each Blueprint to one fixed Pages address and does not put the version in that address. Home Assistant fetches the stored address again when updating. Same-version edits leave the production YAML unchanged.
+Hub packaging includes each Blueprint in the bundled extensions ZIP. Home Assistant fetches the stored `/local/` address again when updating. Raise the Blueprint version when the YAML logic changes.
 
 ## Register or update a ZHA Quirk
 
@@ -43,7 +43,7 @@ Production publishes each Blueprint to one fixed Pages address and does not put 
 
 Dashboard cards are official SONOFF modules only. Local card platforms must be nonempty and stay inside the device platforms. The same local card on two devices must use the same platform list. Hub rejects a catalog whose Dashboard download URL is a GitHub Release asset.
 
-Production publishes an official SONOFF module to a fixed `dashboard/sonoff/<file>.js` address. Raise `@version` when the module changes. Same-version edits leave the production file unchanged.
+Hub packaging includes an official SONOFF module at `dashboard/sonoff/<file>.js` inside the bundled ZIP. Raise `@version` when the module changes.
 
 For each official SONOFF module, add or update a dedicated Node test named `<stem>.test.mjs` under [`extensions/dashboard/tests/`](extensions/dashboard/tests). Shared checks belong in `extensions/dashboard/tests/common/`. The Dashboard suite looks up each local module and dedicated test, and fails when a module or dedicated test is missing or extra.
 

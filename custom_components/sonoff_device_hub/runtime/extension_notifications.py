@@ -71,7 +71,7 @@ class ExtensionNotifications:
     async def _refresh(self, now) -> None:
         """Use the registry's shared request and existing refresh callback."""
         # Local and developer sources are never polled by the notification service.
-        if self.started and self.runtime.registry.mode == "official":
+        if self.started and self.runtime.registry.mode == "bundled":
             await self.runtime.registry.async_refresh()
 
     @callback
@@ -136,7 +136,7 @@ class ExtensionNotifications:
             revision = self.revision
             try:
                 registry = self.runtime.registry
-                if registry.mode != "official" or registry.catalog_file or not registry.allow_install:
+                if registry.mode != "bundled" or registry.catalog_file or not registry.allow_install:
                     self._publish({})
                 elif self.snapshot and self.snapshot[0] is registry.catalog and registry.catalog:
                     if self.history is None:
