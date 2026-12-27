@@ -48,20 +48,6 @@ def unique_json_object(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def validate_catalog(document: dict, *, ignore_unknown: bool = False) -> dict:
-    """Validate the only catalog protocol. schema_version is 1."""
-    if not isinstance(document, dict) or document.get("schema_version") != 1:
-        raise ValueError("unsupported catalog schema")
-    return _validate_catalog(document, ignore_unknown=ignore_unknown)
-
-
-def _github_release_url(url: str) -> bool:
-    """Return whether a URL is a GitHub Release asset download."""
-    parsed = urlsplit(url)
-    host = (parsed.hostname or "").lower()
-    return host in {"github.com", "www.github.com"} and "/releases/download/" in parsed.path
-
-
 def validate_public_url(url: str) -> str:
     """Validate the public HTTPS URL syntax before any network resolution."""
     if any(char.isspace() or ord(char) < 32 for char in url) or "\\" in url:
@@ -85,26 +71,11 @@ def validate_public_url(url: str) -> str:
     return url
 
 
-def _valid_blueprint_import(url: str, key: str) -> bool:
-    """Accept a repository blob link or the fixed Pages copy of one blueprint."""
-    parsed = urlsplit(url)
-    host = parsed.hostname or ""
-    name = re.escape(key)
-    if host == "github.com":
-        return re.fullmatch(
-            rf"/[A-Za-z0-9][A-Za-z0-9-]{{0,38}}/[A-Za-z0-9][A-Za-z0-9._-]{{0,99}}/blob/.+/{name}\.yaml",
-            parsed.path,
-        ) is not None
-    # Production copies live at a fixed GitHub Pages path. The version stays in the catalog.
-    return host.endswith(".github.io") and re.fullmatch(
-        rf"(?:/[^/]+)*/blueprints/(?:[^/]+/)+{name}\.yaml", parsed.path,
-    ) is not None
-
-
 def validate_package_catalog(document: dict, *, ignore_unknown: bool = False) -> dict:
     """Accept only canonical archive members, never URLs supplied by a package."""
-    # Keep this entry point separate from remote and pasted catalogs.
-    return _validate_catalog(document, package=True, ignore_unknown=ignore_unknown)
+    if not isinstance(document, dict) or document.get("schema_version") != 1:
+        raise ValueError("unsupported catalog schema")
+    return _validate_catalog(document, ignore_unknown=ignore_unknown)
 
 
 def _resolve_schema(schema: dict, defs: dict) -> dict:
@@ -151,16 +122,9 @@ def _without_unknown(schema: dict, value, defs: dict):
     return value
 
 
-def _validate_catalog(document: dict, *, package: bool = False, ignore_unknown: bool = False) -> dict:
+def _validate_catalog(document: dict, *, ignore_unknown: bool = False) -> dict:
     """Check a schema 1 document and adapt card keys for Hub consumers."""
     schema = json.loads(Path(__file__).with_name("catalog.schema.json").read_bytes())
-    if package:
-        # The schema is private to this call. Check exact paths against IDs below.
-        defs = schema["$defs"]
-        defs["device"]["properties"]["image"].pop("pattern")
-        for kind, field in (("blueprintVersion", "import_url"), ("quirkVersion", "download_url"),
-                            ("card", "download_url")):
-            defs[kind]["properties"][field] = {"type": "string"}
     if ignore_unknown:
         # Hub readers keep known fields and ignore later additive catalog keys.
         document = _without_unknown(schema, document, schema["$defs"])
@@ -189,11 +153,8 @@ def _validate_catalog(document: dict, *, package: bool = False, ignore_unknown: 
         if "image" not in device:
             continue
         image = device["image"]
-        if package:
-            if not IMAGE_PATH.fullmatch(image):
-                raise ValueError("invalid package image")
-        elif not urlsplit(validate_public_url(image)).path.lower().endswith(".png"):
-            raise ValueError("invalid device image URL")
+        if not IMAGE_PATH.fullmatch(image):
+            raise ValueError("invalid package image")
     for ids in ([device["id"] for device in devices], [rule["id"] for device in devices for rule in device["match_rules"]]):
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate catalog identity")
@@ -203,29 +164,11 @@ def _validate_catalog(document: dict, *, package: bool = False, ignore_unknown: 
             raise ValueError(f"unmatched {kind} references: {sorted(refs ^ document[kind].keys())}")
         for key, entry in document[kind].items():
             url = entry["import_url" if kind == "blueprints" else "download_url"]
-            if package:
-                paths = {
-                    "blueprints": (f"blueprints/automation/sonoff/{key}.yaml",),
-                    "quirks": (f"quirks/{key}/quirk.py",),
-                    "dashboard": (f"dashboard/sonoff/{key}.js",),
-                }
-                if not entry["version"] or url not in paths[kind]:
-                    raise ValueError(f"invalid package resource: {key}")
-                continue
-            if url is None:
-                if entry["version"] is not None:
-                    raise ValueError(f"missing download URL: {key}")
-                continue
-            validate_public_url(url)
-            path = urlsplit(url).path
-            if kind == "blueprints" and not _valid_blueprint_import(url, key):
-                raise ValueError(f"invalid Blueprint import URL: {key}")
-            if kind == "quirks" and not path.endswith(".py"):
-                raise ValueError(f"invalid Quirk download URL: {key}")
-            if kind == "dashboard" and (
-                entry["version"] is None
-                or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,95}\.js", path.rsplit("/", 1)[-1])
-                or _github_release_url(url)
-            ):
-                raise ValueError(f"invalid card download URL: {key}")
+            paths = {
+                "blueprints": f"blueprints/automation/sonoff/{key}.yaml",
+                "quirks": f"quirks/{key}/quirk.py",
+                "dashboard": f"dashboard/sonoff/{key}.js",
+            }
+            if not entry["version"] or url != paths[kind]:
+                raise ValueError(f"invalid package resource: {key}")
     return {**document, "dashboard": [{"id": key, **value} for key, value in document["dashboard"].items()]}

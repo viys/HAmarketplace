@@ -17,7 +17,7 @@ Generated catalogs and local ZIPs always store `devices[].model` as a nonempty l
 
 ### Optional product artwork
 
-Place a static PNG up to 1 MiB and 2048 × 2048 pixels in `extensions/devices/images/`. Use lowercase letters, digits, underscores and hyphens in the basename, starting with a letter or digit. Set `image: images/trv-zbl.png` in the device file. Share one path across models with the same artwork. Omit the field for a placeholder. Use a new filename for changed artwork because Hub caches URLs across restarts.
+Place a static PNG up to 1 MiB and 2048 × 2048 pixels in `extensions/devices/images/`. Use lowercase letters, digits, underscores and hyphens in the basename, starting with a letter or digit. Set `image: images/trv-zbl.png` in the device file. Share one path across models with the same artwork. Omit the field for a placeholder. Use a new filename for changed artwork because Hub caches packaged images across restarts.
 
 The initial artwork comes from Zigbee2MQTT at `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`, for example [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png). The single-channel valve group uses `swv-zf.png` from SWV-ZFE. Only use shared artwork after checking the models.
 
@@ -33,7 +33,7 @@ Hub packaging includes each Blueprint in the bundled extensions ZIP. Home Assist
 
 1. In the device file's `quirks` mapping, set `repository`, `file`, the full 40-character `commit`, and a SemVer `version`. Use either `pr` or `branch` to identify the source of the commit. The Quirk ID defaults to `<device-id>-quirk`; set `id` when it differs, as with `swv1c-quirk`.
 2. Confirm that the upstream script explicitly registers the ZHA manufacturer and model for every referenced device, including when several models share one Quirk. If two devices share a Quirk, repeat the same source and ID.
-3. Record the upstream change and raise `version` when the published script changes. Production serves `quirks/<id>/quirk.py` and keeps the version in the catalog. Same-version edits leave the production file unchanged. Local generation writes the upstream pin URL and does not contact GitHub.
+3. Record the upstream change and raise `version` when the published script changes. Hub packaging includes `quirks/<id>/quirk.py` and keeps the version in the catalog. Packaging copies the pinned script into the ZIP.
 
 ## Add or update a Dashboard card
 

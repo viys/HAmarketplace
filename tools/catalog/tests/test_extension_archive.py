@@ -209,20 +209,21 @@ class WorkspaceArchiveTests(ArchiveCase):
     def test_declared_assets(self):
         """Compare the actual ZIP with declared resources, including shared artwork."""
         # Derive the expected paths from each manifest, including empty categories.
-        preview, _ = pkg.gen.build_from_sources({}, repository="owner/repo")
+        devices, pins, cards = pkg.gen.load_sources(self.source)
         with ZipFile(pkg.export(self.root, [])) as archive:
             doc = json.loads(archive.read("catalog.json"))
             pkg.validate_package_catalog(doc)
-            self.assertCountEqual((d["id"] for d in doc["devices"]), (d["id"] for d in preview["devices"]))
+            self.assertCountEqual((d["id"] for d in doc["devices"]), (d["id"] for d in devices))
             for field in ("model", "match_rules", "blueprints", "quirks", "dashboard"):
                 self.assertEqual({d["id"]: d.get(field) for d in doc["devices"]},
-                                 {d["id"]: d.get(field) for d in preview["devices"]}, field)
+                                 {d["id"]: d.get(field) for d in devices}, field)
             self.assertEqual({d["id"]: d["image"] for d in doc["devices"] if "image" in d}, self.images)
             expected = {"catalog.json", *self.images.values()}
             for path in set(self.images.values()):
                 self.assertEqual(archive.read(path), (self.source / path).read_bytes())
+            self.assertEqual(doc["quirks"].keys(), pins.keys())
+            self.assertEqual(doc["dashboard"].keys(), cards.keys())
             for kind, field in (("blueprints", "import_url"), ("dashboard", "download_url"), ("quirks", "download_url")):
-                self.assertEqual(doc[kind].keys(), preview[kind].keys())
                 expected.update(entry[field] for entry in doc[kind].values())
             self.assertCountEqual(archive.namelist(), expected)
             for bp in doc["blueprints"].values():

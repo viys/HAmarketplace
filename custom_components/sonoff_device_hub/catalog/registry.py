@@ -34,7 +34,6 @@ MANUAL_COOLDOWN = 10
 _ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{0,254}"')
 _USER_AGENT = "SONOFF-Device-Hub"
 _LOCAL_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.json")
-_PASTED_SOURCE = "local:pasted"
 _BUNDLED_SOURCE = "bundled"
 
 
@@ -49,31 +48,6 @@ def read_bundled_package() -> Package:
     if not path.is_file():
         raise CatalogError("package_invalid")
     return parse_package(path.read_bytes())
-
-
-def pasted_package_paths(raw: bytes) -> bool:
-    """Detect archive-relative resource paths that belong in a Local ZIP."""
-    try:
-        document = json.loads(raw)
-    except (UnicodeError, json.JSONDecodeError, ValueError):
-        return False
-    if not isinstance(document, dict):
-        return False
-    devices = document.get("devices")
-    if isinstance(devices, list) and any(
-        isinstance(item, dict) and isinstance(item.get("image"), str) and "://" not in item["image"]
-        for item in devices
-    ):
-        return True
-    for kind, field in (("blueprints", "import_url"), ("quirks", "download_url"), ("dashboard", "download_url")):
-        entries = document.get(kind)
-        if not isinstance(entries, dict):
-            continue
-        for entry in entries.values():
-            url = entry.get(field) if isinstance(entry, dict) else None
-            if isinstance(url, str) and "://" not in url:
-                return True
-    return False
 
 
 def _cache_path(base: Path, source_key: str) -> Path:
@@ -142,12 +116,6 @@ async def _fetch_bytes(
         return Response(response.status, response.headers.get("ETag"), bytes(body))
 
 
-async def _fetch_json(url: str, *, etag: str | None = None, allow_fake_ip: bool = False, official: bool = False) -> Response:
-    """GET one JSON document without credentials, redirects or compression."""
-    return await _fetch_bytes(url, etag=etag, accept="application/json",
-                              allow_fake_ip=allow_fake_ip, official=official)
-
-
 def read_local_catalog(hass: HomeAssistant, filename: str) -> bytes:
     """Read a bounded catalog from the HA config subtree, resolving symlinks first."""
     if not _LOCAL_FILENAME.fullmatch(filename):
@@ -166,12 +134,11 @@ class Registry:
 
     def __init__(
         self, hass: HomeAssistant, cache_path: Path, events: EventLog,
-        fetch: Callable[[str | None], Awaitable[Response]] | None = None,
         source: ExtensionsSource | None = None,
         catalog_file: str | None = None,
-        *, mode: str | None = None, url: str = "", allow_install: bool = False,
+        *, mode: str | None = None, allow_install: bool = False,
     ) -> None:
-        """Create an unloaded cache and bind the configured or test transport."""
+        """Create an unloaded cache for the bundled or developer package catalog."""
         self.hass = hass
         self.events = events
         self.source = source or ExtensionsSource.from_entry(None)
@@ -179,17 +146,14 @@ class Registry:
         self.base_path = cache_path
         self.mode = mode or "bundled"
         self.allow_fake_ip = False
-        self.url = url
         self.developer = False
-        self.allow_install = self.mode in {"bundled", "package", "official"} or allow_install
+        self.allow_install = self.mode in {"bundled", "package"} or allow_install
         self.source_key = (
             f"local:{catalog_file}" if catalog_file
             else f"package:{self.mode}" if self.mode == "package"
             else _BUNDLED_SOURCE
         )
         self.path = cache_path if not catalog_file and self.mode == "bundled" else _cache_path(cache_path, self.source_key)
-        self._fetch_injected = fetch is not None
-        self.fetch = fetch
         self.catalog: CachedCatalog | None = None
         self.outcome = "idle"
         self.error: str | None = None
@@ -555,9 +519,7 @@ class Registry:
         async with self._source_lock:
             if self._closed:
                 return self.status()
-            if self.catalog_file:
-                pass
-            elif self.mode == "bundled":
+            if self.mode == "bundled" and not self.catalog_file:
                 try:
                     await self.async_load_bundled()
                     if self.after_catalog is not None:
@@ -565,8 +527,10 @@ class Registry:
                 except (OSError, CatalogError, ValueError):
                     self.error, self.outcome = "package_invalid", "error"
                 return self.status()
-            elif self.mode in {"local", "package"}:
+            if self.mode == "package" and not self.catalog_file:
                 return {**self.status(), "safe_error": "local_catalog"} if manual else self.status()
+            if not self.catalog_file:
+                return self.status()
             if self._flight is None or self._flight.done():
                 now = monotonic()
                 if manual:
@@ -580,39 +544,14 @@ class Registry:
         # An abandoned WebSocket request must not cancel other refresh callers.
         return await asyncio.shield(flight)
 
-    async def async_select(self, mode: str, url: str, pasted: str | None, allow_install: bool, *, allow_fake_ip: bool = False) -> None:
-        """Reject the retired Official, Custom URL and Paste JSON sources."""
-        raise CatalogError("invalid_source_path")
-
     def source_options(self) -> dict:
-        """Persist install approval with the specific pasted snapshot it authorizes."""
+        """Persist the active catalog mode and any remembered developer ZIP."""
         options = {CONF_CATALOG_MODE: self.mode or "bundled"}
         remembered = self.package if self.mode == "package" else self.remembered
         imported = self.imported_at if self.mode == "package" else self.remembered_imported_at
         if remembered is not None and imported:
             options.update(package_digest=remembered.digest, package_imported_at=imported)
         return options
-
-    def remembered_pasted(self) -> str:
-        """Return the last pasted catalog, including after another source is active."""
-        if self.mode == "local" and self.catalog is not None:
-            return self.catalog.raw.decode("utf-8")
-        path = _cache_path(self.base_path, _PASTED_SOURCE)
-        try:
-            with path.open("rb") as stream:
-                content = stream.read(MAX_CACHE + 1)
-        except OSError:
-            return ""
-        if len(content) > MAX_CACHE:
-            return ""
-        try:
-            envelope = json.loads(content)
-            wire = envelope["wire"]
-            if envelope["source"] != _PASTED_SOURCE or not isinstance(wire, str):
-                return ""
-        except (ValueError, TypeError, KeyError):
-            return ""
-        return wire
 
     async def async_close(self) -> None:
         """Stop the owned refresh and finish any persistence already in flight."""
@@ -657,18 +596,8 @@ class Registry:
         self.events.record("refresh_start", correlation=correlation)
         stage = "refresh_failure"
         try:
-            if self.catalog_file:
-                raw = await self.hass.async_add_executor_job(read_local_catalog, self.hass, self.catalog_file)
-                response = Response(200, body=raw)
-            else:
-                conditional = previous.etag if previous else None
-                # A remembered custom URL must not replace the official catalog.
-                raise CatalogError("invalid_source_path")
-                response = await (
-                    self.fetch(conditional) if self._fetch_injected
-                    else _fetch_json(address, etag=conditional, allow_fake_ip=self.allow_fake_ip,
-                                     official=self.mode in (None, "official"))
-                )
+            raw = await self.hass.async_add_executor_job(read_local_catalog, self.hass, self.catalog_file)
+            response = Response(200, body=raw)
 
             etag = response.etag if response.etag and _ETAG.fullmatch(response.etag) else None
             checked = datetime.now(UTC)

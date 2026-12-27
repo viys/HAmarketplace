@@ -72,7 +72,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
     source = ExtensionsSource.from_entry()
     runtime = Runtime(
         hass, version, source, catalog_file="", catalog_mode="bundled",
-        catalog_url="", catalog_install=True,
+        catalog_install=True,
     )
     runtime.registry.developer = developer_enabled(hass)
     await runtime.registry.async_restore_source(entry.options)

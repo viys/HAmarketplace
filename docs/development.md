@@ -50,17 +50,17 @@ Local packaging caches verified upstream Quirks in `.cache/extensions/` (ignored
 
 - Use `--refresh` to revalidate pinned Quirks. Each successful download replaces its own cache entry. A failed refresh stops packaging.
 - Use `--offline` to prohibit network access. Missing or unusable entries stop packaging and identify the resource. Run a normal build online once to populate the cache. The two flags are mutually exclusive.
-- Blueprints, SONOFF Dashboard files and explicit `--quirk` overrides always come from the working files. Overrides never replace cached upstream scripts. Preview and production publication do not use this cache.
+- Blueprints, SONOFF Dashboard files and explicit `--quirk` overrides always come from the working files. Overrides never replace cached upstream scripts.
 
-The ZIP and its companion `catalog.json` contain identical UTF-8 JSON with two-space indentation. The companion file always reflects the latest successful build. Each local generation sets `built_at` in UTC, e.g. `2026-12-18T07:30:42Z` gives `sonoff-extensions-local-20261218T073042Z.zip`. Same-second collisions add `-1`, `-2`, etc. Production and preview each retain their previous timestamp until catalog content changes. Hub ignores catalog fields it does not recognize and still accepts older catalogs without `built_at`. Catalog generation and CI reject unknown fields.
+The ZIP and its companion `catalog.json` contain identical UTF-8 JSON with two-space indentation. The companion file always reflects the latest successful build. Each local generation sets `built_at` in UTC, e.g. `2026-12-18T07:30:42Z` gives `sonoff-extensions-local-20261218T073042Z.zip`. Same-second collisions add `-1`, `-2`, etc. Hub ignores catalog fields it does not recognize and still accepts older catalogs without `built_at`. Catalog generation and CI reject unknown fields.
 
 Hub packaging builds the same ZIP format and stores it at `custom_components/sonoff_device_hub/bundled/extensions.zip` inside `sonoff_device_hub.zip`. Ordinary installs load that archive. Developer mode can install a working-tree ZIP from **More actions → Catalog source → Local ZIP** after `sonoff_device_hub: developer: true` in `configuration.yaml` or `SONOFF_DEVICE_HUB_DEVELOPER=1`. The upload is previewed first and does not install extensions. Confirming it publishes only the blueprint YAML to `config/www/sonoff_device_hub/blueprints/<id>.yaml`, which Home Assistant serves at `/local/sonoff_device_hub/blueprints/<id>.yaml` without a sign-in. Quirk and Dashboard files stay in the Hub private directory. The import address is the instance’s internal URL plus that path, for example `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`. The first time `www` is created, restart Home Assistant and upload the ZIP again if the static file cannot be read. Returning to the bundled catalog removes those public copies. Installed blueprints, quirks, and cards remain. Close any open blueprint import dialog and open it again from the Hub; the old dialog can still show the previous preview.
 
 ### Supported product images
 
-The optional `devices[].image` string uses a public HTTPS PNG URL for remote and pasted catalogs. Production stages `devices/images/<name>.png` beside the catalog. Preview uses raw `master` under `extensions/devices/images/` and local generation uses the requested ref. Local ZIP uses the exact member path `devices/images/<name>.png` and reads it privately offline. Include each referenced file once. Keep the 32 MiB archive and 128 MiB unpacked limits. See [artwork rules](../CONTRIBUTING.md#optional-product-artwork).
+Hub packaging stores each referenced image at `devices/images/<name>.png` inside the extensions ZIP and reads it privately. Include each referenced file once. Keep the 32 MiB archive and 128 MiB unpacked limits. See [artwork rules](../CONTRIBUTING.md#optional-product-artwork).
 
-My Devices and Supported share artwork across their lists and detail pages through the admin endpoint `/api/sonoff_device_hub/images/{image_id}`. Hub stores validated PNGs by catalog source and URL in `.storage/sonoff_device_hub.images/`. It limits downloads to three at once, times out after 10 seconds and waits five minutes after failure before retrying on demand. At 50 MiB it evicts unreferenced images first. The panel keeps decoded images in memory until the browser page reloads, including after you leave Hub, and releases an image when the catalog stops referencing it. Never reuse a URL for different content. A change of artwork leaves extension versions and associations untouched.
+My Devices and Supported share artwork across their lists and detail pages through the admin endpoint `/api/sonoff_device_hub/images/{image_id}`. Hub reads validated PNGs from the active package and stores them by catalog source and path in `.storage/sonoff_device_hub.images/`. At 50 MiB it evicts unreferenced images first. The panel keeps decoded images in memory until the browser page reloads, including after you leave Hub, and releases an image when the catalog stops referencing it. Never reuse a path for different content. A change of artwork leaves extension versions and associations untouched.
 
 ## Run tests
 
@@ -80,16 +80,16 @@ Python test data and assertions are mainly in [`tests/support/`](../tests/suppor
 
 The catalog contract is in [`custom_components/sonoff_device_hub/catalog/`](../custom_components/sonoff_device_hub/catalog). Coverage thresholds and Python test requirements are in [`config/testing/`](../config/testing).
 
-Generate a catalog from the repository root. Replace `OWNER/REPO` with the repository the catalog should reference.
+Package the working-tree catalog from the repository root.
 
 ```sh
 python -m pip install -r config/testing/requirements.txt
-python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
+python -m tools.package.package_extensions
 ```
 
-This command reads the working tree and does not publish a Hub catalog. Blueprint and official SONOFF Dashboard links use the repository ref from the command. Quirk links use the upstream pin. Hub packaging converts the working tree into `bundled/extensions.zip`. Ordinary Hub installs read that archive. Developer mode can load the same archive format from Local ZIP.
+This command reads the working tree and does not publish a Hub catalog. Hub packaging converts the working tree into `bundled/extensions.zip`. Ordinary Hub installs read that archive. Developer mode can load the same archive format from Local ZIP.
 
-Hub releases publish the catalog with the integration. GitHub Pages no longer publishes `catalog.json`.
+Hub releases publish the catalog with the integration.
 
 Blueprint coverage, Dashboard coverage, and catalog tests run from the repository root. The commands are in [Contributing](../CONTRIBUTING.md).
 
@@ -109,4 +109,4 @@ CI runs TypeScript, Oxlint, a panel build, Playwright Chromium, and the full Hub
 
 For a manual Hub rebuild, select `master` in **Accept Hub package** and enter the full 40-character SHA of its current tip. The latest CI run for that SHA on master must have succeeded on a push or manual dispatch. Missing, pending, failed or unreadable results block the rebuild. Run **CI** on master first if needed.
 
-Hub releases use their own queue. The accepted package includes `bundled/extensions.zip`. GitHub Pages no longer deploys a catalog.
+Hub releases use their own queue. The accepted package includes `bundled/extensions.zip`.

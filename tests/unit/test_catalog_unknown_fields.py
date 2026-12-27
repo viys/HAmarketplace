@@ -5,7 +5,7 @@ import unittest
 
 from jsonschema import ValidationError
 
-from custom_components.sonoff_device_hub.catalog.catalog_contract import validate_catalog
+from custom_components.sonoff_device_hub.catalog.catalog_contract import validate_package_catalog
 from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError, validate_catalog_bundle
 from support.catalog_sample import sample_catalog
 
@@ -43,4 +43,4 @@ class CatalogUnknownFieldTests(unittest.TestCase):
         document = sample_catalog()
         document["future_root"] = True
         with self.assertRaises(ValidationError):
-            validate_catalog(document)
+            validate_package_catalog(document)

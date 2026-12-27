@@ -7,9 +7,6 @@ from urllib.parse import urlsplit
 from aiohttp import TCPConnector
 from aiohttp.resolver import ThreadedResolver
 
-from ..runtime.const import PAGES_BASE_URL
-
-
 # Clash, Surge and similar proxies answer DNS with this benchmark range.
 _FAKE_IP = ip_network("198.18.0.0/15")
 
@@ -46,7 +43,7 @@ class PublicResolver(ThreadedResolver):
 def public_connector(url: str = "", *, official: bool = False, allow_fake_ip: bool = False) -> TCPConnector:
     """Filter editable origins and retain system DNS for predefined official hosts."""
     if official and urlsplit(url).hostname in {
-        urlsplit(PAGES_BASE_URL).hostname, "raw.githubusercontent.com", "github.com",
+        "raw.githubusercontent.com", "github.com",
     }:
         # Fixed HTTPS publishers also work on networks with a trusted fake-IP DNS proxy.
         return TCPConnector()

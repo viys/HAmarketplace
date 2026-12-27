@@ -58,7 +58,7 @@ class Runtime:
     def __init__(
         self, hass: HomeAssistant, version: str, source: ExtensionsSource | None = None,
         *, catalog_file: str | None = None, catalog_mode: str | None = None,
-        catalog_url: str = "", catalog_install: bool = False,
+        catalog_install: bool = False,
     ) -> None:
         """Create an entry's private cache path and process-local state."""
         self.hass = hass
@@ -69,10 +69,9 @@ class Runtime:
             hass,
             Path(hass.config.path(".storage", f"{DOMAIN}.catalog")),
             self.events,
-            fetch=None,
             source=self.source,
             catalog_file=catalog_file,
-            mode=catalog_mode or "bundled", url=catalog_url, allow_install=catalog_install,
+            mode=catalog_mode or "bundled", allow_install=catalog_install,
         )
         self.images = DeviceImages(self.registry)
         self.blueprints = BlueprintLifecycle(hass, self.registry, version)

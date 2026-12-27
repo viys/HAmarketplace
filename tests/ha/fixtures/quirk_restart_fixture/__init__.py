@@ -53,8 +53,20 @@ async def async_setup(hass, config):
     # Offer a newer catalog only after the installed module actually changes the native device.
     revision = 2 if len(active.endpoints[1].in_clusters) > 1 else 1
 
-    async def offline_catalog(_url, **kwargs):
-        """Serve one schema 1 model through the packaged registry and matching code."""
+    def quirk_bytes(version: int) -> bytes:
+        """Return one inert Quirk script for the requested catalog revision."""
+        return (
+            "from zhaquirks.builder import QuirkBuilder\n"
+            f'QuirkBuilder("SONOFF", "{_MODEL}").adds({0xFC10 + version}).add_to_registry()\n'
+        ).encode()
+
+    def fixture_package():
+        """Build one extensions ZIP for the current native Quirk revision."""
+        from io import BytesIO
+        from zipfile import ZipFile, ZipInfo
+        from custom_components.sonoff_device_hub.catalog.local_package import parse_package
+
+        path = f"quirks/{_EXTENSION}/quirk.py"
         catalog = {
             "schema_version": 1, "blueprints": {}, "dashboard": {},
             "devices": [{
@@ -63,22 +75,19 @@ async def async_setup(hass, config):
                 "match_rules": [{"id": "zha-fixture", "integration": "zha",
                                  "predicates": {"manufacturer": "SONOFF", "model": _MODEL}}],
             }],
-            "quirks": {_EXTENSION: {
-                "version": f"{revision}.0.0",
-                "download_url": f"https://example.com/quirks/{_EXTENSION}/quirk.py",
-            }},
+            "quirks": {_EXTENSION: {"version": f"{revision}.0.0", "download_url": path}},
         }
-        return registry.Response(200, body=json.dumps(catalog).encode())
+        output = BytesIO()
+        with ZipFile(output, "w") as archive:
+            archive.writestr(ZipInfo("catalog.json"), json.dumps(catalog))
+            archive.writestr(ZipInfo(path), quirk_bytes(revision))
+        return parse_package(output.getvalue())
 
     async def offline_quirk(extension_id, entry, **kwargs):
         """Use inert local bytes while exercising the Hub's real registration checks and journal."""
         assert extension_id == _EXTENSION
         version = int(entry["version"].split(".")[0])
-        artifact = (
-            "from zhaquirks.builder import QuirkBuilder\n"
-            f'QuirkBuilder("SONOFF", "{_MODEL}").adds({0xFC10 + version}).add_to_registry()\n'
-        ).encode()
-        return extension_id, artifact
+        return extension_id, quirk_bytes(version)
 
     @websocket_api.websocket_command(p.All(p.Schema({"type": "quirk_restart_fixture/status"}, required=True)))
     @websocket_api.require_admin
@@ -95,13 +104,13 @@ async def async_setup(hass, config):
         from custom_components.sonoff_device_hub.catalog.registry import CachedCatalog
         from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
 
-        response = await offline_catalog("")
+        package = fixture_package()
         target.catalog = CachedCatalog(
-            response.body, validate_catalog_bundle(response.body), None, datetime.now(UTC), {},
+            package.wire, validate_catalog_bundle(package.wire), None, datetime.now(UTC), {},
         )
         target.mode = "bundled"
         target.allow_install = True
-        target.package = None
+        target.package = package
         target.outcome = "updated"
         target.error = None
 

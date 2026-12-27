@@ -50,17 +50,17 @@ python -m tools.package.package_extensions --offline
 
 - `--refresh` 重新校验 Quirk 固定提交。各项资源下载成功后分别更新缓存，刷新失败则停止打包。
 - `--offline` 禁止联网。缓存缺失或不可用时停止打包并提示资源 ID。首次使用前先联网执行一次默认打包。两个参数不能同时使用。
-- 蓝图、SONOFF Dashboard 和 `--quirk` 指定的覆盖文件始终读取本地文件。覆盖文件不会写入上游缓存。预览和正式发布都不使用此缓存。
+- 蓝图、SONOFF Dashboard 和 `--quirk` 指定的覆盖文件始终读取本地文件。覆盖文件不会写入上游缓存。
 
-ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编码和两空格缩进。输出目录中的文件始终对应最近一次成功打包。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。正式与预览各自在目录内容变化时更新时间。Hub 忽略它不认识的目录字段，也能读取没有 `built_at` 的旧目录。目录生成和 CI 拒绝未知字段。
+ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编码和两空格缩进。输出目录中的文件始终对应最近一次成功打包。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。Hub 忽略它不认识的目录字段，也能读取没有 `built_at` 的旧目录。目录生成和 CI 拒绝未知字段。
 
 Hub 打包会生成相同格式的 ZIP，并放到 `sonoff_device_hub.zip` 内的 `custom_components/sonoff_device_hub/bundled/extensions.zip`。普通安装读取该压缩包。开发者模式可在 `configuration.yaml` 设置 `sonoff_device_hub: developer: true`，或设置 `SONOFF_DEVICE_HUB_DEVELOPER=1` 后，从 **更多操作 → 目录来源 → 本地 ZIP** 安装工作区 ZIP。上传只生成预览，不会安装扩展。确认后，只有蓝图 YAML 会公开到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`，Home Assistant 以 `/local/sonoff_device_hub/blueprints/<id>.yaml` 提供该文件，访问不需要登录。Quirk 和 Dashboard 文件留在 Hub 私有目录。导入地址是实例的内部地址加上该路径，例如 `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant，再重新上传 ZIP。回到随包目录会删除这些公开副本。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。
 
 ### 支持的设备产品图片
 
-远程和粘贴的目录使用可选字符串 `devices[].image` 指向公网 HTTPS PNG。正式环境在目录旁发布 `devices/images/<name>.png`。预览使用 `master` 分支 `extensions/devices/images/` 下的原始文件，本地生成采用指定的 ref。本地 ZIP 使用精确的包内路径 `devices/images/<name>.png`，离线私有读取。每张被引用的图片只打包一次，保持压缩包 32 MiB、解压后 128 MiB 的限制。参见[图片维护规则](CONTRIBUTING.zh-CN.md#可选产品图片)。
+Hub 打包把每张被引用的图片放在 extensions ZIP 的 `devices/images/<name>.png`，并离线私有读取。每张被引用的图片只打包一次，保持压缩包 32 MiB、解压后 128 MiB 的限制。参见[图片维护规则](CONTRIBUTING.zh-CN.md#可选产品图片)。
 
-我的设备列表、支持的设备网格、设备详情页和型号详情页共用管理员接口 `/api/sonoff_device_hub/images/{image_id}` 请求图片。Hub 按目录来源和 URL 将校验后的 PNG 存入 `.storage/sonoff_device_hub.images/`。同时最多下载三张，10 秒超时，失败后等待五分钟再按需重试。达到 50 MiB 时优先清理不再引用的图片。面板在内存中保留已解码的图片，离开 Hub 后仍然有效，直到浏览器页面重新加载；目录不再引用某张图片时会释放它。换图必须使用新 URL，扩展版本和设备关联保持不变。
+我的设备列表、支持的设备网格、设备详情页和型号详情页共用管理员接口 `/api/sonoff_device_hub/images/{image_id}` 请求图片。Hub 从当前软件包读取校验后的 PNG，并按目录来源和路径存入 `.storage/sonoff_device_hub.images/`。达到 50 MiB 时优先清理不再引用的图片。面板在内存中保留已解码的图片，离开 Hub 后仍然有效，直到浏览器页面重新加载；目录不再引用某张图片时会释放它。换图必须使用新路径，扩展版本和设备关联保持不变。
 
 ## 运行测试
 
@@ -80,16 +80,16 @@ Python 测试数据和断言主要在 [`tests/support/`](../../tests/support) �
 
 目录契约在 [`custom_components/sonoff_device_hub/catalog/`](../../custom_components/sonoff_device_hub/catalog)。覆盖率门槛和 Python 测试依赖在 [`config/testing/`](../../config/testing)。
 
-从仓库根目录生成目录。把 `OWNER/REPO` 换成目录要引用的仓库。
+从仓库根目录打包工作树目录。
 
 ```sh
 python -m pip install -r config/testing/requirements.txt
-python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
+python -m tools.package.package_extensions
 ```
 
-这条命令读取当前工作树，不发布 Hub 目录。蓝图和 SONOFF 官方 Dashboard 使用命令里的仓库引用，Quirk 使用上游固定提交。Hub 打包会把工作树转成 `bundled/extensions.zip`。普通 Hub 安装读取该压缩包。开发者模式可以用本地 ZIP 加载相同格式的压缩包。
+这条命令读取当前工作树，不发布 Hub 目录。Hub 打包会把工作树转成 `bundled/extensions.zip`。普通 Hub 安装读取该压缩包。开发者模式可以用本地 ZIP 加载相同格式的压缩包。
 
-Hub 发版会随集成一起发布目录。GitHub Pages 不再发布 `catalog.json`。
+Hub 发版会随集成一起发布目录。
 
 蓝图覆盖率、Dashboard 覆盖率和 Catalog 测试从仓库根目录运行，命令见[贡献指南](CONTRIBUTING.zh-CN.md)。
 
@@ -109,4 +109,4 @@ CI 执行 TypeScript 类型检查、Oxlint、面板构建和 Playwright Chromium
 
 手动重建 Hub 时，在 **Accept Hub package** 中选择 `master`，输入当前分支顶端的完整 40 位 SHA。该提交在 master 上最新一次由推送或手动触发的 CI 必须成功。缺少记录、检查未完成、检查失败或查询失败都会阻止重建。必要时先在 master 上运行 **CI**。
 
-Hub 发布使用独立队列。验收通过的安装包包含 `bundled/extensions.zip`。GitHub Pages 不再部署目录。
+Hub 发布使用独立队列。验收通过的安装包包含 `bundled/extensions.zip`。

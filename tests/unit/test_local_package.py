@@ -16,7 +16,7 @@ from homeassistant.exceptions import Unauthorized
 
 from custom_components.sonoff_device_hub.catalog.device_images import DeviceImages, image_id
 from custom_components.sonoff_device_hub.catalog.local_package import check_static, parse_package, publish
-from custom_components.sonoff_device_hub.catalog.registry import Registry, pasted_package_paths
+from custom_components.sonoff_device_hub.catalog.registry import Registry
 from custom_components.sonoff_device_hub.panel.websocket import PackageUploadView
 from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError
 from custom_components.sonoff_device_hub.runtime.events import EventLog
@@ -129,7 +129,6 @@ class PackageTests(IsolatedAsyncioTestCase):
                 parse_package(blob)
         blob = fixture(image=path, art=raw)
         package = parse_package(blob)
-        self.assertTrue(pasted_package_paths(package.wire))
         self.registry.preview = ("admin", "token", self.registry.source_generation, monotonic()+900, package, blob)
         await self.registry.async_activate("admin", "token")
         with patch("custom_components.sonoff_device_hub.catalog.device_images._fetch_bytes") as fetch:
@@ -143,12 +142,6 @@ class PackageTests(IsolatedAsyncioTestCase):
         request = {"hass_user": SimpleNamespace(is_admin=False)}
         with self.assertRaises(Unauthorized):
             await PackageUploadView().post(request)
-
-    async def test_paste_relative_paths_use_zip(self):
-        """Pasting a package catalog points the administrator at Local ZIP."""
-        pasted = json.dumps({"blueprints": {KEY: {"version": "1.0.0", "import_url": PATH}}})
-        self.assertTrue(pasted_package_paths(pasted.encode()))
-        self.assertFalse(pasted_package_paths(b'{"blueprints":{"demo":{"import_url":"https://example.com/a.yaml"}}}'))
 
     async def test_owner_expiry_and_cancel(self):
         """Require the same admin, valid deadline and live generation."""

@@ -19,9 +19,9 @@ class QuirkIdentityTests(unittest.TestCase):
         data = validate_catalog_bundle(sample_catalog_bytes())
         refs = {ref for device in data["devices"] for ref in device.get("quirks", [])}
         self.assertEqual(refs, set(data["quirks"]))
-        for entry in data["quirks"].values():
+        for key, entry in data["quirks"].items():
             self.assertRegex(entry["version"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
-            self.assertTrue(entry["download_url"].startswith("https://"))
+            self.assertEqual(entry["download_url"], f"quirks/{key}/quirk.py")
 
     def test_path_is_not_an_id(self):
         """Directory paths are not catalog quirk ids."""

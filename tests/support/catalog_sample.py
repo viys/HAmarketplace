@@ -1,28 +1,16 @@
-"""Schema 1 catalog built in code for Hub tests."""
+"""Schema 1 packaged catalog built in code for Hub tests."""
 
 import json
 
-from custom_components.sonoff_device_hub.runtime.const import (
-    DEFAULT_EXTENSIONS_REF,
-    DEFAULT_EXTENSIONS_REPOSITORY,
-    PAGES_BASE_URL,
-)
-
-_BLOB = (
-    f"https://github.com/{DEFAULT_EXTENSIONS_REPOSITORY}/blob/{DEFAULT_EXTENSIONS_REF}"
-    "/blueprints/automation/sonoff"
-)
-_PAGES = PAGES_BASE_URL
-
 
 def _blueprint(name: str) -> dict:
-    return {"version": "1.0.0", "import_url": f"{_BLOB}/{name}.yaml"}
+    return {"version": "1.0.0", "import_url": f"blueprints/automation/sonoff/{name}.yaml"}
 
 
 def _quirk(name: str) -> dict:
     return {
         "version": "1.0.0",
-        "download_url": f"{_PAGES}/quirks/{name}/1.0.0/quirk.py",
+        "download_url": f"quirks/{name}/quirk.py",
     }
 
 
@@ -45,13 +33,13 @@ def sample_catalog() -> dict:
                 "description": "View and edit a weekly schedule for TEST-PANEL.",
                 "integrations": ["zha"],
                 "version": "1.0.0",
-                "download_url": f"{_PAGES}/dashboard/sonoff/test-panel-schedule-card.js",
+                "download_url": "dashboard/sonoff/test-panel-schedule-card.js",
             },
             "test-valve-card": {
                 "title": "Valve Schedule",
                 "integrations": ["mqtt"],
                 "version": "1.0.0",
-                "download_url": f"{_PAGES}/dashboard/sonoff/test-valve-card.js",
+                "download_url": "dashboard/sonoff/test-valve-card.js",
             },
         },
         "devices": [
@@ -111,10 +99,10 @@ def sample_catalog() -> dict:
 
 
 def sample_catalog_text() -> str:
-    """Serialize the sample the same way a pasted catalog is stored."""
+    """Serialize the sample the same way a packaged catalog is stored."""
     return json.dumps(sample_catalog())
 
 
 def sample_catalog_bytes() -> bytes:
-    """Return the sample as the bytes a catalog file would contain."""
+    """Return the sample as the bytes a packaged catalog would contain."""
     return sample_catalog_text().encode()

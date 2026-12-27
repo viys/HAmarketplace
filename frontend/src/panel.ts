@@ -1177,7 +1177,7 @@ class DeviceHubPanel extends LitElement {
       const status = await call(this.hass, "refresh_catalog", isCatalog);
       if (sequence !== this.sequence) return;
       if (status.safe_error === "local_catalog") {
-        this.announcement = status.source_mode === "package" ? "localPackage" : "localCatalog";
+        this.announcement = "localPackage";
         return;
       }
       if (status.outcome === "rate_limited") {
@@ -2318,7 +2318,6 @@ class DeviceHubPanel extends LitElement {
         <div role="status" class="notice">
           ${this.show !== "ready" ? t[this.show] :
             this.refreshing ? t.refreshing : this.announcement ? t[this.announcement] : ""}
-          ${this.announcement === "localCatalog" ? html`<button class="link" @click=${this.openCatalogSource}>${t.updateLocalCatalog}</button>` : null}
           ${this.announcement === "localPackage" ? html`<button class="link" @click=${this.openCatalogSource}>${t.catalogSource}</button>` : null}
         </div>
         ${this.show === "error" ? html`<button @click=${this.load}>${t.retry}</button>` : null}

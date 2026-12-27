@@ -188,14 +188,14 @@ def _decode(raw: bytes) -> dict:
 
 
 def validate_catalog_bundle(raw: bytes) -> dict:
-    """Decode and validate a single-file catalog using the shared wire contract."""
-    from .catalog_contract import validate_catalog
+    """Decode and validate a packaged catalog using the shared wire contract."""
+    from .catalog_contract import validate_package_catalog
 
     try:
         document = _decode(raw)
         if isinstance(document, dict):
             document.pop("revision", None)
-        return validate_catalog(document, ignore_unknown=True)
+        return validate_package_catalog(document, ignore_unknown=True)
     except CatalogError:
         raise
     except (ValueError, ValidationError) as error:

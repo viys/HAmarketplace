@@ -17,7 +17,7 @@ On a device detail page, a badge counts as read when at least half of it is visi
 
 A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home** under **Supported**. If you expected other extensions, check the model, manufacturer, and integration in Home Assistant, then choose **Refresh catalog** in the Hub menu. Each extension may also require a specific entity or device capability.
 
-**My Devices** and **Supported** show the same product images in their lists and detail pages. Hub fetches available pictures from the selected catalog and caches them in Home Assistant across restarts. Models sharing an image reuse the same download. Local ZIP images work offline. The cube icon appears while a picture is loading or unavailable. You can still open the model and manage its extensions.
+**My Devices** and **Supported** show the same product images in their lists and detail pages. Hub reads pictures from the active catalog package and caches them in Home Assistant across restarts. Models sharing an image reuse the same file. The cube icon appears while a picture is loading or unavailable. You can still open the model and manage its extensions.
 
 ## Extension notifications
 

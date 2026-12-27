@@ -39,13 +39,13 @@ tools/package/package_local.py
 
 每台设备对应 `extensions/devices/<device-id>.yaml`。设备的 `blueprints` 映射使用稳定 ID。可选的 `quirks` 映射保存一份来源，Quirk ID 默认为 `<device-id>-quirk`。`dashboard` 映射用平台列表声明 SONOFF 官方卡片。Zigbee2MQTT 匹配 `model_id`。ZHA 匹配 `model`。
 
-我的设备列表、Supported 网格、设备详情页和型号详情页使用设备可选字段 `image: images/<name>.png`。多个型号可共用同一路径，换图时使用新文件名。正式环境托管 `devices/images/<name>.png`，预览环境链接到 master 的原始文件，Local ZIP 只包含被引用的图片。Hub 按来源和 URL 私有缓存，换图不需要提升扩展版本。
+我的设备列表、Supported 网格、设备详情页和型号详情页使用设备可选字段 `image: images/<name>.png`。多个型号可共用同一路径，换图时使用新文件名。Hub 打包只包含被引用的图片，路径为 `devices/images/<name>.png`。Hub 私有读取这些打包图片，并按来源和路径缓存。换图不需要提升扩展版本。
 
 ## Dashboard 卡片
 
 - SONOFF 官方模块放在 `extensions/dashboard/sonoff/<id>.js`。文件头必须有且仅有一个含 `@name` 和 `@version` 的 `/** … */` 块。`@description` 可选。生成器读取这些字段，不执行 JavaScript。
 - 设备用 `dashboard: { <id>: [平台] }` 声明本地卡片。平台列表不能为空，且必须属于该设备平台。同一张本地卡片出现在两台设备上时，平台声明必须一致。
-- Dashboard 只收录 SONOFF 官方模块，不声明第三方卡片。Hub 会拒绝 Dashboard 下载地址指向 GitHub Release 资产的目录。
+- Dashboard 只收录 SONOFF 官方模块，不声明第三方卡片。Hub 会拒绝 Dashboard 下载路径不是打包模块的目录。
 - Hub 从随包 extensions ZIP 读取 SONOFF 官方模块。模块字节变化时提高 `@version`。
 - SONOFF 官方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。每个官方模块主干保留一个专用的 `<stem>.test.mjs`。公共检查放在 `extensions/dashboard/tests/common/`。运行 Dashboard 测试时，会查找每个本地模块，以及每个专用测试对应的模块。模块缺失、未登记，或专用测试缺少、多余，都会使测试失败。
 
@@ -59,29 +59,29 @@ tools/package/package_local.py
 
 面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。导入地址是当前软件包发布到实例 `/local/sonoff_device_hub/blueprints/<id>.yaml` 的地址。Home Assistant 更新蓝图时会再次获取这个已保存的地址。
 
-Hub 根据当前目录里该条目的导入地址定位已安装蓝图，并且只检查目录中列出的蓝图。GitHub 地址对应 `blueprints/automation/<所有者>/<id>.yaml`，所有者来自该地址。其他地址，包括 GitHub Pages，对应 `blueprints/automation/<主机名>/<id>.yaml`。
+Hub 根据当前目录里该条目的导入地址定位已安装蓝图，并且只检查目录中列出的蓝图。GitHub 地址对应 `blueprints/automation/<所有者>/<id>.yaml`，所有者来自该地址。其他地址对应 `blueprints/automation/<主机名>/<id>.yaml`。
 
 ## Quirk
 
 在设备文件的 `quirks` 映射中记录 `repository`、`file`、完整 40 位 `commit`、`pr` 或 `branch` 之一，以及 SemVer `version`。仅当 Quirk ID 不是 `<device-id>-quirk` 时才设置 `id`。上游脚本必须为每个被引用的设备明确注册 ZHA 制造商和型号，多个型号共用一个 Quirk 时也一样。
 
-本地生成把 `version` 和上游固定提交的下载 URL 写入目录，并且不访问 GitHub。正式发布把当前脚本放在 `quirks/<id>/quirk.py`。版本号留在目录条目中。预览保持上游固定提交。更新来源时记录上游变更。
+Hub 打包把 `version` 和 `quirks/<id>/quirk.py` 写入目录。打包会把固定提交的脚本下载进 ZIP。更新来源时记录上游变更。
 
 Hub 从 ZHA quirks 目录中的模块文件名读取已安装版本：`sonoff_hub_<id>_<major>_<minor>_<patch>.py`。id 里的连字符写成下划线，点号写成两个下划线。同一个 Quirk 留下多个模块时，已安装版本取文件名里最高的 SemVer。ZHA 把后注册的条目插到该厂商和型号列表的最前面，设备从数据库恢复或重新入网时只保留第一条过滤器也通过的记录。这些脚本没有过滤器，也没有固件版本界限，所以设备使用的是最高版本。
 
 ## 目录生成
 
-以下命令从仓库根目录运行。把 `OWNER/REPO` 换成目录要引用的仓库。
+以下命令从仓库根目录运行。
 
 ```sh
 python -m pip install -r config/testing/requirements.txt
-python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
+python -m tools.package.package_extensions
 python -B -m unittest discover -s tools/catalog/tests
 ```
 
-本地生成读取当前工作树。这条命令不发布 Hub 目录。它的蓝图和 SONOFF 官方 Dashboard 链接使用仓库引用，Quirk 链接使用上游固定提交。
+本地打包读取当前工作树，并写出带相对路径的 extensions ZIP。这条命令不发布 Hub 目录。Hub 打包会把同一份压缩包放到 `bundled/extensions.zip`。
 
-Hub 发版是目录的发布通道。打包会生成带相对路径的 extensions ZIP，并放进 Hub ZIP 的 `bundled/extensions.zip`。启动和刷新都读取该压缩包。GitHub Pages 不再发布 `catalog.json`。
+Hub 发版是目录的发布通道。启动和刷新都读取该压缩包。
 
 开发用本地 ZIP 与随包目录使用相同的压缩包格式。
 

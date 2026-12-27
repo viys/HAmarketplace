@@ -67,14 +67,6 @@
         "predicates"
       ]
     },
-    "blockedTag": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$(?![\\s\\S])"
-    },
-    "blockedDigest": {
-      "type": "string",
-      "pattern": "^[a-f0-9]{64}$(?![\\s\\S])"
-    },
     "semver": {
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$(?![\\s\\S])"
@@ -88,9 +80,9 @@
         },
         "import_url": {
           "type": "string",
-          "minLength": 12,
+          "minLength": 1,
           "maxLength": 2048,
-          "pattern": "^https://"
+          "pattern": "^blueprints/automation/sonoff/[a-z0-9]+(?:_[a-z0-9]+)*\\.yaml(?![\\s\\S])"
         }
       },
       "required": [
@@ -107,9 +99,9 @@
         },
         "download_url": {
           "type": "string",
-          "minLength": 12,
+          "minLength": 1,
           "maxLength": 2048,
-          "pattern": "^https://"
+          "pattern": "^quirks/[a-z0-9]+(?:-[a-z0-9]+)*/quirk\\.py(?![\\s\\S])"
         }
       },
       "required": [
@@ -143,27 +135,13 @@
           "uniqueItems": true
         },
         "version": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/blockedTag"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/semver"
         },
         "download_url": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 12,
-              "maxLength": 2048,
-              "pattern": "^https://"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^dashboard/sonoff/[a-z0-9]+(?:-[a-z0-9]+)*\\.js(?![\\s\\S])"
         }
       },
       "required": [
@@ -188,7 +166,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2048,
-          "pattern": "^https://"
+          "pattern": "^devices/images/[a-z0-9][a-z0-9_-]{0,95}\\.png(?![\\s\\S])"
         },
         "model": {
           "type": "array",

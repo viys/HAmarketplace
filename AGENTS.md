@@ -39,13 +39,13 @@ tools/package/package_local.py
 
 Each device lives in `extensions/devices/<device-id>.yaml`. A device's `blueprints` mapping uses stable ids. An optional `quirks` mapping holds one source; the Quirk id defaults to `<device-id>-quirk`. A `dashboard` mapping lists official SONOFF card ids with platform lists. Zigbee2MQTT matches `model_id`. ZHA matches `model`.
 
-My Devices, Supported and their detail pages use the optional device field `image: images/<name>.png`. Share a path across models and rename the file when replacing artwork. Production serves `devices/images/<name>.png`, preview links to raw master, and Local ZIP includes only referenced images. Hub caches by source and URL in private storage. Image changes do not bump extension versions.
+My Devices, Supported and their detail pages use the optional device field `image: images/<name>.png`. Share a path across models and rename the file when replacing artwork. Hub packaging includes only referenced images at `devices/images/<name>.png`. Hub reads those packaged images privately and caches them by source and path. Image changes do not bump extension versions.
 
 ## Dashboard cards
 
 - Define official SONOFF modules as `extensions/dashboard/sonoff/<id>.js`. The file header must contain one `/** … */` block with `@name` and `@version`. `@description` is optional. The generator reads those fields and does not execute the JavaScript.
 - Devices declare local cards as `dashboard: { <id>: [platforms] }`. The platform list must be nonempty and stay inside the device platforms. The same local card on two devices must declare the same platforms.
-- Dashboard cards are official SONOFF modules only. Do not declare third-party cards. Hub rejects a catalog whose Dashboard download URL is a GitHub Release asset.
+- Dashboard cards are official SONOFF modules only. Do not declare third-party cards. Hub rejects a catalog whose Dashboard download path is not the packaged module.
 - Hub reads an official SONOFF module from the bundled extensions ZIP. Raise `@version` when the module bytes change.
 - Cover official SONOFF protocol helpers with Node tests under `extensions/dashboard/tests/`. Keep one dedicated `<stem>.test.mjs` per official module stem. Shared checks live under `extensions/dashboard/tests/common/`. Running the Dashboard suite looks up each local module and each dedicated test's module. Missing modules, unlisted modules, or missing or extra dedicated tests fail the suite.
 
@@ -59,29 +59,29 @@ Store automation YAML under `extensions/blueprints/automation/sonoff/`. The file
 
 The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files. The import URL is the instance’s `/local/sonoff_device_hub/blueprints/<id>.yaml` address published from the active package. Home Assistant updates a Blueprint by fetching that stored address again.
 
-Hub locates each installed Blueprint from that entry's import URL in the catalog it is using. It checks only the Blueprints listed there. A GitHub address is stored at `blueprints/automation/<owner>/<id>.yaml`, using the owner in the address. Any other address, including GitHub Pages, is stored at `blueprints/automation/<host>/<id>.yaml`.
+Hub locates each installed Blueprint from that entry's import URL in the catalog it is using. It checks only the Blueprints listed there. A GitHub address is stored at `blueprints/automation/<owner>/<id>.yaml`, using the owner in the address. Any other address is stored at `blueprints/automation/<host>/<id>.yaml`.
 
 ## Quirks
 
 Record `repository`, `file`, the full 40-character `commit`, either `pr` or `branch`, and a SemVer `version` in the device file's `quirks` mapping. Set `id` only when the Quirk id is not `<device-id>-quirk`. The upstream script must explicitly register the ZHA manufacturer and model for every referenced device, including when several models share one Quirk.
 
-Local generation copies `version` and the upstream pin URL into the catalog and does not contact GitHub. Production serves the current script at `quirks/<id>/quirk.py`. The version stays in the catalog entry. Preview keeps the upstream pin. Record the upstream change when updating a source.
+Hub packaging copies `version` and `quirks/<id>/quirk.py` into the catalog. Packaging downloads the pinned script into the ZIP. Record the upstream change when updating a source.
 
 Hub reads the installed version from the module filename in the ZHA quirks directory: `sonoff_hub_<id>_<major>_<minor>_<patch>.py`. Hyphens in the id are underscores, and a dot is two underscores. When several modules for one Quirk are present, the installed version is the highest filename SemVer. ZHA inserts each registration at the front of that manufacturer and model list, and a restore or rejoin keeps the first entry whose filter also passes. These scripts set no filter and no firmware bounds, so the highest version is the one the device uses.
 
 ## Catalog
 
-Run these commands from the repository root. Replace `OWNER/REPO` with the repository the catalog should reference.
+Run these commands from the repository root.
 
 ```sh
 python -m pip install -r config/testing/requirements.txt
-python tools/catalog/generate_catalog.py --repository OWNER/REPO --ref master --output build/catalog.json
+python -m tools.package.package_extensions
 python -B -m unittest discover -s tools/catalog/tests
 ```
 
-Local generation reads the working tree. This command does not publish a Hub catalog. Its Blueprint and official SONOFF Dashboard links use the repository ref, and its Quirk links use the upstream pin.
+Local packaging reads the working tree and writes an extensions ZIP with relative paths. This command does not publish a Hub catalog. Hub packaging stores the same archive at `bundled/extensions.zip` inside the Hub ZIP.
 
-Hub releases are the catalog publication channel. Packaging builds an extensions ZIP with relative paths and stores it at `bundled/extensions.zip` inside the Hub ZIP. Startup and refresh read that archive. GitHub Pages no longer publishes `catalog.json`.
+Hub releases are the catalog publication channel. Startup and refresh read that archive.
 
 Developer Local ZIP uses the same archive format as the bundled package.
 

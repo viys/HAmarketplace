@@ -73,7 +73,9 @@ class BlueprintLifecycle:
         """Resolve one catalog Blueprint to the file Home Assistant stored for its import URL."""
         entry = ((self._catalog_data() or {}).get("blueprints") or {}).get(extension_id) or {}
         url = entry.get("import_url") if isinstance(entry, dict) else None
-        if isinstance(url, str) and (path := native_blueprint_path(url, package=getattr(self.registry, "mode", None) == "package")):
+        # Bundled and Local ZIP catalogs both publish the Hub /local/ import address.
+        packaged = getattr(self.registry, "package", None) is not None
+        if isinstance(url, str) and (path := native_blueprint_path(url, package=packaged)):
             return path
         return f"{self.registry.source.blueprint_owner}/{extension_id}.yaml"
 

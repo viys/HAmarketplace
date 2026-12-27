@@ -1,4 +1,4 @@
-"""Private, URL-keyed cache of artwork referenced by the active catalog."""
+"""Private cache of packaged artwork referenced by the active catalog."""
 
 import asyncio
 from pathlib import Path
@@ -18,7 +18,7 @@ RETRY_SECONDS = 300
 
 
 def image_id(source: str, url: str) -> str:
-    """Use a stable filesystem-safe name per source and URL, independent of model."""
+    """Use a stable filesystem-safe name per source and image path, independent of model."""
     return uuid5(NAMESPACE_URL, f"{source}\n{url}").hex
 
 

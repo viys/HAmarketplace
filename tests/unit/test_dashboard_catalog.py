@@ -3,8 +3,10 @@
 import json
 import unittest
 
+from jsonschema import ValidationError
+
 from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, build_view
-from custom_components.sonoff_device_hub.catalog.catalog_contract import validate_catalog
+from custom_components.sonoff_device_hub.catalog.catalog_contract import validate_package_catalog
 from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError, validate_catalog_bundle
 from support.catalog_sample import sample_catalog, sample_catalog_bytes
 
@@ -31,8 +33,8 @@ class DashboardCatalogTests(unittest.TestCase):
         document["dashboard"]["test-valve-card"]["download_url"] = (
             "https://github.com/example/test-valve-card/releases/download/v1.0.0/test-valve-card.js"
         )
-        with self.assertRaisesRegex(ValueError, "invalid card download URL: test-valve-card"):
-            validate_catalog(document)
+        with self.assertRaises(ValidationError):
+            validate_package_catalog(document)
         with self.assertRaisesRegex(CatalogError, "invalid_schema"):
             validate_catalog_bundle(json.dumps(document).encode())
 

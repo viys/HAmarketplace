@@ -1,4 +1,4 @@
-"""Resolve the public sources consumed by the catalog generator."""
+"""Resolve upstream Quirk pins and official card headers for ZIP packaging."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from urllib.request import Request, urlopen
 
 # Load the single contract without importing HA or the integration entrypoint.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "custom_components/sonoff_device_hub/catalog"))
-from catalog_contract import unique_json_object, validate_catalog
 from card_header import parse_card_header
 
 # The preflight module uses only the standard library and never loads a Quirk.
@@ -121,28 +120,13 @@ def github_api(route: str) -> dict | list:
 
 
 def quirk_artifact(key: str, entry: dict) -> str:
-    """Return the fixed Pages path for a Quirk. The version stays in the catalog entry."""
+    """Return the archive path for a Quirk. The version stays in the catalog entry."""
     if not isinstance(entry, dict):
         raise ValueError(f"invalid quirk entry: {key}")
     return f"quirks/{key}/quirk.py"
 
 
-def pages_relative(base: str, url: object) -> str | None:
-    """Return a URL's path under one Pages prefix. Other hosts and preview paths are not hosted here."""
-    prefix = base.rstrip("/") + "/"
-    if not isinstance(url, str) or not url.startswith(prefix):
-        return None
-    relative = url[len(prefix):]
-    path = Path(relative)
-    if (
-        not relative or path.is_absolute() or ".." in path.parts
-        or relative == "preview" or relative.startswith("preview/")
-    ):
-        return None
-    return relative
-
-
-def resolve_quirk(key: str, source: dict, models: set[tuple[str, str]], *, include_url: bool = False) -> tuple[dict, bytes]:
+def resolve_quirk(key: str, source: dict, models: set[tuple[str, str]]) -> tuple[dict, bytes]:
     """Verify that a Quirk belongs to the declared PR or branch, then read its pin."""
     repo, commit, file = (source[name] for name in ("repository", "commit", "file"))
     pr, branch = source.get("pr"), source.get("branch")
@@ -179,10 +163,7 @@ def resolve_quirk(key: str, source: dict, models: set[tuple[str, str]], *, inclu
     url = f"https://raw.githubusercontent.com/{repo}/{commit}/{file}"
     raw = download(url)
     check_registration(key, raw, models)
-    entry = {"version": source["version"]}
-    if include_url:
-        entry["download_url"] = url
-    return entry, raw
+    return {"version": source["version"]}, raw
 
 
 def check_registration(key: str, raw: bytes, models: set[tuple[str, str]]) -> None:
@@ -201,7 +182,7 @@ def check_quirk_overlaps(quirks: dict, files: dict[str, bytes]) -> None:
     """Reject cross-file collisions, including aliases absent from the device list."""
     owners = {}
     for key, entry in quirks.items():
-        # Include unchanged Pages artifacts as well as freshly resolved pins.
+        # Include every packaged Quirk script, including shared IDs.
         raw = files[quirk_artifact(key, entry)]
         for identity in sorted(catalog_quirk_target(raw).registrations):
             if identity in owners:

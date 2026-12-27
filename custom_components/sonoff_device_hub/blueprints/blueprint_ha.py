@@ -34,7 +34,7 @@ def native_blueprint_path(url: str, *, package: bool = False) -> str | None:
     """Return the automation path Home Assistant assigns to one import URL.
 
     A GitHub blob or raw address uses the repository owner in that address.
-    Any other HTTPS address, including GitHub Pages, uses the URL host.
+    Any other HTTPS address uses the URL host.
     The filename is the last segment of the address. Gist and community
     topic addresses are named from a network response, so they have no path here.
     """
@@ -42,7 +42,7 @@ def native_blueprint_path(url: str, *, package: bool = False) -> str | None:
     host = (parsed.hostname or "").lower()
     local = parsed.path.startswith("/local/sonoff_device_hub/blueprints/")
     parts = [unquote(part) for part in parsed.path.split("/") if part]
-    # Package mode is the only source that may install from the Hub's public folder.
+    # A loaded package is the only source that may install from the Hub's public folder.
     if local and not package:
         return None
     if (

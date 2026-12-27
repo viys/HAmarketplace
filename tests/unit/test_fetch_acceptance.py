@@ -28,7 +28,7 @@ class FetchAcceptanceTests(unittest.TestCase):
         api.assert_called_with(f"repos/{repo}/actions/workflows/ci.yml/runs?branch=master&head_sha={sha}&per_page=100")
         for runs in ([], [dict(good, head_sha="b" * 40)], [dict(good, event="pull_request")],
                      [dict(good, head_repository={"full_name": "fork/project"})],
-                     [dict(good, head_branch="topic")], [dict(good, path=".github/workflows/pages.yml")],
+                     [dict(good, head_branch="topic")], [dict(good, path=".github/workflows/release-hub.yml")],
                      [good, dict(good, run_number=2, conclusion="failure")],
                      [dict(good, run_number=2, status="in_progress", conclusion=None), good]):
             with self.subTest(runs=runs), self.assertRaises(ValueError):

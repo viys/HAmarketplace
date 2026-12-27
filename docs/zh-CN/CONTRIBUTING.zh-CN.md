@@ -17,7 +17,7 @@
 
 ### 可选产品图片
 
-将不超过 1 MiB、尺寸不超过 2048 × 2048 像素的静态 PNG 放入 `extensions/devices/images/`。文件名主体使用小写字母、数字、下划线和连字符，以字母或数字开头。在设备文件中填写 `image: images/trv-zbl.png`。相同图片的多个型号共用一个路径。省略该字段时显示占位图。Hub 重启后仍按 URL 复用缓存，替换图片时请使用新文件名。
+将不超过 1 MiB、尺寸不超过 2048 × 2048 像素的静态 PNG 放入 `extensions/devices/images/`。文件名主体使用小写字母、数字、下划线和连字符，以字母或数字开头。在设备文件中填写 `image: images/trv-zbl.png`。相同图片的多个型号共用一个路径。省略该字段时显示占位图。Hub 重启后仍复用已缓存的打包图片，替换图片时请使用新文件名。
 
 首批图片来自 Zigbee2MQTT 的 `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`，例如 [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png)。单通道水阀组共用取自 SWV-ZFE 的 `swv-zf.png`。请先核对型号再共用图片。
 
@@ -33,7 +33,7 @@ Hub 打包会把每个蓝图放进随包 extensions ZIP。Home Assistant 更新�
 
 1. 在设备文件的 `quirks` 映射中设置 `repository`、`file`、完整 40 位 `commit` 与 SemVer `version`。用 `pr` 或 `branch` 标明提交来源。Quirk ID 默认为 `<device-id>-quirk`；不同时设置 `id`，例如 `swv1c-quirk`。
 2. 确认上游脚本为所有引用设备明确注册了 ZHA 制造商与型号。两台设备共用一个 Quirk 时，重复同一份来源和 ID。
-3. 更新来源时记录上游变更，并在已发布脚本变化时提高 `version`。正式发布把脚本放在 `quirks/<id>/quirk.py`，版本号留在目录中。同版本修改会保留生产站原文件。本地生成写入上游固定提交的下载 URL，并且不访问 GitHub。
+3. 更新来源时记录上游变更，并在已发布脚本变化时提高 `version`。Hub 打包会把脚本放进 `quirks/<id>/quirk.py`，版本号留在目录中。打包会把固定提交的脚本写入 ZIP。
 
 ## 添加或更新 Dashboard 卡片
 

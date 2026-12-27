@@ -13,15 +13,9 @@ from custom_components.sonoff_device_hub.runtime.developer import developer_enab
 from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, build_view
 from custom_components.sonoff_device_hub.runtime.events import EventLog
 from custom_components.sonoff_device_hub.catalog.registry import Registry, read_local_catalog
-from custom_components.sonoff_device_hub.runtime.const import (
-    DEFAULT_EXTENSIONS_REF,
-    DEFAULT_EXTENSIONS_REPOSITORY,
-    PAGES_BASE_URL,
-)
 from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError
 from custom_components.sonoff_device_hub.catalog.public_urls import PublicResolver
 from support.bundled_package import write_bundled_package
-from support.catalog_sample import sample_catalog_text
 
 
 DEVICE = {
@@ -58,7 +52,6 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.hass = FakeHass()
         self.hass.config = SimpleNamespace(path=lambda *parts: str(self.root.joinpath(*parts)))
         self.cache = self.root / ".storage" / "sonoff_device_hub.catalog"
-        self.fetch = AsyncMock()
         self.bundled = self.root / "bundled" / "extensions.zip"
         write_bundled_package(self.bundled)
         self.enterContext(patch(
@@ -78,17 +71,11 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
             }],
             "blueprints": {"test_contact_link": {
                 "version": version,
-                "import_url": (
-                    f"https://github.com/{DEFAULT_EXTENSIONS_REPOSITORY}/blob/"
-                    f"{DEFAULT_EXTENSIONS_REF}/blueprints/automation/sonoff/"
-                    "test_contact_link.yaml"
-                ),
+                "import_url": "blueprints/automation/sonoff/test_contact_link.yaml",
             }},
             "quirks": {"test-panel-quirk": {
                 "version": "1.0.0",
-                "download_url": (
-                    f"{PAGES_BASE_URL}/quirks/test-panel-quirk/1.0.0/quirk.py"
-                ),
+                "download_url": "quirks/test-panel-quirk/quirk.py",
             }},
         }).encode()
 
@@ -106,7 +93,6 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         write_bundled_package(self.bundled, version="2.0.0")
         self.assertEqual((await registry.async_refresh())["outcome"], "updated")
         self.assertEqual(registry.catalog.data["blueprints"]["test_contact_link"]["version"], "2.0.0")
-        self.fetch.assert_not_awaited()
 
     async def test_invalid_bundled_archive_keeps_the_last_catalog(self):
         """A damaged shipped archive reports an error and leaves the previous catalog."""
@@ -135,7 +121,7 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         path = self.root / "sonoff_device_hub" / "catalogs" / "preview.json"
         path.parent.mkdir(parents=True)
         path.write_bytes(self.catalog())
-        registry = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file=path.name)
+        registry = Registry(self.hass, self.cache, EventLog(), catalog_file=path.name)
         await registry.async_load()
         self.assertTrue((await registry.async_refresh())["local_preview"])
         path.write_bytes(self.catalog(version="2.0.0"))
@@ -146,10 +132,9 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registry.catalog.raw, self.catalog(version="2.0.0"))
         with self.assertRaisesRegex(CatalogError, "invalid_source_path"):
             read_local_catalog(self.hass, "../private.json")
-        other = Registry(self.hass, self.cache, EventLog(), self.fetch, catalog_file="")
+        other = Registry(self.hass, self.cache, EventLog(), catalog_file="")
         await other.async_load()
         self.assertIsNone(other.catalog)
-        self.fetch.assert_not_awaited()
 
     async def test_legacy_remote_options_restore_the_bundled_catalog(self):
         """Ignore saved Official, Custom URL and Paste JSON options after an upgrade."""
@@ -225,9 +210,9 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
                 await resolver.resolve("example.com")
         with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "198.18.0.164"}]):
             with self.assertRaisesRegex(OSError, "non-public address"):
-                await resolver.resolve("pages.example")
+                await resolver.resolve("catalog.example")
             proxy = PublicResolver(allow_fake_ip=True)
-            self.assertEqual((await proxy.resolve("pages.example"))[0]["host"], "198.18.0.164")
+            self.assertEqual((await proxy.resolve("catalog.example"))[0]["host"], "198.18.0.164")
         for address in ("127.0.0.1", "10.0.0.1", "169.254.1.2", "::1", "224.0.0.1"):
             with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "198.19.1.1"}, {"host": address}]):
                 with self.assertRaises(OSError):

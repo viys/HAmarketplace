@@ -36,15 +36,24 @@ async def async_setup(hass, config):
     }
     major = int(card["version"].split(".")[0])
 
-    async def fetch_catalog_data(_url, **kwargs):
-        """Return a current schema catalog with a controlled upgrade."""
+    def fixture_package():
+        """Build one extensions ZIP whose card bytes follow the fixture revision."""
+        from io import BytesIO
+        from zipfile import ZipFile, ZipInfo
+        from custom_components.sonoff_device_hub.catalog.local_package import parse_package
+
         version = card["version"] if mode["revision"] == 1 else f"{major + 1}.0.0"
-        url = f"https://example.com/dashboard/sonoff/{card_id}.js"
+        path = f"dashboard/sonoff/{card_id}.js"
         catalog = {
             "schema_version": 1, "devices": [device], "blueprints": {}, "quirks": {},
-            "dashboard": {card_id: {**card, "version": version, "download_url": url}},
+            "dashboard": {card_id: {**card, "version": version, "download_url": path}},
         }
-        return registry.Response(200, body=json.dumps(catalog).encode())
+        raw = asset if mode["revision"] == 1 else updated
+        output = BytesIO()
+        with ZipFile(output, "w") as archive:
+            archive.writestr(ZipInfo("catalog.json"), json.dumps(catalog))
+            archive.writestr(ZipInfo(path), raw)
+        return parse_package(output.getvalue())
 
     async def resolve_live(selected):
         """Replace just the remote download with the packaged asset or a test upgrade."""
@@ -73,13 +82,13 @@ async def async_setup(hass, config):
         from custom_components.sonoff_device_hub.catalog.registry import CachedCatalog
         from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
 
-        response = await fetch_catalog_data("")
+        package = fixture_package()
         target.catalog = CachedCatalog(
-            response.body, validate_catalog_bundle(response.body), None, datetime.now(UTC), {},
+            package.wire, validate_catalog_bundle(package.wire), None, datetime.now(UTC), {},
         )
         target.mode = "bundled"
         target.allow_install = True
-        target.package = None
+        target.package = package
         target.outcome = "updated"
         target.error = None
 

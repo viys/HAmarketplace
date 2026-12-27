@@ -126,11 +126,11 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
         }
         status, = await self.cards.async_list([card])
         self.assertEqual(status["repository"], "example/test-valve-card")
-        pages = {**card, "download_url": "https://example.com/dashboard/sonoff/card.js", "source": "extensions"}
-        first_party, = await self.cards.async_list([pages])
+        hosted = {**card, "download_url": "https://example.com/dashboard/sonoff/card.js", "source": "extensions"}
+        first_party, = await self.cards.async_list([hosted])
         self.assertEqual(first_party["repository"], "")
         self.assertEqual(first_party["description"], "")
-        described, = await self.cards.async_list([{**pages, "description": "Show <b>plain</b> text."}])
+        described, = await self.cards.async_list([{**hosted, "description": "Show <b>plain</b> text."}])
         self.assertEqual(described["description"], "Show <b>plain</b> text.")
 
     async def test_catalog_release_update_uses_confirmed_entry(self):
@@ -291,8 +291,8 @@ class DashboardSourceTests(unittest.IsolatedAsyncioTestCase):
             card = {"id": "test-card", "source": "extensions", "version": "1.0.0", "download_url": url}
             self.assertEqual((await resolve_candidate(card))["raw"], raw)
             session.get.assert_called_once_with(url, allow_redirects=False)
-            pages = "https://owner.github.io/HAmarketplace/dashboard/sonoff/test-card.js"
-            self.assertEqual((await resolve_candidate({**card, "download_url": pages, "version": "2.0.0"}))["raw"], raw)
+            mirrored = "https://raw.githubusercontent.com/fork/extensions/master/dashboard/sonoff/test-card.js"
+            self.assertEqual((await resolve_candidate({**card, "download_url": mirrored, "version": "2.0.0"}))["raw"], raw)
 
     async def test_download_routes_and_digest(self):
         """Read from latest Release and the Extensions tip asset path."""
