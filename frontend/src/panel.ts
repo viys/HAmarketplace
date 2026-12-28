@@ -265,7 +265,7 @@ class DeviceHubPanel extends LitElement {
     .catalog-source legend { padding: 0; margin-bottom: 0.45rem; color: var(--hub-secondary); }
     .source-choices {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       border: 1px solid var(--hub-edge);
       border-radius: 0.45rem;
       overflow: hidden;
@@ -286,15 +286,6 @@ class DeviceHubPanel extends LitElement {
       text-align: center;
     }
     .source-choices label + label { box-shadow: inset 1px 0 0 var(--hub-edge); }
-    @container (max-width: 36rem) {
-      .source-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .source-choices label + label { box-shadow: none; }
-      .source-choices label:nth-child(2n) { box-shadow: inset 1px 0 0 var(--hub-edge); }
-      .source-choices label:nth-child(n + 3) { box-shadow: inset 0 1px 0 var(--hub-edge); }
-      .source-choices label:nth-child(4) {
-        box-shadow: inset 1px 0 0 var(--hub-edge), inset 0 1px 0 var(--hub-edge);
-      }
-    }
     .source-choices input { margin: 0; border-radius: 50%; accent-color: var(--hub-accent); }
     .source-choices label:has(input:checked) {
       background: var(--hub-accent);
@@ -306,6 +297,7 @@ class DeviceHubPanel extends LitElement {
       outline-offset: -2px;
     }
     .catalog-source > label { display: grid; gap: 0.45rem; }
+    .catalog-source input[type="file"] { width: 100%; min-height: 2.75rem; }
     .catalog-source > label:has(input[type="checkbox"]) {
       display: flex;
       align-items: flex-start;
