@@ -11,7 +11,7 @@ Include the extension definition, device references, and relevant tests in the s
 3. Put Blueprint bindings in `blueprints`, one Quirk source in `quirks`, and card bindings in `dashboard`. A device file can omit those fields when you are only adding a model.
 4. If user-facing compatibility changes, describe the affected models, integrations, and verified prerequisites in the pull request.
 
-Use a string such as `model: TEST-A` or a list such as `model: [TEST-A, TEST-B]`. Group models only when they share the artwork, integrations and extensions. Supported shows one product and searches every model. My Devices keeps the actual model of each physical device.
+Use a string such as `model: TEST-A` or a list such as `model: [TEST-A, TEST-B]`. Group models only when they share the artwork, integrations and extensions. Supported shows one product and searches every model. The product title uses one model, and details can list the rest. My Devices keeps the actual model of each physical device.
 
 Generated catalogs and local ZIPs always store `devices[].model` as a nonempty list of unique strings. Each default rule targets one model on one integration. The limit is 20 rules per product. Explicit rules for a group must cover every model on each platform. A shared Quirk must register every ZHA model.
 

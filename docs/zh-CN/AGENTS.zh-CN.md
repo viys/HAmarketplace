@@ -81,13 +81,15 @@ python -B -m unittest discover -s tools/catalog/tests
 
 本地打包读取当前工作树，并写出带相对路径的 extensions ZIP。这条命令不发布 Hub 目录。Hub 打包会把同一份压缩包放到 `bundled/extensions.zip`。
 
-Hub 发版是目录的发布通道。启动和随包目录刷新都读取该压缩包。本地 ZIP 刷新不会替换当前 ZIP，需要在目录来源中上传新的 ZIP。
+Hub 发版是目录的发布通道。启动时读取该压缩包。要替换本地 ZIP，需要在目录来源中上传新的 ZIP。
 
 开发用本地 ZIP 与随包目录使用相同的压缩包格式。
 
 ## 面板
 
-Hub 在载入或刷新目录时比较已安装蓝图、Quirk 和 Dashboard 的版本，安装、更新或移除之后再比较一次，每次显示 Hub 路由时再比较一次，回到设备列表时再比较一次。不刷新浏览器、只是地址回到 Hub，也算再次显示。这次比较读取已安装文件和内存中的目录，不重新下载目录。设备页面自己读取这些文件。
+Hub 在载入目录时比较已安装蓝图、Quirk 和 Dashboard 的版本，安装、更新或移除之后再比较一次，每次显示 Hub 路由时再比较一次，回到设备列表时再比较一次。不刷新浏览器、只是地址回到 Hub，也算再次显示。这次比较读取已安装文件和内存中的目录，不重新下载目录。设备页面自己读取这些文件。
+
+Hub 页面都停在 `/sonoff-device-hub`。使用 `?device=<HA 设备注册表 ID>`、`?view=supported`、`?model=<目录条目 ID>`、`?view=source` 或 `?view=cards`。这些参数互斥。标题栏箭头按页面层级返回；目录来源和已安装卡片管理返回打开它们的 Hub 页面。浏览器后退和前进按访问顺序恢复。
 
 面板和配置流程支持 18 种语言。面板跟随当前 Home Assistant 用户语言，未匹配时使用英语。请在 `frontend/src/locales/` 中为每种语言维护一个 JSON 文件，保持键名和占位符一致。配置流翻译在 `custom_components/sonoff_device_hub/translations/`。蓝图名称、卡片标题、型号和设备名保持原文。
 

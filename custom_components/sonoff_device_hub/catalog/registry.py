@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from hashlib import sha256
 import json
 import os
@@ -28,7 +28,6 @@ from .local_package import (
 HTTP_TIMEOUT = 20
 MAX_HISTORY = 10_000
 MAX_CACHE = 5 * MAX_BODY
-FRESH_FOR = timedelta(hours=24)
 MANUAL_COOLDOWN = 10
 _ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{0,254}"')
 _USER_AGENT = "SONOFF-Device-Hub"
@@ -486,14 +485,9 @@ class Registry:
                 stage.unlink(missing_ok=True)
 
     def status(self) -> dict:
-        """Report browsing freshness without a network request."""
+        """Report whether a verified catalog is loaded. Local packages do not expire by age."""
         current = self.catalog
-        if current is None:
-            freshness = "missing"
-        else:
-            age = datetime.now(UTC) - current.checked
-            # Age decides freshness; last refresh error stays in safe_error for the UI.
-            freshness = "fresh" if timedelta() <= age < FRESH_FOR else "stale"
+        freshness = "missing" if current is None else "fresh"
         return {
             "schema_version": current.data["schema_version"] if current else None,
             "freshness": freshness,

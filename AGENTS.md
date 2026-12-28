@@ -81,13 +81,15 @@ python -B -m unittest discover -s tools/catalog/tests
 
 Local packaging reads the working tree and writes an extensions ZIP with relative paths. This command does not publish a Hub catalog. Hub packaging stores the same archive at `bundled/extensions.zip` inside the Hub ZIP.
 
-Hub releases are the catalog publication channel. Startup and a bundled refresh read that archive. A Local ZIP refresh does not replace the active ZIP; upload a new ZIP from Catalog source.
+Hub releases are the catalog publication channel. Startup reads that archive. Upload a new ZIP from Catalog source to replace a Local ZIP.
 
 Developer Local ZIP uses the same archive format as the bundled package.
 
 ## Panel
 
-Hub compares installed Blueprint, Quirk, and Dashboard versions when it loads or refreshes the catalog, after it installs, updates, or removes one, each time its route is shown, and again when the device list is shown. Showing the route includes returning to it without a browser reload. That comparison reads the installed files against the catalog already in memory and does not fetch the catalog. A device page reads those files itself.
+Hub compares installed Blueprint, Quirk, and Dashboard versions when it loads the catalog, after it installs, updates, or removes one, each time its route is shown, and again when the device list is shown. Showing the route includes returning to it without a browser reload. That comparison reads the installed files against the catalog already in memory and does not fetch the catalog. A device page reads those files itself.
+
+Hub pages stay on `/sonoff-device-hub`. Use `?device=<HA device registry ID>`, `?view=supported`, `?model=<catalog entry ID>`, `?view=source` or `?view=cards`. Those keys are mutually exclusive. The title-bar arrow follows the page hierarchy, or the Hub page that opened Catalog source or Manage installed cards. Browser Back and Forward restore the visit order.
 
 The panel and config flow support 18 languages. The panel follows the Home Assistant user language and falls back to English. Keep one JSON file per language with matching keys and placeholders in `frontend/src/locales/`. Config flow translations live in `custom_components/sonoff_device_hub/translations/`. Blueprint names, card titles, model names and device names stay in their original language.
 

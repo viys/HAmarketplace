@@ -135,9 +135,6 @@ try {
   }
   const reminder = page.getByText("Restart Home Assistant to apply the changes.", { exact: true });
   await reminder.waitFor();
-  await page.getByRole("button", { name: "More actions" }).click();
-  await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
-  await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Uninstall", exact: true }).waitFor();
   assert.equal((await page.locator(".notice").innerText()).trim(), "");
   assert.ok(await reminder.isVisible());

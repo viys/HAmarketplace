@@ -8,6 +8,10 @@ import {
   type DashboardCard, type Device, type HomeAssistant, type HubStatus, type NewExtension,
   type QuirkAction, type QuirkStatus, type SupportedDevice,
 } from "./api";
+import {
+  hubHref, hubRouteShown, newHubRecordId, parentHubPage, parseHubSearch, readHubRecord,
+  sameHubPage, writeHubHistory, type HubPage, type HubRecord,
+} from "./hub-route";
 import { countLabel, formatLabel, labelsFor, type Label } from "./strings";
 
 type Page = "list" | "detail" | "cards" | "catalog" | "source";
@@ -24,19 +28,8 @@ const DEFAULT_DEVICE_FILTERS: DeviceFilters = { query: "", integration: "all", s
 /** Cold start: the websocket is up before this config entry exists. */
 const ENTRY_WAIT_MS = 500;
 const ENTRY_WAIT_LIMIT = 360;
-const HUB_ROUTE = "sonoff-device-hub";
-
-// HA can recreate the panel on return. Share only the selection with the same session.
-const detailReturns = new WeakMap<Connection, {
-  deviceId?: string; modelId?: string; deviceFilters: DeviceFilters; supportedQuery: string;
-}>();
-
 // Keep decoded artwork for the same session, so a recreated panel can draw it at once.
 const sessionImages = new WeakMap<Connection, Map<string, string>>();
-
-function hubRouteShown(): boolean {
-  return window.location.pathname.split("/").includes(HUB_ROUTE);
-}
 
 function entryStillStarting(error: unknown): boolean {
   const code = errorCode(error);
@@ -47,13 +40,13 @@ class DeviceHubPanel extends LitElement {
   static properties = {
     hass: { attribute: false }, narrow: { attribute: false }, scrolled: { state: true },
     show: { state: true }, page: { state: true }, homeSegment: { state: true },
-    deviceFilters: { state: true }, supportedQuery: { state: true },
+    deviceFilters: { state: true }, supportedQuery: { state: true }, catalogModelsOpen: { state: true },
     catalog: { state: true },
     devices: { state: true }, supportedDevices: { state: true }, blueprints: { state: true },
     device: { state: true }, catalogDevice: { state: true }, catalogDetail: { state: true },
     deviceMatches: { state: true },
     blueprintStatuses: { state: true },
-    announcement: { state: true }, refreshing: { state: true }, menuOpen: { state: true },
+    announcement: { state: true }, menuOpen: { state: true },
     blueprintBusy: { state: true },
     quirk: { state: true }, quirkRestart: { state: true }, quirkWorking: { state: true }, quirkError: { state: true },
     detailLoading: { state: true },
@@ -248,9 +241,6 @@ class DeviceHubPanel extends LitElement {
       font-size: 0.9rem;
       color: var(--hub-secondary);
       text-align: start;
-    }
-    .catalog-foot[data-state=stale], .catalog-foot[data-state=missing] {
-      color: var(--warning-color, #c47817);
     }
     .notice { min-height: 1.6rem; margin-block: 0.35rem; }
 
@@ -684,6 +674,16 @@ class DeviceHubPanel extends LitElement {
     }
     .device-hero .product-image { width: 100%; }
     .device-hero p { margin-top: 0.25rem; }
+    .device-hero .supported-title { margin: 0; }
+    .device-hero h2 { min-width: 0; overflow-wrap: anywhere; }
+    .device-hero .model-toggle {
+      display: inline-block;
+      margin-top: 0.15rem;
+      min-height: 2rem;
+      font-size: 0.86rem;
+      font-weight: 500;
+    }
+    .device-hero .model-aliases { margin-top: 0.15rem; }
     .device-hero .supported-integrations { margin: 0.45rem 0 0; }
     .device-hero .supported-integrations span::before { display: inline-block; }
     .device-hero .supported-owned { display: block; margin-top: 0.55rem; }
@@ -820,6 +820,7 @@ class DeviceHubPanel extends LitElement {
   declare private page: Page;
   declare private deviceFilters: DeviceFilters;
   declare private supportedQuery: string;
+  declare private catalogModelsOpen: boolean;
   declare private homeSegment: "devices" | "supported";
   declare private catalog?: Catalog;
   declare private devices: Device[];
@@ -832,7 +833,6 @@ class DeviceHubPanel extends LitElement {
   // A pending read is null. Only a validated response can confirm import state.
   declare private blueprintStatuses: Record<string, BlueprintLifecycleStatus | null | undefined>;
   declare private announcement?: Label;
-  declare private refreshing: boolean;
   declare private menuOpen: boolean;
   declare private blueprintBusy: boolean;
   declare private quirk?: QuirkStatus;
@@ -849,7 +849,16 @@ class DeviceHubPanel extends LitElement {
   private badgeObserver?: IntersectionObserver;
   private newDetail?: { selection: number; submitted: Set<NewExtension> };
   private pendingSeen?: Promise<void>;
-  private refreshMarker = 0;
+  // Session stack of Hub record ids. Remounts lose adjacency and fall back to replace.
+  private recordStack: string[] = [];
+  private routeSyncQueued = false;
+  private applyingRoute = false;
+  private backPending = false;
+  private restoringRecord = false;
+  private pendingScrollRestore: number | null = null;
+  private scrollWrite = 0;
+  private previewGeneration = 0;
+  private historyApplied = false;
 
   /** Initialize reactive state through Lit accessors. */
   constructor() {
@@ -859,13 +868,13 @@ class DeviceHubPanel extends LitElement {
     this.page = "list";
     this.deviceFilters = DEFAULT_DEVICE_FILTERS;
     this.supportedQuery = "";
+    this.catalogModelsOpen = false;
     this.homeSegment = "devices";
     this.devices = [];
     this.supportedDevices = [];
     this.blueprints = [];
     this.deviceMatches = [];
     this.blueprintStatuses = {};
-    this.refreshing = false;
     this.menuOpen = false;
     this.sourceMode = "bundled";
     this.sourceFakeIp = this.sourceSavedFakeIp = false;
@@ -889,7 +898,16 @@ class DeviceHubPanel extends LitElement {
     const returned = shown && !this.hubRouteShown;
     this.hubRouteShown = shown;
     if (!shown) this.stopNewBadges();
-    if (returned && this.isConnected && this.hass) void this.load();
+    if (!shown || !this.isConnected || !this.hass) return;
+    if (returned) void this.load();
+    else this.queueRouteSync();
+  };
+
+  /** Browser back and forward restore the Hub entry without a second load. */
+  private readonly onPopState = () => {
+    this.backPending = false;
+    if (!hubRouteShown() || !this.isConnected || !this.hass) return;
+    this.queueRouteSync();
   };
 
   /** Close the menu on a press anywhere outside it, including the HA sidebar. */
@@ -913,6 +931,7 @@ class DeviceHubPanel extends LitElement {
     window.addEventListener("keydown", this.onMenuKey);
     this.hubRouteShown = hubRouteShown();
     window.addEventListener("location-changed", this.onLocation);
+    window.addEventListener("popstate", this.onPopState);
     document.addEventListener("visibilitychange", this.observeNewBadges);
     this.syncConnection();
   }
@@ -922,7 +941,9 @@ class DeviceHubPanel extends LitElement {
     window.removeEventListener("pointerdown", this.onOutsidePress, true);
     window.removeEventListener("keydown", this.onMenuKey);
     window.removeEventListener("location-changed", this.onLocation);
+    window.removeEventListener("popstate", this.onPopState);
     document.removeEventListener("visibilitychange", this.observeNewBadges);
+    window.clearTimeout(this.scrollWrite);
     super.disconnectedCallback();
     this.syncConnection();
   }
@@ -954,9 +975,17 @@ class DeviceHubPanel extends LitElement {
   /** Reuse loaded images across both lists and their detail pages. */
   protected updated(changes: PropertyValues) {
     if (changes.has("hass")) this.syncConnection();
-    // Start each view at its top. A refresh sets the same page again and keeps its position.
+    // New pages start at the top. History restore waits until this render finishes.
     if (["page", "homeSegment"].some(key => changes.has(key) && changes.get(key) !== this[key as "page" | "homeSegment"])) {
-      this.renderRoot.querySelector(".content")?.scrollTo(0, 0);
+      const content = this.renderRoot.querySelector(".content");
+      if (this.pendingScrollRestore != null) {
+        const top = this.pendingScrollRestore;
+        this.pendingScrollRestore = null;
+        queueMicrotask(() => content?.scrollTo(0, top));
+      } else content?.scrollTo(0, 0);
+    }
+    if (!this.restoringRecord && (changes.has("deviceFilters") || changes.has("supportedQuery"))) {
+      this.persistCurrentRecord();
     }
     // Lit can replace a badge after an extension action without changing the detail.
     if (this.newDetail && ["show", "page", "detailLoading", "blueprintStatuses", "quirk", "cards", "menuOpen"]
@@ -1025,6 +1054,18 @@ class DeviceHubPanel extends LitElement {
     return labelsFor(this.hass?.language || this.hass?.locale?.language);
   }
 
+  /** Catalog models for the open Supported product, if a row or detail is loaded. */
+  private catalogModels() {
+    return this.catalogDetail?.model ?? this.catalogDevice?.model;
+  }
+
+  /** Prefer the Supported search hit, otherwise the first catalog model. */
+  private catalogLabel(models = this.catalogModels()) {
+    if (!models?.length) return undefined;
+    const term = this.supportedQuery.trim().toLowerCase();
+    return (term && models.find((model) => model.toLowerCase().includes(term))) || models[0];
+  }
+
   /** Attach to exactly one active HA connection. */
   private syncConnection() {
     const connection = this.isConnected ? this.hass?.connection : undefined;
@@ -1032,8 +1073,6 @@ class DeviceHubPanel extends LitElement {
 
     this.sequence += 1;
     this.selection += 1;
-    this.refreshMarker += 1;
-    this.refreshing = false;
     this.stopNewBadges();
     this.pendingSeen = undefined;
     this.connection?.removeEventListener("ready", this.load);
@@ -1051,10 +1090,9 @@ class DeviceHubPanel extends LitElement {
   private onDisconnect = () => {
     this.sequence += 1;
     this.selection += 1;
-    this.refreshMarker += 1;
-    this.refreshing = false;
     this.stopNewBadges();
     this.pendingSeen = undefined;
+    this.historyApplied = false;
     // The menu disappears with the connection. Do not bring it back open.
     this.menuOpen = false;
     this.show = "reconnecting";
@@ -1091,6 +1129,8 @@ class DeviceHubPanel extends LitElement {
         if (sequence !== this.sequence) return;
         catalog = await call(hass, "get_catalog_status", isCatalog);
       }
+      // Startup can finish without a verified catalog. Keep Retry available.
+      if (catalog.freshness === "missing") throw new Error("missing catalog");
       // Home Assistant can write a Blueprint while this panel is gone. Re-read
       // installed files against the catalog already in memory before drawing.
       await Promise.all([call(hass, "compare_extension_updates", isCompared), this.pendingSeen]);
@@ -1105,112 +1145,313 @@ class DeviceHubPanel extends LitElement {
       this.devices = devices;
       this.supportedDevices = supportedDevices;
       this.blueprints = blueprints;
-      // Only a manual reload of the current detail keeps its file-change reminder.
-      const resume = this.hubRouteShown ? detailReturns.get(hass.connection) : undefined;
-      const keepRestart = this.refreshing && this.quirkRestart && !resume &&
+      // Reloading the same detail keeps the Quirk restart reminder until the user leaves.
+      const keepRestart = this.quirkRestart &&
         (this.page === "detail" || this.page === "catalog");
-      this.quirkRestart = false;
-      this.quirkWorking = false;
-      this.quirkError = undefined;
-      if (resume) {
-        detailReturns.delete(hass.connection);
-        this.homeSegment = resume.modelId ? "supported" : "devices";
-        this.deviceFilters = resume.deviceFilters;
-        this.supportedQuery = resume.supportedQuery;
-      }
-      // Resolve the current selection after loading, so Back wins over a late refresh.
-      const selectedId = resume ? resume.deviceId : this.device?.id;
-      const selectedModel = resume ? resume.modelId : this.page === "catalog" ? this.catalogDevice?.id : undefined;
-      const stayOnSource = this.page === "source";
-      if (!stayOnSource) {
-        this.device = undefined;
-        this.catalogDevice = undefined;
-        this.catalogDetail = undefined;
-        this.deviceMatches = [];
-        this.blueprintStatuses = {};
-        this.quirk = undefined;
-        this.page = "list";
+      if (!this.quirkWorking) {
+        this.quirkRestart = false;
+        this.quirkError = undefined;
       }
       this.detailLoading = false;
       this.show = "ready";
-      if (!stayOnSource && selectedId) {
-        const again = devices.find((item) => item.id === selectedId);
-        if (again) void this.openDevice(again, keepRestart);
-        else this.announcement = "deviceUnavailable";
-      } else if (!stayOnSource && selectedModel) {
-        const again = supportedDevices.find((item) => item.id === selectedModel);
-        if (again) void this.openCatalogDevice(again, keepRestart);
-        else this.announcement = "modelUnavailable";
-      }
+      await this.applyLocation({ keepRestart, fromLoad: true });
     } catch {
       if (sequence === this.sequence) this.show = "error";
     }
   };
 
-  /** A catalog reload must not invalidate an in-flight extension operation. */
-  private get refreshDisabled() {
-    return this.refreshing || this.quirkWorking || this.blueprintBusy || this.cardBusy || this.sourceBusy;
+  /** True when this document is the Hub route and can store page URLs. */
+  private hubHistoryAvailable() {
+    return hubRouteShown();
   }
 
-  /** Choose the refresh failure copy from whether a verified catalog is already on screen. */
-  private refreshFailureAnnouncement(freshness?: Catalog["freshness"]): Label {
-    return freshness === "missing" || freshness === undefined ? "refreshErrorMissing" : "refreshError";
+  /** Current rendered page as a Hub URL target. */
+  private currentHubPage(): HubPage {
+    if (this.page === "detail" && this.device) return { page: "device", id: this.device.id };
+    if (this.page === "catalog" && this.catalogDevice) return { page: "model", id: this.catalogDevice.id };
+    if (this.page === "source") return { page: "source" };
+    if (this.page === "cards") return { page: "cards" };
+    if (this.page === "list" && this.homeSegment === "supported") return { page: "supported" };
+    return { page: "home" };
   }
 
-  /** Refresh the cached catalog, then read the verified browse state again. */
-  private refresh = async () => {
-    if (!this.hass || this.refreshDisabled) return;
-    this.menuOpen = false;
-    const sequence = this.sequence;
-    const marker = ++this.refreshMarker;
-    this.refreshing = true;
-    this.announcement = undefined;
-    try {
-      const status = await call(this.hass, "refresh_catalog", isCatalog);
-      if (sequence !== this.sequence) return;
-      if (status.safe_error === "local_catalog") {
-        this.announcement = "localPackage";
-        return;
-      }
-      if (status.outcome === "rate_limited") {
-        // The cooldown belongs to this request, not the cached catalog.
-        this.announcement = "rateLimit";
-        return;
-      }
-      if (status.outcome === "error") {
-        this.announcement = this.refreshFailureAnnouncement(status.freshness);
-        this.catalog = status;
-        return;
-      }
-      await this.load();
-    } catch {
-      if (sequence === this.sequence) {
-        this.announcement = this.refreshFailureAnnouncement(this.catalog?.freshness);
-      }
-    } finally {
-      if (marker === this.refreshMarker) this.refreshing = false;
+  /** Coalesce popstate and location-changed from the same browser navigation. */
+  private queueRouteSync() {
+    if (this.applyingRoute) {
+      this.routeSyncQueued = true;
+      return;
     }
+    if (this.routeSyncQueued) return;
+    this.routeSyncQueued = true;
+    queueMicrotask(() => {
+      this.routeSyncQueued = false;
+      if (this.show === "ready") void this.applyLocation({ fromHistory: true });
+    });
+  }
+
+  /** Save filters and scroll onto the current history entry. */
+  private persistCurrentRecord() {
+    if (!this.hubHistoryAvailable() || this.restoringRecord || !this.historyApplied) return;
+    const current = readHubRecord() ?? { id: newHubRecordId() };
+    writeHubHistory("replace", location.pathname + location.search + location.hash, {
+      ...current,
+      deviceFilters: this.deviceFilters,
+      supportedQuery: this.supportedQuery,
+      scrollTop: this.renderRoot.querySelector(".content")?.scrollTop ?? current.scrollTop ?? 0,
+    });
+  }
+
+  /** Ensure the visible entry has a Hub record id without inventing a parent page. */
+  private ensureHubRecord() {
+    if (!this.hubHistoryAvailable()) return;
+    const current = readHubRecord();
+    if (current) {
+      // Keep the visit stack. Forward travel can land on an id that is not in it yet.
+      if (!this.recordStack.length) this.recordStack = [current.id];
+      return current;
+    }
+    const record: HubRecord = {
+      id: newHubRecordId(),
+      deviceFilters: this.deviceFilters,
+      supportedQuery: this.supportedQuery,
+      scrollTop: 0,
+    };
+    writeHubHistory("replace", location.pathname + location.search + location.hash, record);
+    this.recordStack = [record.id];
+    return record;
+  }
+
+  /** Replace the current entry with a valid Hub page and drop a stale source. */
+  private replaceHubPage(page: HubPage) {
+    if (!this.hubHistoryAvailable()) return;
+    const current = readHubRecord();
+    const record: HubRecord = {
+      id: current?.id ?? newHubRecordId(),
+      deviceFilters: this.deviceFilters,
+      supportedQuery: this.supportedQuery,
+      scrollTop: 0,
+    };
+    writeHubHistory("replace", hubHref(page), record);
+    this.recordStack = [record.id];
+  }
+
+  /** Open a different Hub page and remember the page that started the visit. */
+  private async navigateTo(target: HubPage, device?: Device, model?: SupportedDevice) {
+    if (this.backPending || this.show !== "ready") return;
+    if (sameHubPage(this.currentHubPage(), target)) return;
+    this.menuOpen = false;
+    if (this.page === "source") this.discardPreview();
+    if (this.hubHistoryAvailable()) {
+      this.persistCurrentRecord();
+      const source = this.ensureHubRecord();
+      const record: HubRecord = {
+        id: newHubRecordId(),
+        sourceId: source?.id,
+        sourceHref: location.pathname + location.search,
+        deviceFilters: this.deviceFilters,
+        supportedQuery: this.supportedQuery,
+        scrollTop: 0,
+      };
+      writeHubHistory("push", hubHref(target), record);
+      this.recordStack.push(record.id);
+    }
+    await this.showHubPage(target, false, device, model);
+  }
+
+  /** Apply the current URL after load, remount or history travel. */
+  private async applyLocation(options: { keepRestart?: boolean; fromLoad?: boolean; fromHistory?: boolean } = {}) {
+    if (this.applyingRoute) return;
+    this.applyingRoute = true;
+    try {
+      if (!this.hubHistoryAvailable()) {
+        if (options.fromLoad) await this.showHubPage(this.currentHubPage(), options.keepRestart);
+        this.historyApplied = true;
+        return;
+      }
+      const parsed = parseHubSearch(location.search);
+      if (parsed === "invalid") {
+        this.replaceHubPage({ page: "home" });
+        await this.showHubPage({ page: "home" });
+        this.historyApplied = true;
+        return;
+      }
+      if (parsed.page === "source" && this.catalog?.developer !== true) {
+        this.replaceHubPage({ page: "home" });
+        await this.showHubPage({ page: "home" });
+        this.historyApplied = true;
+        return;
+      }
+      const record = this.ensureHubRecord();
+      if (record) {
+        if (options.fromHistory) {
+          const index = this.recordStack.lastIndexOf(record.id);
+          // Back trims the stack. Forward appends the restored entry again.
+          this.recordStack = index >= 0 ? this.recordStack.slice(0, index + 1) : [...this.recordStack, record.id];
+        }
+        this.restoreRecordState(record, Boolean(options.fromHistory));
+      }
+      if (parsed.page === "device") {
+        const device = this.devices.find((item) => item.id === parsed.id);
+        if (!device) {
+          this.replaceHubPage({ page: "home" });
+          await this.showHubPage({ page: "home" });
+          this.announcement = "deviceUnavailable";
+          this.historyApplied = true;
+          return;
+        }
+        await this.showHubPage(parsed, options.keepRestart, device);
+        this.historyApplied = true;
+        return;
+      }
+      if (parsed.page === "model") {
+        const model = this.supportedDevices.find((item) => item.id === parsed.id);
+        if (!model) {
+          this.replaceHubPage({ page: "supported" });
+          await this.showHubPage({ page: "supported" });
+          this.announcement = "modelUnavailable";
+          this.historyApplied = true;
+          return;
+        }
+        await this.showHubPage(parsed, options.keepRestart, undefined, model);
+        this.historyApplied = true;
+        return;
+      }
+      await this.showHubPage(parsed, options.keepRestart);
+      this.historyApplied = true;
+    } finally {
+      this.applyingRoute = false;
+      if (this.routeSyncQueued) {
+        this.routeSyncQueued = false;
+        this.queueRouteSync();
+      }
+    }
+  }
+
+  /** Restore list filters and the saved scroll position for this history entry. */
+  private restoreRecordState(record: HubRecord, restoreScroll = false) {
+    this.restoringRecord = true;
+    if (record.deviceFilters) this.deviceFilters = record.deviceFilters;
+    if (typeof record.supportedQuery === "string") this.supportedQuery = record.supportedQuery;
+    if (restoreScroll) this.pendingScrollRestore = record.scrollTop ?? 0;
+    this.restoringRecord = false;
+  }
+
+  /** Render one Hub page and load the data that page needs. */
+  private async showHubPage(
+    target: HubPage, keepRestart = false, device?: Device, model?: SupportedDevice,
+  ) {
+    // Arrow, browser history and direct URL changes all leave Catalog source here.
+    if (this.page === "source" && target.page !== "source") this.discardPreview();
+    this.announcement = this.announcement === "deviceUnavailable" || this.announcement === "modelUnavailable"
+      ? this.announcement : undefined;
+    if (target.page === "home" || target.page === "supported") {
+      const nextSegment = target.page === "supported" ? "supported" : "devices";
+      const revisitList = this.page !== "list";
+      this.homeSegment = nextSegment;
+      this.page = "list";
+      this.device = undefined;
+      this.catalogDevice = undefined;
+      this.catalogDetail = undefined;
+      // Returning to a list still compares installed versions. The first paint does not.
+      if (revisitList && this.devices.length) await this.backToList();
+      return;
+    }
+    if (target.page === "device") {
+      const row = device ?? this.devices.find((item) => item.id === target.id);
+      if (row) await this.openDevice(row, keepRestart);
+      return;
+    }
+    if (target.page === "model") {
+      const row = model ?? this.supportedDevices.find((item) => item.id === target.id);
+      if (row) await this.openCatalogDevice(row, keepRestart);
+      return;
+    }
+    if (target.page === "cards") {
+      await this.showInstalledCards();
+      return;
+    }
+    await this.loadCatalogSource();
+  }
+
+  /** Choose the arrow target from hierarchy or the recorded opener. */
+  private backParent(): HubPage {
+    const current = this.currentHubPage();
+    if (current.page === "source" || current.page === "cards") return this.sourcePage(readHubRecord());
+    return parentHubPage(current);
+  }
+
+  /** Merge scroll writes and ignore a timer that belongs to a previous record. */
+  private queueScrollWrite() {
+    if (!this.hubHistoryAvailable() || this.restoringRecord) return;
+    const id = readHubRecord()?.id;
+    window.clearTimeout(this.scrollWrite);
+    this.scrollWrite = window.setTimeout(() => {
+      if (readHubRecord()?.id !== id) return;
+      this.persistCurrentRecord();
+    }, 120);
+  }
+
+  /** Return by history when the previous entry is the known parent, otherwise replace. */
+  private goBack = () => {
+    if (this.backPending || this.sourceBusy) return;
+    const current = this.currentHubPage();
+    const record = readHubRecord();
+    const parent = current.page === "source" || current.page === "cards"
+      ? this.sourcePage(record) : parentHubPage(current);
+    const previousId = this.recordStack.length > 1 ? this.recordStack[this.recordStack.length - 2] : undefined;
+    if (this.hubHistoryAvailable() && record?.sourceId && previousId === record.sourceId) {
+      this.persistCurrentRecord();
+      this.backPending = true;
+      history.back();
+      return;
+    }
+    this.replaceHubPage(parent);
+    void this.showHubPage(parent);
   };
 
-  /** Load the authenticated source settings as a dedicated panel page. */
-  private openCatalogSource = async () => {
-    this.menuOpen = false;
-    if (!this.hass || this.sourceBusy) return;
+  /** Global pages return to the recorded opener, or home when that source is missing. */
+  private sourcePage(record?: HubRecord): HubPage {
+    if (!record?.sourceHref) return { page: "home" };
+    try {
+      const url = new URL(record.sourceHref, location.origin);
+      const parsed = parseHubSearch(url.search);
+      return parsed === "invalid" ? { page: "home" } : parsed;
+    } catch {
+      return { page: "home" };
+    }
+  }
+
+  /** Fetch developer source settings. A late reply must not reopen this page. */
+  private async loadCatalogSource() {
+    if (!this.hass) return;
+    const selection = ++this.selection;
     try {
       const source = await this.hass.callWS<{
         mode: SourceMode; developer?: boolean; allow_install: boolean;
       }>({
         type: "sonoff_device_hub/get_catalog_source",
       });
-      if (!source.developer) throw new Error("developer");
+      if (selection !== this.selection) return;
+      if (!source.developer) {
+        this.replaceHubPage({ page: "home" });
+        await this.showHubPage({ page: "home" });
+        return;
+      }
       this.sourceMode = source.mode === "package" ? "package" : "bundled";
       this.sourceInstall = this.sourceSavedInstall = source.allow_install;
       this.announcement = undefined;
       this.homeSegment = "devices";
       this.page = "source";
     } catch {
-      this.announcement = "sourceSaveError";
+      if (selection === this.selection) this.announcement = "sourceSaveError";
     }
+  }
+
+  /** Load the authenticated source settings as a dedicated panel page. */
+  private openCatalogSource = async () => {
+    this.menuOpen = false;
+    if (!this.hass || this.sourceBusy) return;
+    await this.navigateTo({ page: "source" });
   };
 
   /** Upload to the authenticated preview endpoint before showing the confirmation. */
@@ -1219,6 +1460,7 @@ class DeviceHubPanel extends LitElement {
     const file = input.files?.[0];
     if (!file || !this.hass || this.sourceBusy) return;
     this.discardPreview();
+    const generation = ++this.previewGeneration;
     this.sourceBusy = true;
     this.announcement = undefined;
     try {
@@ -1227,17 +1469,25 @@ class DeviceHubPanel extends LitElement {
         method: "POST", body: file, headers: { "Content-Type": "application/zip" },
       });
       if (!response.ok) throw new Error("upload");
-      this.packagePreview = await response.json();
+      const preview = await response.json() as PackagePreview;
+      // A late upload may only cancel its own candidate after the user has left.
+      if (generation !== this.previewGeneration || this.page !== "source") {
+        void this.hass.callWS({ type: "sonoff_device_hub/cancel_package", token: preview.token }).catch(() => {});
+        return;
+      }
+      this.packagePreview = preview;
     } catch {
-      this.announcement = "packageInvalid";
+      if (generation === this.previewGeneration && this.page === "source") this.announcement = "packageInvalid";
     } finally {
       input.value = "";
-      this.sourceBusy = false;
+      if (generation === this.previewGeneration) this.sourceBusy = false;
     }
   }
 
   /** Drop the administrator's uncommitted candidate when leaving the form. */
   private discardPreview() {
+    if (this.sourceSaving) return;
+    this.previewGeneration += 1;
     const token = this.packagePreview?.token;
     this.packagePreview = undefined;
     // The server also expires abandoned previews.
@@ -1263,10 +1513,12 @@ class DeviceHubPanel extends LitElement {
       await this.load();
       this.packagePreview = undefined;
     } catch (error) {
-      this.announcement = errorCode(error) === "fake_ip_blocked" ? "sourceFakeIpBlocked"
-        : errorCode(error) === "package_static" ? "packageStatic"
-        : errorCode(error) === "package_expired" ? "packageExpired"
-        : errorCode(error) === "use_zip" ? "packageUseZip" : "sourceSaveError";
+      if (this.page === "source") {
+        this.announcement = errorCode(error) === "fake_ip_blocked" ? "sourceFakeIpBlocked"
+          : errorCode(error) === "package_static" ? "packageStatic"
+          : errorCode(error) === "package_expired" ? "packageExpired"
+          : errorCode(error) === "use_zip" ? "packageUseZip" : "sourceSaveError";
+      }
       this.discardPreview();
     } finally {
       this.sourceSaving = false;
@@ -1361,14 +1613,6 @@ class DeviceHubPanel extends LitElement {
     }
   };
 
-  /** Switch lists or return from a detail or settings page without losing filters. */
-  private openSegment(segment: "devices" | "supported") {
-    this.homeSegment = segment;
-    if (this.page === "list") return;
-    this.discardPreview();
-    void this.backToList();
-  }
-
   /** Return to the searchable list without clearing the current filter. */
   private async backToList() {
     const selection = ++this.selection;
@@ -1378,11 +1622,11 @@ class DeviceHubPanel extends LitElement {
     this.catalogDetail = undefined;
     this.deviceMatches = [];
     this.blueprintStatuses = {};
-    this.blueprintBusy = false;
     this.quirk = undefined;
-    this.quirkRestart = false;
-    this.quirkWorking = false;
-    this.quirkError = undefined;
+    if (!this.quirkWorking) {
+      this.quirkRestart = false;
+      this.quirkError = undefined;
+    }
     this.detailLoading = false;
     this.announcement = undefined;
     // Detail reads installed files directly. The list badges do not, so compare first.
@@ -1423,10 +1667,9 @@ class DeviceHubPanel extends LitElement {
     this.cardEntity = null;
     this.deviceMatches = [];
     this.blueprintStatuses = {};
-    this.blueprintBusy = false;
     this.quirk = undefined;
     this.quirkRestart = keepRestart;
-    this.quirkError = undefined;
+    if (!this.quirkWorking) this.quirkError = undefined;
     this.detailLoading = true;
     this.announcement = undefined;
     let incomplete = false;
@@ -1542,15 +1785,15 @@ class DeviceHubPanel extends LitElement {
     this.page = "catalog";
     this.catalogDevice = row;
     this.catalogDetail = undefined;
+    this.catalogModelsOpen = false;
     this.device = undefined;
     this.cards = [];
     this.cardEntity = null;
     this.deviceMatches = [];
     this.blueprintStatuses = {};
-    this.blueprintBusy = false;
     this.quirk = undefined;
     this.quirkRestart = keepRestart;
-    this.quirkError = undefined;
+    if (!this.quirkWorking) this.quirkError = undefined;
     this.detailLoading = true;
     this.announcement = undefined;
     let incomplete = false;
@@ -1587,9 +1830,9 @@ class DeviceHubPanel extends LitElement {
         if (errorCode(error) === "not_found") {
           // A stale list must not reopen a retired model on the next load.
           this.catalogDevice = undefined;
-          this.page = "list";
+          this.replaceHubPage({ page: "supported" });
+          await this.showHubPage({ page: "supported" });
           this.announcement = "modelUnavailable";
-          await this.load();
         }
       }
     } finally {
@@ -1635,7 +1878,7 @@ class DeviceHubPanel extends LitElement {
 
   /** Confirm the exact version displayed and reload the current card state. */
   private async changeDashboardCard(card: DashboardCard, remove: boolean) {
-    if (!this.hass || this.refreshing || this.cardBusy) return;
+    if (!this.hass || this.cardBusy) return;
     const deviceId = this.page === "detail" ? this.device?.id : undefined;
     const catalogDeviceId = this.page === "catalog" ? this.catalogDevice?.id : undefined;
     // Confirm the packaged module version displayed for this card.
@@ -1724,15 +1967,15 @@ class DeviceHubPanel extends LitElement {
             </button>` : null}
           ${detail && card.state === "available"
             && card.installable !== false && !this.catalog?.local_preview ? html`
-            <button class="primary" ?disabled=${this.refreshing || this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
+            <button class="primary" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
               ${t.quirkInstall}
             </button>` : null}
           ${detail && this.canUpdateCard(card) && card.installable !== false && !this.catalog?.local_preview ? html`
-            <button class="primary" ?disabled=${this.refreshing || this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
+            <button class="primary" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
               ${t.quirkUpdate}
             </button>` : null}
           ${card.owned && card.state !== "yaml_pending" ? html`
-            <button type="button" class="remove-action" ?disabled=${this.refreshing || this.cardBusy} @click=${() => this.changeDashboardCard(card, true)}>
+            <button type="button" class="remove-action" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, true)}>
               ${t.quirkRemove}
             </button>` : null}
         </div>
@@ -1743,20 +1986,22 @@ class DeviceHubPanel extends LitElement {
 
   /** Confirm install, update, and removal in the same browser dialog. */
   private async changeQuirk(action: QuirkAction) {
-    if (!this.hass || !this.quirk || this.refreshing || this.quirkWorking) return;
+    if (!this.hass || !this.quirk || this.quirkWorking) return;
     if (action !== "remove" && !this.quirk.zha_configured) return;
     if (action === "update" && !this.quirk.update_available) return;
     if (this.page !== "catalog" && !this.device) return;
     const stagedVersion = action === "install" || action === "update" ? this.quirk.available_version : null;
     const versionLabel = stagedVersion ? ` ${stagedVersion}` : "";
+    // Catalog confirms use the same short model label as the product title.
+    const model = this.page === "catalog" ? this.catalogLabel() ?? this.quirk.device_model : this.quirk.device_model;
     if (action === "install" && !window.confirm(formatLabel(this.text.quirkInstallConfirm, {
-      model: this.quirk.device_model, version: versionLabel,
+      model, version: versionLabel,
     }))) return;
     if (action === "update" && !window.confirm(formatLabel(this.text.quirkUpdateConfirm, {
-      model: this.quirk.device_model, version: versionLabel,
+      model, version: versionLabel,
     }))) return;
     if (action === "remove" && !window.confirm(formatLabel(this.text.quirkRemoveConfirm, {
-      model: this.quirk.device_model,
+      model,
     }))) return;
     const selection = this.selection;
     const scope = this.page === "catalog"
@@ -1795,24 +2040,16 @@ class DeviceHubPanel extends LitElement {
           "quirkFailed";
       }
     } finally {
-      if (selection === this.selection) this.quirkWorking = false;
+      this.quirkWorking = false;
     }
   }
 
-  /** Remember the current detail once, without retaining any installation state. */
-  private rememberDetail() {
-    if (this.connection) detailReturns.set(this.connection, {
-      deviceId: this.device?.id, modelId: this.catalogDevice?.id,
-      deviceFilters: this.deviceFilters, supportedQuery: this.supportedQuery,
-    });
-  }
-
-  /** Keep modified clicks native and restore the detail after same-tab HA navigation. */
+  /** Keep modified clicks native and save the current Hub entry before leaving. */
   private followDetailLink(event: MouseEvent) {
     if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const link = event.currentTarget as HTMLAnchorElement;
-    this.rememberDetail();
+    this.persistCurrentRecord();
     openHaPath(link.pathname + link.search);
   }
 
@@ -1838,7 +2075,7 @@ class DeviceHubPanel extends LitElement {
   /** Hand off to HA's official import dialog (Import or Override / re-import) with catalog URL prefilled. */
   private async openOfficialImport(extensionId: string) {
     const url = this.blueprintStatuses[extensionId]?.source_url;
-    if (!url || this.refreshing || this.blueprintBusy) return;
+    if (!url || this.blueprintBusy) return;
     const selection = this.selection;
     this.announcement = undefined;
     try {
@@ -1852,20 +2089,22 @@ class DeviceHubPanel extends LitElement {
         if (selection !== this.selection) return;
         if (result?.url !== url) throw new Error("source changed");
       }
-      this.rememberDetail();
+      this.persistCurrentRecord();
       openHaBlueprintImport(url);
     } catch {
-      this.announcement = (this.catalog?.active_digest || this.catalog?.source_mode === "package")
-        ? "packageStatic" : "blueprintImportFailed";
+      if (selection === this.selection) {
+        this.announcement = (this.catalog?.active_digest || this.catalog?.source_mode === "package")
+          ? "packageStatic" : "blueprintImportFailed";
+      }
     } finally {
-      if (selection === this.selection) this.blueprintBusy = false;
+      this.blueprintBusy = false;
     }
   }
 
   /** Confirm deletion and refresh the target's local Blueprint status. */
   private async deleteBlueprint(item: Blueprint) {
     const hass = this.hass;
-    if (!hass || this.refreshing || this.blueprintBusy || !window.confirm(formatLabel(this.text.blueprintRemoveConfirm, { name: item.name }))) return;
+    if (!hass || this.blueprintBusy || !window.confirm(formatLabel(this.text.blueprintRemoveConfirm, { name: item.name }))) return;
     const selection = this.selection;
     this.blueprintBusy = true;
     this.announcement = undefined;
@@ -1891,16 +2130,8 @@ class DeviceHubPanel extends LitElement {
         this.announcement = errorCode(error) === "blueprint_in_use" ? "blueprintInUse" : "blueprintFailed";
       }
     } finally {
-      if (selection === this.selection) this.blueprintBusy = false;
+      this.blueprintBusy = false;
     }
-  }
-
-  /** Format catalog dates in the current HA user language. */
-  private date(value: string | null) {
-    if (!value) return this.text.notAvailable;
-    // Intl requires hyphens even when the user's language tag uses underscores.
-    const locale = this.hass?.language || this.hass?.locale?.language || "en";
-    return new Date(value).toLocaleString(locale.replaceAll("_", "-"));
   }
 
   /**
@@ -1958,13 +2189,13 @@ class DeviceHubPanel extends LitElement {
                 <button type="button" ?disabled=${status === null}
                   @click=${() => this.loadBlueprintStatuses([item])}>${t.retry}</button>` : null}
               ${!imported && canOpenOfficial ? html`
-                <button class="primary" ?disabled=${this.refreshing || this.blueprintBusy}
+                <button class="primary" ?disabled=${this.blueprintBusy}
                   @click=${() => this.openOfficialImport(item.id)}>${t.import}</button>` : null}
               ${imported && status?.update_available && canOpenOfficial ? html`
-                <button class="primary" ?disabled=${this.refreshing || this.blueprintBusy}
+                <button class="primary" ?disabled=${this.blueprintBusy}
                   @click=${() => this.openOfficialImport(item.id)}>${t.blueprintReimport}</button>` : null}
               ${imported && !item.test_only ? html`
-                <button type="button" class="remove-action" ?disabled=${this.refreshing || this.blueprintBusy}
+                <button type="button" class="remove-action" ?disabled=${this.blueprintBusy}
                   @click=${() => this.deleteBlueprint(item)}>${t.blueprintRemove}</button>` : null}
             </div>
           </li>`;
@@ -1981,7 +2212,7 @@ class DeviceHubPanel extends LitElement {
     if (this.page !== "catalog" && !this.device) return null;
     const t = this.text;
     const canStage = item.state === "idle";
-    const writeDisabled = !item.zha_configured || this.refreshing || this.quirkWorking;
+    const writeDisabled = !item.zha_configured || this.quirkWorking;
     const present = !!item.installed_version;
     const versions = this.formatVersions(item.installed_version, item.available_version, item.update_available);
     const message = this.quirkError ? t[this.quirkError] :
@@ -1999,7 +2230,7 @@ class DeviceHubPanel extends LitElement {
                      a1 1 0 0 1-1-1v-3a3.5 3.5 0 0 0 0-7Z"/>
           </svg>
           <div>
-            <b>${this.device?.model ?? this.catalogDetail?.model.join(" / ") ?? item.device_model}${this.renderNewBadge("zha_quirk", item.extension_id)}</b>
+            <b>${this.device?.model ?? this.catalogLabel() ?? item.device_model}${this.renderNewBadge("zha_quirk", item.extension_id)}</b>
             <div class="card-meta">
               ${present ? html`<span class="installed">✓ ${t.quirkInstalled}</span>` : t.quirkNotInstalled}
               ${item.update_available ? html`<span class="update">↑ ${t.updateAvailable}</span>` : null}
@@ -2023,7 +2254,7 @@ class DeviceHubPanel extends LitElement {
               html`<button class="primary" ?disabled=${writeDisabled}
                 @click=${() => this.changeQuirk("update")}>${t.quirkUpdate}</button>` : null}
             ${canStage && present ?
-              html`<button type="button" class="remove-action" ?disabled=${this.refreshing || this.quirkWorking}
+              html`<button type="button" class="remove-action" ?disabled=${this.quirkWorking}
                 @click=${() => this.changeQuirk("remove")}>${t.quirkRemove}</button>` : null}
           </div>
         </div>
@@ -2061,7 +2292,8 @@ class DeviceHubPanel extends LitElement {
     const detail = this.catalogDetail;
     if (!device && !row && !detail) return null;
     // Supported can show the selected row before the full model response arrives.
-    const title = device ? device.name : (detail?.model ?? row?.model)?.join(" / ");
+    const models = device ? undefined : detail?.model ?? row?.model;
+    const title = device ? device.name : this.catalogLabel(models);
     const subtitle = device ? device.model ?? t.unknown : detail?.manufacturer ?? row?.manufacturer;
     const integrations = device ? [device.integration] : detail?.integrations ?? row?.integrations ?? [];
     const imageId = device ? this.deviceImageIds.get(device.id) : row?.image_id;
@@ -2071,7 +2303,19 @@ class DeviceHubPanel extends LitElement {
         <aside class="device-hero">
           ${this.renderProductImage(imageId)}
           <div>
-            <h2>${title}</h2>
+            ${device ? html`<h2>${title}</h2>` : html`
+              <div class="supported-title" title=${models?.join(" / ") ?? ""}>
+                <h2>${title}</h2>
+                ${models && models.length > 1 ? html`<span class="variant-count muted">+${models.length - 1}</span>` : null}
+              </div>
+              ${models && models.length > 1 ? html`
+                <button type="button" class="link model-toggle"
+                  aria-expanded=${this.catalogModelsOpen ? "true" : "false"}
+                  @click=${() => { this.catalogModelsOpen = !this.catalogModelsOpen; }}>
+                  ${this.catalogModelsOpen ? t.hideModels : t.showModels}
+                </button>
+                ${this.catalogModelsOpen ? html`<p class="model-aliases muted">${models.join(" · ")}</p>` : null}
+              ` : null}`}
             <p class="muted">${subtitle}</p>
             <div class="supported-integrations muted">
               ${integrations.map((integration) => html`
@@ -2120,7 +2364,7 @@ class DeviceHubPanel extends LitElement {
     return html`
       <div class="device-nav">
         <h2>${t.devices}</h2>
-        <button type="button" class="link" @click=${() => this.openSegment("supported")}>
+        <button type="button" class="link" @click=${() => this.navigateTo({ page: "supported" })}>
           ${t.supportedDevices}
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z"/>
@@ -2168,7 +2412,7 @@ class DeviceHubPanel extends LitElement {
         </div>
       </div>
       ${rows.length ? html`<ul class="entries">${rows.map((item) => html`
-        <li><button class="entry card" @click=${() => this.openDevice(item)}>
+        <li><button class="entry card" @click=${() => this.navigateTo({ page: "device", id: item.id }, item)}>
           ${this.renderProductImage(this.deviceImageIds.get(item.id))}
           <span class="entry-body">
             <b>${item.name}</b>
@@ -2205,13 +2449,13 @@ class DeviceHubPanel extends LitElement {
           </div>
         </div>
         ${supportedRows.length ? html`<ul class="supported-grid">${supportedRows.map((item) => html`
-          <li><button type="button" class="supported-product" @click=${() => this.openCatalogDevice(item)}>
+          <li><button type="button" class="supported-product" @click=${() => this.navigateTo({ page: "model", id: item.id }, undefined, item)}>
             <span class="supported-art">
               ${item.matched_count ? html`<span class="supported-owned">✓ ${t.inHome}: ${item.matched_count}</span>` : null}
               ${this.renderProductImage(item.image_id)}
             </span>
             <span class="supported-title" title=${item.model.join(" / ")}>
-              <b>${item.model.find((model) => model.toLowerCase().includes(term)) ?? item.model[0]}</b>
+              <b>${this.catalogLabel(item.model)}</b>
               ${item.model.length > 1 ? html`<span class="variant-count muted">+${item.model.length - 1}</span>` : null}
             </span>
             <span class="supported-integrations muted">
@@ -2247,18 +2491,21 @@ class DeviceHubPanel extends LitElement {
     // Only the home view uses the HA sidebar button. Other views return to their parent list.
     const home = this.page === "list" && this.homeSegment === "devices";
     const back = this.show === "ready" && !home;
-    const parent = this.page === "catalog" ? "supported" : "devices";
+    const parent = this.backParent();
     const title = !back ? t.title :
       this.page === "detail" ? this.device?.name :
-      this.page === "catalog" ? (this.catalogDetail?.model ?? this.catalogDevice?.model)?.join(" / ") :
+      this.page === "catalog" ? this.catalogLabel() :
       this.page === "source" ? t.catalogSource :
       this.page === "cards" ? t.installedCards : t.supportedDevices;
+    const heading = title ?? t.title;
+    const headingTitle = this.page === "catalog" ? this.catalogModels()?.join(" / ") ?? heading : heading;
     return html`
       <header class=${this.scrolled ? "scrolled" : ""}>
         ${back ? html`
-          <button class="back-button" type="button" ?disabled=${this.sourceBusy}
-            aria-label=${parent === "supported" ? t.backToSupported : t.backToDevices}
-            @click=${() => this.openSegment(parent)}>
+          <button class="back-button" type="button" ?disabled=${this.sourceBusy || this.backPending}
+            aria-label=${parent.page === "supported" ? t.backToSupported :
+              parent.page === "home" ? t.backToDevices : t.backToPrevious}
+            @click=${this.goBack}>
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.42-1.41L7.83 13H20z"/>
             </svg>
@@ -2268,7 +2515,7 @@ class DeviceHubPanel extends LitElement {
               <path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/>
             </svg>
           </button>` : null}
-        <h1 title=${title ?? t.title}>${title ?? t.title}</h1>
+        <h1 title=${headingTitle}>${heading}</h1>
         ${this.show === "ready" ? html`
           <div class="menu">
             <button class="menu-toggle" type="button" aria-haspopup="menu"
@@ -2281,11 +2528,9 @@ class DeviceHubPanel extends LitElement {
             </button>
             ${this.menuOpen ? html`
               <div class="menu-panel" role="menu">
-                <button role="menuitem" type="button" ?disabled=${this.refreshDisabled}
-                  @click=${this.refresh}>${t.refresh}</button>
                 ${this.catalog?.developer ? html`<button role="menuitem" type="button" @click=${this.openCatalogSource}>${t.catalogSource}</button>` : null}
                 <button role="menuitem" type="button" @click=${this.download}>${t.download}</button>
-                <button role="menuitem" type="button" @click=${this.showInstalledCards}>${t.installedCards}</button>
+                <button role="menuitem" type="button" @click=${() => this.navigateTo({ page: "cards" })}>${t.installedCards}</button>
               </div>
             ` : null}
           </div>
@@ -2293,11 +2538,10 @@ class DeviceHubPanel extends LitElement {
       </header>
       <div class="content" @scroll=${(event: Event) => {
         this.scrolled = (event.currentTarget as HTMLElement).scrollTop > 0;
+        this.queueScrollWrite();
       }}><main>
         <div role="status" class="notice">
-          ${this.show !== "ready" ? t[this.show] :
-            this.refreshing ? t.refreshing : this.announcement ? t[this.announcement] : ""}
-          ${this.announcement === "localPackage" ? html`<button class="link" @click=${this.openCatalogSource}>${t.catalogSource}</button>` : null}
+          ${this.show !== "ready" ? t[this.show] : this.announcement ? t[this.announcement] : ""}
         </div>
         ${this.show === "error" ? html`<button @click=${this.load}>${t.retry}</button>` : null}
         ${this.show === "ready" && catalog ? html`
@@ -2305,12 +2549,8 @@ class DeviceHubPanel extends LitElement {
             ${this.renderDashboardCards() ?? html`<p>${t.noCards}</p>`}
           ` : this.page === "detail" || this.page === "catalog" ? this.renderDetail()
             : this.renderList()}
-          <footer class="catalog-foot" data-state=${catalog.freshness} aria-live="polite">
-            ${t[catalog.freshness]}
-            ${catalog.last_checked_at ? html` · ${this.date(catalog.last_checked_at)}` : null}
-            ${catalog.safe_error ? html` · ${t.freshnessError}` : null}
-            ${this.blueprints.some((item) => item.test_only) ? html` · ${t.synthetic}` : null}
-          </footer>
+          ${this.blueprints.some((item) => item.test_only) ? html`
+            <footer class="catalog-foot">${t.synthetic}</footer>` : null}
         ` : null}
       </main></div>
     `;

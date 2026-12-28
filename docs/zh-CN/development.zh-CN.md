@@ -17,7 +17,7 @@ npm --prefix frontend run lint
 npm --prefix frontend run build
 ```
 
-前端入口是 [`frontend/src/panel.ts`](../../frontend/src/panel.ts)。Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。修改 TypeScript 后重新构建，再运行浏览器测试或打包。 [Vite 配置](../../frontend/vite.config.ts)
+前端入口是 [`frontend/src/panel.ts`](../../frontend/src/panel.ts)。Hub 页面使用 `/sonoff-device-hub`，查询参数为 `device`、`model` 或 `view=supported|source|cards` 之一。历史记录在 `history.state.sonoffDeviceHub` 中保存列表筛选和滚动位置。Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。修改 TypeScript 后重新构建，再运行浏览器测试或打包。 [Vite 配置](../../frontend/vite.config.ts)
 
 面板和配置流程支持 18 种语言。面板跟随当前 Home Assistant 用户语言，未匹配时使用英语。请在 [`frontend/src/locales/`](../../frontend/src/locales/) 中为每种语言维护一个 JSON 文件，保持键名和占位符一致。配置流翻译在 [`translations/`](../../custom_components/sonoff_device_hub/translations)。蓝图名称、卡片标题、型号和设备名保持原文。`runtime/extension_notifications.py` 中的实例级通知应与面板支持相同的语言，仅在汇总内容变化、需要生成通知时读取实例语言。
 
@@ -58,7 +58,7 @@ ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编�
 
 Hub 打包会生成相同格式的 ZIP，并放到 `sonoff_device_hub.zip` 内的 `custom_components/sonoff_device_hub/bundled/extensions.zip`。普通安装读取该压缩包。随包目录和本地 ZIP 都会把蓝图 YAML 发布到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`，Home Assistant 以 `/local/sonoff_device_hub/blueprints/<id>.yaml` 提供该文件，访问不需要登录。Quirk、Dashboard 和图片文件留在 Hub 私有目录。导入地址是实例的内部地址加上该路径，例如 `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`。Hub 从当前软件包读取蓝图、Quirk、Dashboard 模块和图片，运行时不从 GitHub 下载这些文件。
 
-开发者模式可在 `configuration.yaml` 设置 `sonoff_device_hub: developer: true`，或设置 `SONOFF_DEVICE_HUB_DEVELOPER=1` 后，从 **更多操作 → 目录来源 → 本地 ZIP** 安装工作区 ZIP。上传只生成预览，不会安装扩展。确认后会切换目录并重新发布蓝图 YAML。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant。本地 ZIP 需要在这次重启后再上传一次。回到随包目录会重新发布随包蓝图 YAML。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。本地 ZIP 刷新不会替换当前 ZIP。
+开发者模式可在 `configuration.yaml` 设置 `sonoff_device_hub: developer: true`，或设置 `SONOFF_DEVICE_HUB_DEVELOPER=1` 后，从 **更多操作 → 目录来源 → 本地 ZIP** 安装工作区 ZIP。上传只生成预览，不会安装扩展。确认后会切换目录并重新发布蓝图 YAML。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant。本地 ZIP 需要在这次重启后再上传一次。回到随包目录会重新发布随包蓝图 YAML。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。要替换本地 ZIP，请在目录来源中上传新的 ZIP。
 
 ### 支持的设备产品图片
 
@@ -71,10 +71,10 @@ Hub 打包把每张被引用的图片放在 extensions ZIP 的 `devices/images/<
 | 测试 | 运行方式和覆盖范围 |
 | --- | --- |
 | 前端静态检查 | `npm --prefix frontend run typecheck` 和 `npm --prefix frontend run lint`，分别检查类型和 lint。 |
-| 面板浏览器测试 | 构建后运行 `npm --prefix frontend test`。通过 Playwright Chromium 和模拟 HA 响应验证设备列表、目录来源和面板操作。 |
+| 面板浏览器测试 | 构建后运行 `npm --prefix frontend test`。通过 Playwright Chromium 和模拟 HA 响应验证设备列表、目录来源、面板操作、Hub 地址和浏览器历史。 |
 | Python 单元测试 | 在有 HA 和 ZHA 依赖的环境中运行 `python -B -m unittest discover -s tests`。覆盖目录刷新与缓存、设备匹配、Blueprint、Quirk、Dashboard 卡片和诊断。 |
 | Quirk 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-quirk-restart.ps1`。脚本使用本机回环端口 `18130`，验证权限、操作确认以及安装、更新和卸载后每次重启时 ZHA 原生集群的变化。设备为模拟设备，无需无线硬件。 |
-| Dashboard 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage`，再用 `-Mode yaml` 运行。两者分别使用本机回环端口 `18155` 和 `18156`，从工作区或可信的 `-ExtensionsZip <path>` 中选择一个已关联兼容设备的 SONOFF 自有模块，使用两台模拟设备验证 Hub 资源管理。两种模式都会传入损坏的模块内容，确认原资源仍可用后重新尝试更新。storage 模式另检查 Hub 的支持的设备页面刷新，YAML 模式重新加载引用的资源文件。测试不操作卡片内部控件。 |
+| Dashboard 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage`，再用 `-Mode yaml` 运行。两者分别使用本机回环端口 `18155` 和 `18156`，从工作区或可信的 `-ExtensionsZip <path>` 中选择一个已关联兼容设备的 SONOFF 自有模块，使用两台模拟设备验证 Hub 资源管理。两种模式都会传入损坏的模块内容，确认原资源仍可用后重新尝试更新。storage 模式另在目录变化后重新加载当前打开的支持的设备型号页，YAML 模式重新加载引用的资源文件。测试不操作卡片内部控件。 |
 
 请准备 PowerShell 7、Node.js 24、前端依赖、Playwright Chromium、Docker 和脚本固定的 Home Assistant 2026.11.1 本地镜像。两个脚本默认构建 Hub ZIP，传入 `-HubZip <路径>` 可复用已有包。Dashboard 脚本默认读取工作区中的 SONOFF 自有模块，传入 `-ExtensionsZip <路径>` 可改用可信 ZIP 中的同一模块。每个脚本使用独立的临时容器和专用卷。
 

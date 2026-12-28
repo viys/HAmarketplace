@@ -12,8 +12,8 @@ The panel and notifications use Simplified Chinese for `zh-CN`, `zh-SG` and `zh-
 
 ## Find devices and extensions
 
-- **My Devices** shows SONOFF devices with at least one matching extension. Combine search with **All**, **Updates** or **New** and an integration filter. Counts refer to devices. A device can appear in both **Updates** and **New**. Only ZHA devices include Quirks in their details and counts. Select **View in Home Assistant** on a device to open its native settings.
-- **Supported Devices** has its own search. The summary counts matching models and models with updates. **In home** counts local matches. Refreshing a model keeps its details open if the same model ID is still available. If it disappears, the Hub returns to the filtered grid.
+- **My Devices** shows SONOFF devices with at least one matching extension. Combine search with **All**, **Updates** or **New** and an integration filter. Counts refer to devices. A device can appear in both **Updates** and **New**. Only ZHA devices include Quirks in their details and counts. Select **View in Home Assistant** on a device to open its native settings. The title-bar arrow returns to **My Devices**. Browser Back and Forward follow the pages you opened.
+- **Supported Devices** has its own search. The summary counts matching models and models with updates. **In home** counts local matches. A grouped product shows one model and a count of the others. Search can match any model in the group, and that matching model becomes the title. Model details start collapsed; **Show all models** lists every model in the group. If Hub reloads and the same model ID is still available, its details stay open. If it disappears, the Hub returns to the filtered grid. The title-bar arrow on a model returns to **Supported Devices**.
 
 Details group applicable extensions under **Recommended Automations**, **Device Enhancements** and **Dashboard Cards**. In **Preview mode**, installation and updates are disabled.
 
@@ -21,13 +21,13 @@ Details group applicable extensions under **Recommended Automations**, **Device 
 
 On a device detail page, a badge counts as read when at least half of it is visible. The badge stays on that page until you leave. The list updates on return. Devices of the same model and integration share read status for that extension. Each administrator has separate read status, saved across Home Assistant restarts. Browsing **Supported Devices** does not mark anything as read.
 
-A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home** under **Supported Devices**. If you expected other extensions, check the model, manufacturer, and integration in Home Assistant, then choose **Refresh catalog** in the Hub menu. Each extension may also require a specific entity or device capability.
+A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home** under **Supported Devices**. If you expected other extensions, check the model, manufacturer, and integration in Home Assistant. Each extension may also require a specific entity or device capability.
 
 **My Devices** and **Supported Devices** show the same product images in their lists and detail pages. Hub reads pictures from the active catalog package. The panel keeps decoded pictures until the browser page reloads. Models sharing an image reuse the same file. The cube icon appears while a picture is loading or unavailable. You can still open the model and manage its extensions.
 
 ## Extension notifications
 
-Hub loads the active catalog at startup and again when you refresh. While the bundled catalog is active, Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions. The shared notification uses the Home Assistant instance language, independently of each user's panel language. It uses the same languages as the panel and falls back to English. Changing the language alone does not resend the notification. The next new or updated notification uses the current instance language. A Local ZIP does not publish these notifications.
+Hub loads the active catalog at startup. While the bundled catalog is active, Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions. The shared notification uses the Home Assistant instance language, independently of each user's panel language. It uses the same languages as the panel and falls back to English. Changing the language alone does not resend the notification. The next new or updated notification uses the current instance language. A Local ZIP does not publish these notifications.
 
 Dismiss the notification to silence those additions and versions. Each administrator keeps their own **New** badges in the panel.
 
@@ -46,7 +46,7 @@ If Import says the static files cannot be read, restart Home Assistant after `ww
 1. Open a matched ZHA device, or open a model under **Supported Devices** that has the Quirk.
 2. Under **Device Enhancements**, select **Install**, **Update**, or **Uninstall**, and confirm the prompt. A Quirk applies by matched model, so devices of the same model may share it.
 3. If the Hub says it wrote the custom Quirk path into `configuration.yaml`, restart Home Assistant, then return to the Hub and select **Install**. If it cannot write the configuration, check the existing `zha:` configuration and `custom_quirks_path`, add the path for the current Home Assistant configuration layout, and restart.
-4. Restart Home Assistant after an installation, update or removal changes the Quirk file. Refreshing the catalog keeps the reminder visible until you leave this detail view. Check the resulting entities in ZHA. Follow any backup or conflict prompt for an existing Quirk.
+4. Restart Home Assistant after an installation, update or removal changes the Quirk file. The reminder stays on this detail view until you leave. Check the resulting entities in ZHA. Follow any backup or conflict prompt for an existing Quirk.
 
 ## Install a Dashboard card
 
@@ -56,17 +56,17 @@ If Import says the static files cannot be read, restart Home Assistant after `ww
    - **YAML-managed resources**: add the module to `lovelace.resources` with the URL shown by the Hub, set `type: module`, reload Dashboard resources, and select **Retry**. When updating, remove the old URL and add the new URL as prompted.
 3. Refresh the browser, open the editor for the target Dashboard, add the card, and select the device or entity the card requires.
 
-When a card shows **Update**, start the update from the device or model details and complete the switch for the current resource mode. Before uninstalling, remove Dashboard cards that use the module, then select **Uninstall** in the Hub. For a YAML-managed resource, remove it as prompted and reload. **More actions → Manage installed cards** can manage cards installed by the Hub after the device is removed.
+When a card shows **Update**, start the update from the device or model details and complete the switch for the current resource mode. Before uninstalling, remove Dashboard cards that use the module, then select **Uninstall** in the Hub. For a YAML-managed resource, remove it as prompted and reload. **More actions → Manage installed cards** can manage cards installed by the Hub after the device is removed. The title-bar arrow returns to the Hub page that opened this menu.
 
 Check that the entities required by the card are available in Home Assistant.
 
-## Refresh the catalog
+## Catalog source
 
-Hub disables **Refresh catalog** while an extension change is in progress. During a refresh, wait for it to finish before changing extensions. While the bundled catalog is active, a refresh reloads the catalog shipped with the installed Hub version. Upgrade the Hub to receive a newer catalog.
+Ordinary installs use the catalog shipped with the installed Hub version. Upgrade the Hub to receive a newer catalog.
 
-Developer mode can open **More actions → Catalog source** for **Local ZIP**. Enable it with `sonoff_device_hub: developer: true` in `configuration.yaml`, or with the environment variable `SONOFF_DEVICE_HUB_DEVELOPER=1`, then restart Home Assistant. Ordinary installs do not show this menu. After a restart, Hub restores the last saved Local ZIP when that source was active.
+Developer mode can open **More actions → Catalog source** for **Local ZIP**. Enable it with `sonoff_device_hub: developer: true` in `configuration.yaml`, or with the environment variable `SONOFF_DEVICE_HUB_DEVELOPER=1`, then restart Home Assistant. Ordinary installs do not show this menu. After a restart, Hub restores the last saved Local ZIP when that source was active. The title-bar arrow returns to the Hub page that opened Catalog source.
 
-For **Local ZIP**, choose the ZIP and read the preview. It shows the package build time in UTC, the resource counts, and the warning that blueprint YAML becomes public and that Python and JavaScript can run after installation. **Activate package** only switches the catalog. It does not install extensions. The panel then shows that build time and a separate import time, also in UTC. Times are not used to decide which package is active. **Refresh catalog** does not replace a Local ZIP; upload a new ZIP from Catalog source.
+For **Local ZIP**, choose the ZIP and read the preview. It shows the package build time in UTC, the resource counts, and the warning that blueprint YAML becomes public and that Python and JavaScript can run after installation. **Activate package** only switches the catalog. It does not install extensions. The panel then shows that build time and a separate import time, also in UTC. Times are not used to decide which package is active. Upload a new ZIP from Catalog source to replace a Local ZIP.
 
 For Blueprints, Quirks and Dashboard cards, **Update** appears only when the active catalog offers a newer version. Replacing a ZIP with the same extension versions does not add **Update** or **Reinstall** buttons. To reload a same-version Blueprint, use **Re-import** in Home Assistant’s Blueprint settings while the intended ZIP is active.
 
@@ -79,8 +79,8 @@ If Local ZIP activation says the static files cannot be read, restart Home Assis
 | What you see | Check first |
 | --- | --- |
 | The sidebar entry is missing | Confirm the integration is installed and added, use an administrator account, then refresh the browser. |
-| A device is listed but an extension is missing | Check the integration, the extension prerequisites, the active catalog, and when that catalog was updated. |
-| Catalog refresh fails | When a validated catalog is available, the Hub keeps showing it. If none is available yet, the Hub says so. For the bundled catalog, check that the installed Hub package still contains `bundled/extensions.zip`, then try again. For a Local ZIP, upload the ZIP again from Catalog source. |
-| Install or Update is unavailable | Check whether this is a catalog preview, whether a downloadable asset exists, whether an external entry already manages the card, and whether the page says the catalog is stale or there is a conflict. |
+| A device is listed but an extension is missing | Check the integration, the extension prerequisites, and the active catalog. |
+| The Hub cannot load the catalog | Select **Retry**. For the bundled catalog, check that the installed Hub package still contains `bundled/extensions.zip`. For a Local ZIP, upload the ZIP again from Catalog source. |
+| Install or Update is unavailable | Check whether this is a catalog preview, whether a downloadable asset exists, whether an external entry already manages the card, and whether the page reports a conflict. |
 
 To record a problem, select **Download diagnostics** under **More actions** and save the diagnostics JSON. When you report it, include the Home Assistant and Hub versions, the model, the integration, the steps, and the message on the page.

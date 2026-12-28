@@ -16,6 +16,17 @@ function launchBrowser() {
   });
 }
 
+/** Reload Hub data through the HA connection, matching a reconnect. */
+async function reloadHub(page) {
+  await page.evaluate(() => {
+    const connection = document.querySelector("sonoff-device-hub").hass.connection;
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  });
+}
+
 test("The app bar opens the HA sidebar only when HA hides it", async () => {
   const browser = await launchBrowser();
   try {
@@ -122,7 +133,7 @@ test("More actions closes on an outside press or Escape", async () => {
 
     await toggle.click();
     await menu.waitFor();
-    await page.getByRole("menuitem", { name: "Refresh catalog" }).focus();
+    await page.getByRole("menuitem", { name: "Download diagnostics" }).focus();
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "detached" });
     assert.equal(await toggle.evaluate((button) => button.matches(":focus")), true);
@@ -195,13 +206,13 @@ test("The app bar returns to the parent list and keeps one row on narrow screens
       await entry.waitFor();
     }
 
-    // Settings pages belong to My Devices even when opened from Supported.
+    // Cards opened from Supported return to that list, not My Devices.
     await supported.click();
     await page.getByRole("button", { name: "More actions" }).click();
     await page.getByRole("menuitem", { name: "Manage installed cards" }).click();
     await bar.getByRole("heading", { name: "Manage installed cards" }).waitFor();
-    await back.click();
-    await entry.waitFor();
+    await bar.getByRole("button", { name: "Back to Supported Devices" }).click();
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
   } finally {
     await browser.close();
   }
@@ -229,7 +240,8 @@ test("catalog source stays hidden until developer mode is enabled", async () => 
       };
     });
     await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Refresh catalog" }).waitFor();
+    await page.getByRole("menuitem", { name: "Download diagnostics" }).waitFor();
+    assert.equal(await page.getByRole("menuitem", { name: "Refresh catalog" }).count(), 0);
     assert.equal(await page.getByRole("menuitem", { name: "Catalog source" }).count(), 0);
     assert.equal(await page.getByRole("radio", { name: "Official" }).count(), 0);
     assert.equal(await page.getByRole("radio", { name: "Custom URL" }).count(), 0);
@@ -306,13 +318,13 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
         capabilities: ["status", "catalog", "discovery", "diagnostics"],
       });
     });
-    await page.getByText("Catalog up to date", { exact: true }).waitFor();
-    assert.equal(await page.getByText("0.1.0").count(), 0);
     await page.getByRole("heading", { name: "My Devices", exact: true }).waitFor();
+    assert.equal(await page.getByText("0.1.0").count(), 0);
     await page.getByText("No eligible SONOFF devices found.", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Blueprints", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "ZHA Quirks", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Device Panels", exact: true }).count(), 0);
+    assert.equal(await page.getByText("Catalog up to date", { exact: true }).count(), 0);
 
     await page.evaluate(() => {
       const state = window.hubTest;
@@ -326,14 +338,9 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
         capabilities: ["status", "catalog", "discovery", "diagnostics"],
       });
     });
-    const catalogFooter = page.locator("footer[data-state=missing]");
-    await catalogFooter.waitFor();
-    assert.match(await catalogFooter.innerText(), /No verified catalog/);
-    await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
-    await page.getByText("Catalog refresh failed. No verified catalog is available yet.").waitFor();
-    assert.equal(await page.getByText("The last verified catalog is still shown.").count(), 0);
-    assert.match(await catalogFooter.innerText(), /No verified catalog/);
+    await page.getByText("Unable to load Device Hub data.").waitFor();
+    await page.getByRole("button", { name: "Retry" }).waitFor();
+    assert.equal(await page.getByText("No verified catalog").count(), 0);
 
     const count = await page.evaluate(() => {
       document.querySelector("sonoff-device-hub").remove();
@@ -381,13 +388,13 @@ test("startup not_ready keeps loading until the entry can answer", async () => {
     });
     await page.getByText("Loading Device Hub…").waitFor();
     assert.equal(await page.getByRole("button", { name: "Retry" }).count(), 0);
-    await page.getByText("Catalog up to date", { exact: true }).waitFor({ timeout: 5000 });
+    await page.getByRole("heading", { name: "My Devices", exact: true }).waitFor({ timeout: 5000 });
   } finally {
     await browser.close();
   }
 });
 
-test("My Devices combines local filters, keeps separate searches and recounts after refresh", async () => {
+test("My Devices combines local filters, keeps separate searches and recounts after reload", async () => {
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
@@ -406,11 +413,11 @@ test("My Devices combines local filters, keeps separate searches and recounts af
         { ...base, id: "d", name: "Study sensor", model: null, compatible_count: 1 },
       ];
       window.requests = [];
+      window.deviceRows = devices;
       document.querySelector("sonoff-device-hub").hass = {
         connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: async ({ type }) => {
           window.requests.push(type);
-          if (type === "sonoff_device_hub/refresh_catalog") devices[0].update_available = false;
           switch (type) {
             case "sonoff_device_hub/get_status":
               return { api_version: 1, app_version: "0.4.8", readiness: "ready",
@@ -480,8 +487,8 @@ test("My Devices combines local filters, keeps separate searches and recounts af
     assert.equal(await search.inputValue(), "Radiator");
     assert.equal(await integration.inputValue(), "zha");
     assert.deepEqual(await page.evaluate(() => window.requests), initial);
-    await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
+    await page.evaluate(() => { window.deviceRows[0].update_available = false; });
+    await reloadHub(page);
     await filters.getByRole("button", { name: "Updates 0", pressed: true }).waitFor();
     await page.getByText("No updates available.").waitFor();
     assert.equal(await rows.count(), 0);
@@ -1012,8 +1019,13 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await page.keyboard.press("Tab");
     assert.equal(await cards.evaluate((button) => button.matches(":focus-visible")), true);
     await page.keyboard.press("Enter");
-    await page.getByRole("heading", { name: "TEST-VALVE / TEST-ALIAS", level: 1 }).waitFor();
+    await page.getByRole("heading", { name: "TEST-VALVE", level: 1 }).waitFor();
     await page.getByText("No extensions available for this model.").waitFor();
+    assert.equal(await hero.locator("h2").innerText(), "TEST-VALVE");
+    assert.equal(await hero.locator(".variant-count").innerText(), "+1");
+    assert.equal(await hero.locator(".model-aliases").count(), 0);
+    await hero.getByRole("button", { name: "Show all models" }).click();
+    assert.equal(await hero.locator(".model-aliases").innerText(), "TEST-VALVE · TEST-ALIAS");
     assert.match(await hero.innerText(), /SONOFF.*Zigbee2MQTT.*ZHA.*In home: 2/s);
     assert.equal(await deviceLink.count(), 0);
     assert.equal(await hero.locator("img").getAttribute("src"), picture);
@@ -1022,6 +1034,13 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     assert.equal(await cards.count(), 1);
     assert.equal(await cards.locator("img").getAttribute("src"), picture);
     assert.equal(await page.evaluate(() => window.imageRequests.length), 2);
+    await search.fill("alias");
+    await cards.click();
+    await page.getByRole("heading", { name: "TEST-ALIAS", level: 1 }).waitFor();
+    assert.equal(await hero.locator("h2").innerText(), "TEST-ALIAS");
+    assert.equal(await hero.locator(".variant-count").innerText(), "+1");
+    await page.getByRole("button", { name: "Back to Supported" }).click();
+    await search.fill("valve");
 
     // Both a failed download and a missing reference keep the model detail usable.
     for (const term of ["pump", "xxx"]) {
@@ -1036,46 +1055,20 @@ test("Device views share artwork, link only to individual devices and keep Suppo
       assert.equal(await search.inputValue(), term);
     }
 
-    // Refresh the selected model by ID, even when the label and search results change.
-    const refresh = async () => {
-      await page.getByRole("button", { name: "More actions" }).click();
-      await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
-    };
+    // Reload the selected model by ID, even when the label and search results change.
     await search.fill("sensor");
     await cards.click();
     await hero.getByText("TEST-SENSOR").waitFor();
     await page.evaluate(() => {
       window.modelFixture.models.find((item) => item.id === "test-sensor").model = ["Sensor revised"];
     });
-    await refresh();
+    await reloadHub(page);
     await hero.getByText("Sensor revised").waitFor();
-    for (const [outcome, warning] of [
-      ["rate_limited", /Wait a moment/],
-      ["error", /Catalog refresh failed\. The last verified catalog is still shown\./],
-    ]) {
-      await page.evaluate(value => { window.modelFixture.outcome = value; }, outcome);
-      await refresh();
-      await page.getByText(warning).waitFor();
-      assert.equal(await hero.getByText("Sensor revised").count(), 1);
-      assert.equal((await page.locator(".catalog-foot").innerText()).includes("could not be refreshed"), outcome === "error");
-    }
-    await page.evaluate(() => Object.assign(window.modelFixture, { hold: true, outcome: "updated" }));
-    await refresh();
-    await page.waitForFunction(() => window.modelFixture.finish);
-    await page.getByRole("button", { name: "Back to Supported" }).click();
-    await page.evaluate(() => {
-      window.modelFixture.hold = false;
-      window.modelFixture.finish();
-    });
-    await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
-    assert.equal(await search.inputValue(), "sensor");
-    await cards.click();
-    await hero.waitFor();
     const reads = await page.evaluate(() => {
       window.modelFixture.missing = true;
       return window.modelFixture.reads;
     });
-    await refresh();
+    await reloadHub(page);
     const retired = page.getByText("This model is no longer available in the current catalog.");
     await retired.waitFor();
     assert.equal(await page.evaluate(() => window.modelFixture.reads), reads + 1);
@@ -1088,7 +1081,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
       if (index < 0) throw new Error("Missing sensor fixture");
       models.splice(index, 1);
     });
-    await refresh();
+    await reloadHub(page);
     await retired.waitFor();
     assert.equal(await search.inputValue(), "sensor");
     assert.equal(await summary.innerText(), "0 models");
@@ -1193,10 +1186,6 @@ test("Artwork survives leaving the panel and is released only when the catalog r
     const entry = page.locator(".entry.card");
     const image = entry.locator("img");
     const requests = () => page.evaluate(() => window.artwork.requests.join(""));
-    const refresh = async () => {
-      await page.getByRole("button", { name: "More actions" }).click();
-      await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
-    };
     const readable = (url) => page.evaluate((src) => fetch(src).then(() => true, () => false), url);
     await image.waitFor();
     const first = await image.getAttribute("src");
@@ -1224,7 +1213,7 @@ test("Artwork survives leaving the panel and is released only when the catalog r
 
     // A changed catalog releases the old picture and loads the new one.
     await page.evaluate(() => { window.artwork.image = "b".repeat(32); });
-    await refresh();
+    await reloadHub(page);
     await page.waitForFunction((old) => {
       const src = document.querySelector("sonoff-device-hub").shadowRoot.querySelector(".entry.card img")?.src;
       return src && src !== old;
@@ -1235,7 +1224,7 @@ test("Artwork survives leaving the panel and is released only when the catalog r
 
     // Leaving during a download must not block the next panel, whichever request finishes first.
     await page.evaluate(() => Object.assign(window.artwork, { image: "c".repeat(32), hold: true }));
-    await refresh();
+    await reloadHub(page);
     await page.waitForFunction(() => window.artwork.held.length === 1);
     await page.evaluate(() => { window.artwork.leave(); window.artwork.enter(); });
     await page.waitForFunction(() => window.artwork.held.length === 2);
@@ -1247,7 +1236,7 @@ test("Artwork survives leaving the panel and is released only when the catalog r
 
     // A failed picture is not kept. The next visit asks for it again.
     await page.evaluate(() => Object.assign(window.artwork, { image: "d".repeat(32), fail: true }));
-    await refresh();
+    await reloadHub(page);
     await page.waitForFunction(() => window.artwork.requests.length === 5);
     await entry.locator("svg").waitFor();
     await page.evaluate(() => { window.artwork.fail = false; window.artwork.leave(); window.artwork.enter(); });
@@ -1577,15 +1566,9 @@ test("device-first home opens a managed device detail without top-level extensio
     assert.equal(await restart.count(), 0);
     assert.deepEqual(await page.evaluate(() => window.blueprintFixture.quirkRequests), []);
     confirmDelete = true;
-    // A refresh must not invalidate an approval already executing in HA.
-    const more = page.getByRole("button", { name: "More actions" });
-    const refresh = page.getByRole("menuitem", { name: "Refresh catalog" });
     await page.evaluate(() => { window.blueprintFixture.holdApproval = true; });
     await uninstall.click();
     await page.waitForFunction(() => !!window.blueprintFixture.finishApproval);
-    await more.click();
-    assert.ok(await refresh.isDisabled());
-    await more.click();
     await page.evaluate(() => {
       window.blueprintFixture.holdApproval = false;
       window.blueprintFixture.finishApproval();
@@ -1597,32 +1580,8 @@ test("device-first home opens a managed device detail without top-level extensio
       { type: "sonoff_device_hub/prepare_quirk", action: "remove", device_id: "dev-1" },
       { type: "sonoff_device_hub/approve_quirk", plan_id: "b".repeat(32), device_id: "dev-1" },
     ]);
-    // While refreshing, prevent new writes and retain the reminder on this detail only.
-    await page.evaluate(() => { window.blueprintFixture.holdRefresh = true; });
-    await more.click();
-    await refresh.click();
-    await page.waitForFunction(() => !!window.blueprintFixture.finishRefresh);
-    assert.ok(await page.getByRole("button", { name: "Install", exact: true }).isDisabled());
-    assert.ok(await deleteButton.isDisabled());
-    await page.evaluate(() => {
-      window.blueprintFixture.holdRefresh = false;
-      window.blueprintFixture.finishRefresh();
-    });
-    await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
-    await deleteButton.waitFor();
-    assert.equal(await restart.count(), 1);
-    for (const [outcome, warning] of [
-      ["rate_limited", /Wait a moment/],
-      ["error", /Catalog refresh failed\. The last verified catalog is still shown\./],
-    ]) {
-      await page.evaluate(value => { window.blueprintFixture.refreshError = value; }, outcome);
-      await more.click();
-      await refresh.click();
-      await page.getByText("Refreshing catalog…").waitFor({ state: "hidden" });
-      assert.match(await page.locator(".notice").innerText(), warning);
-      assert.equal((await page.locator(".catalog-foot").innerText()).includes("could not be refreshed"), outcome === "error");
-      assert.equal(await restart.count(), 1);
-    }
+    await reloadHub(page);
+    await restart.waitFor();
     await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TEST-PANEL/ }).click();
     const install = page.getByRole("button", { name: "Install", exact: true });
@@ -1880,6 +1839,19 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.getByText(built).waitFor();
       await page.getByText("Only use trusted packages.").waitFor();
       assert.equal(await page.getByRole("button", { name: "Cancel" }).count(), 0);
+      // Leaving Catalog source drops the uncommitted preview and its token.
+      await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
+      await page.waitForFunction(() => window.packageSourceTest.cancelled === "preview-token");
+      await open();
+      await page.getByRole("heading", { name: "Catalog source", level: 1 }).waitFor();
+      await page.getByRole("radio", { name: "Local ZIP" }).check();
+      assert.equal(await page.getByText("Only use trusted packages.").count(), 0);
+      assert.equal(await page.getByRole("button", { name: "Activate package" }).count(), 0);
+      await page.evaluate(() => { window.packageSourceTest.cancelled = null; });
+      await page.getByLabel("Extension ZIP").setInputFiles({
+        name: "renamed-earlier.zip", mimeType: "application/zip", buffer: Buffer.from("zip-bytes"),
+      });
+      await page.getByText("Only use trusted packages.").waitFor();
       await page.getByRole("radio", { name: "Bundled catalog" }).check();
       await page.waitForFunction(() => window.packageSourceTest.cancelled === "preview-token");
       await page.getByRole("radio", { name: "Local ZIP" }).check();
@@ -1902,9 +1874,8 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
       await page.waitForFunction(() => window.packageSourceTest.mode === "package" && !window.packageSourceTest.saved.token);
       await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
       await page.getByRole("button", { name: "More actions" }).click();
-      await page.getByRole("menuitem", { name: "Refresh catalog" }).click();
-      await page.getByText(/upload a new ZIP in Catalog source/).waitFor();
-      await page.getByRole("button", { name: "Catalog source" }).click();
+      assert.equal(await page.getByRole("menuitem", { name: "Refresh catalog" }).count(), 0);
+      await page.getByRole("menuitem", { name: "Catalog source" }).click();
       await page.getByRole("radio", { name: "Local ZIP", checked: true }).waitFor();
       const panel = page.locator("sonoff-device-hub");
       await panel.evaluate((element) => {
@@ -2035,6 +2006,203 @@ test("dashboard cards show plain-text descriptions and omit an empty line", asyn
     assert.equal(await blank.locator(".card-description").count(), 0);
     const long = region.locator(".card-description").filter({ hasText: "Long Long" });
     assert.ok(await long.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+  } finally {
+    await browser.close();
+  }
+});
+
+/** Load a Hub fixture that can open both lists, details, cards and catalog source. */
+async function loadNavigationPanel(page, { developer = true, path = "/sonoff-device-hub" } = {}) {
+  await page.route("http://127.0.0.1:18123/**", (route) => route.fulfill({
+    contentType: "text/html", body: "<style>body{margin:0}</style><sonoff-device-hub></sonoff-device-hub>",
+  }));
+  await page.goto("http://127.0.0.1:18123" + path);
+  await page.addScriptTag({ path: panelPath, type: "module" });
+  await page.evaluate((developer) => {
+    const devices = Array.from({ length: 12 }, (_, index) => ({
+      id: "dev" + index, name: "Device " + index, model: "TEST-NAV", integration: index % 2 ? "mqtt" : "zha",
+      state: "compatible", reasons: ["supported"], compatible_count: 1, update_available: index === 0,
+    }));
+    const model = {
+      id: "test-nav", manufacturer: "SONOFF", model: ["TEST-NAV"], integrations: ["zha", "mqtt"],
+      blueprint_count: 0, quirk_count: 0, card_count: 0, extension_count: 0,
+      matched_count: 1, matched_device_ids: ["dev0"],
+    };
+    const pageInfo = { next_cursor: null, inventory_revision: "nav", catalog_revision: 1 };
+    const state = window.navFixture = { developer, devices, model, delayDetail: false, resumeDetail: null, missingDevice: false };
+    document.querySelector("sonoff-device-hub").hass = {
+      connection: Object.assign(new EventTarget(), { connected: true }),
+      callWS: async (msg) => {
+        switch (msg.type) {
+          case "sonoff_device_hub/get_status":
+            return { api_version: 1, app_version: "0.6.2", readiness: "ready",
+              capabilities: ["status", "catalog", "discovery", "diagnostics"] };
+          case "sonoff_device_hub/get_catalog_status":
+            return { freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null,
+              safe_error: null, source_mode: "bundled", developer: state.developer };
+          case "sonoff_device_hub/get_catalog_source":
+            return { mode: "bundled", developer: state.developer, allow_install: true };
+          case "sonoff_device_hub/compare_extension_updates": return { compared: true };
+          case "sonoff_device_hub/list_devices":
+            return { ...pageInfo, items: state.missingDevice ? state.devices.slice(1) : state.devices };
+          case "sonoff_device_hub/list_supported_devices":
+            return { ...pageInfo, items: [state.model] };
+          case "sonoff_device_hub/get_catalog_device":
+            if (state.delayDetail) await new Promise((resolve) => { state.resumeDetail = resolve; });
+            return { ...state.model, blueprints: [], quirks: [], dashboard: [] };
+          case "sonoff_device_hub/list_dashboard_cards":
+            return { entity: null, items: [] };
+          default: return { ...pageInfo, items: [] };
+        }
+      },
+    };
+  }, developer);
+}
+
+test("Hub URLs follow list and detail visits and restore them with browser history", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    await loadNavigationPanel(page);
+    await page.getByRole("button", { name: /Device 0/ }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/sonoff-device-hub");
+    assert.equal(new URL(page.url()).search, "");
+
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
+    assert.equal(new URL(page.url()).search, "?view=supported");
+    await page.getByRole("button", { name: /TEST-NAV/ }).click();
+    await page.getByRole("heading", { name: "TEST-NAV", level: 1 }).waitFor();
+    assert.equal(new URL(page.url()).search, "?model=test-nav");
+
+    await page.goBack();
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
+    await page.goBack();
+    await page.getByRole("heading", { name: "Sonoff Device Hub" }).waitFor();
+    await page.goForward();
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
+    await page.goForward();
+    await page.getByRole("heading", { name: "TEST-NAV", level: 1 }).waitFor();
+
+    await page.getByRole("button", { name: "Back to Supported Devices" }).click();
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
+    await page.goForward();
+    await page.getByRole("heading", { name: "TEST-NAV", level: 1 }).waitFor();
+  } finally {
+    await browser.close();
+  }
+});
+
+test("List filters and scroll stay with each history entry", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 700, height: 280 } });
+    await loadNavigationPanel(page);
+    const search = page.getByRole("searchbox");
+    await page.getByRole("button", { name: /Device 0/ }).waitFor();
+    await search.fill("Device 0");
+    await page.getByRole("button", { name: "Updates 1" }).click();
+    await page.locator(".content").evaluate((el) => { el.scrollTop = 40; });
+    await page.getByRole("button", { name: /Device 0/ }).click();
+    await page.getByRole("heading", { name: "Device 0", level: 1 }).waitFor();
+    await page.goBack();
+    await page.getByRole("button", { name: /Device 0/ }).waitFor();
+    assert.equal(await search.inputValue(), "Device 0");
+    await page.getByRole("button", { name: "Updates 1", pressed: true }).waitFor();
+
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
+    await page.getByRole("searchbox").fill("NAV");
+    await page.getByRole("button", { name: /TEST-NAV/ }).click();
+    await page.getByRole("button", { name: "Back to Supported Devices" }).click();
+    assert.equal(await page.getByRole("searchbox").inputValue(), "NAV");
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
+    assert.equal(await search.inputValue(), "Device 0");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("More actions opens global pages and returns to the opener", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await loadNavigationPanel(page);
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
+    await page.getByRole("searchbox").fill("NAV");
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Catalog source" }).click();
+    await page.getByRole("heading", { name: "Catalog source", level: 1 }).waitFor();
+    assert.equal(new URL(page.url()).search, "?view=source");
+    await page.getByRole("button", { name: "Back to Supported Devices" }).click();
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
+    assert.equal(await page.getByRole("searchbox").inputValue(), "NAV");
+
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Manage installed cards" }).click();
+    await page.getByRole("heading", { name: "Manage installed cards", level: 1 }).waitFor();
+    assert.equal(new URL(page.url()).search, "?view=cards");
+    await page.goBack();
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
+
+    await page.getByRole("button", { name: /TEST-NAV/ }).click();
+    await page.getByRole("heading", { name: "TEST-NAV", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Manage installed cards" }).click();
+    await page.getByRole("heading", { name: "Manage installed cards", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Back to previous page" }).click();
+    await page.getByRole("heading", { name: "TEST-NAV", level: 1 }).waitFor();
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Direct Hub URLs, invalid targets and a missing device stay inside the panel", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await loadNavigationPanel(page, { path: "/sonoff-device-hub?device=dev0" });
+    await page.getByRole("heading", { name: "Device 0", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
+    await page.getByRole("heading", { name: "Sonoff Device Hub" }).waitFor();
+
+    await loadNavigationPanel(page, { path: "/sonoff-device-hub?view=nope&keep=1" });
+    await page.getByRole("heading", { name: "Sonoff Device Hub" }).waitFor();
+    assert.equal(new URL(page.url()).search, "?keep=1");
+
+    await loadNavigationPanel(page, { path: "/sonoff-device-hub?device=missing" });
+    await page.getByText("This device is no longer available in Home Assistant.").waitFor();
+    assert.equal(new URL(page.url()).search, "");
+
+    await loadNavigationPanel(page, { developer: false, path: "/sonoff-device-hub?view=source" });
+    await page.getByRole("heading", { name: "Sonoff Device Hub" }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Catalog source" }).count(), 0);
+
+    await loadNavigationPanel(page, { path: "/sonoff-device-hub?view=cards" });
+    await page.getByRole("heading", { name: "Manage installed cards", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Back to My Devices" }).click();
+    await page.getByRole("heading", { name: "Sonoff Device Hub" }).waitFor();
+  } finally {
+    await browser.close();
+  }
+});
+
+test("A late detail response cannot replace the page chosen by history", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await loadNavigationPanel(page);
+    await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
+    await page.evaluate(() => { window.navFixture.delayDetail = true; });
+    await page.getByRole("button", { name: /TEST-NAV/ }).click();
+    await page.waitForFunction(() => window.navFixture.resumeDetail);
+    await page.goBack();
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
+    await page.evaluate(() => {
+      window.navFixture.delayDetail = false;
+      window.navFixture.resumeDetail();
+    });
+    await page.getByRole("heading", { name: "Supported Devices", level: 1 }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "TEST-NAV", level: 1 }).count(), 0);
   } finally {
     await browser.close();
   }
