@@ -6,7 +6,7 @@
     "step": {
       "user": {
         "title": "Sonoff Device Hub",
-        "description": "Set up Device Hub using the catalog shipped with this Hub version."
+        "description": "Setup uses the extension catalog included in this version of Sonoff Device Hub."
       }
     }
   }

@@ -19,7 +19,7 @@ npm --prefix frontend run build
 
 The frontend entry is [`frontend/src/panel.ts`](../frontend/src/panel.ts). Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonoff_device_hub/frontend/`. After TypeScript changes, rebuild before browser tests or packaging. [Vite config](../frontend/vite.config.ts)
 
-The panel follows the current Home Assistant user language. English labels live in [`frontend/src/strings.ts`](../frontend/src/strings.ts), with Simplified Chinese in the same file. Config flow translations live in [`translations/`](../custom_components/sonoff_device_hub/translations). Blueprint names, card titles, model names and device names stay in their original language.
+The panel and config flow support English, German, Italian, French, Spanish, Brazilian Portuguese and Simplified Chinese. The panel follows the Home Assistant user language and falls back to English. Keep all labels and placeholders aligned in [`frontend/src/strings.ts`](../frontend/src/strings.ts). Config flow translations live in [`translations/`](../custom_components/sonoff_device_hub/translations). Blueprint names, card titles, model names and device names stay in their original language. Keep the instance-wide notification labels in `runtime/extension_notifications.py` aligned with the panel locales. Resolve the instance language only when rendering a changed digest.
 
 ### Build a local ZIP
 

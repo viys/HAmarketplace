@@ -24,11 +24,25 @@ _LOGGER = logging.getLogger(__name__)
 NOTIFICATION_ID = f"{DOMAIN}_extensions"
 NEW_TYPES = {"blueprint", "dashboard_card"}
 
+# Updates, new extensions, overflow text and panel link for the shared digest.
+_DIGEST_TEXT = {
+    "en": ("Updates", "New", "{count} more", "Open SONOFF Device Hub"),
+    "de": ("Updates", "Neu", "{count} weitere", "SONOFF Device Hub öffnen"),
+    "it": ("Aggiornamenti", "Novità", "{count} in più", "Apri SONOFF Device Hub"),
+    "fr": ("Mises à jour", "Nouveautés", "{count} de plus", "Ouvrir SONOFF Device Hub"),
+    "es": ("Actualizaciones", "Novedades", "{count} más", "Abrir SONOFF Device Hub"),
+    "pt-br": ("Atualizações", "Novidades", "Mais {count}", "Abrir o SONOFF Device Hub"),
+    "zh-hans": ("可更新", "新增", "另有 {count} 项", "前往 SONOFF Device Hub 查看"),
+}
 
-def _simplified_chinese(language: str) -> bool:
-    """Use Simplified Chinese notification text for HA Simplified Chinese tags."""
+
+def _digest_text(language: str) -> tuple[str, str, str, str]:
+    """Resolve the HA instance language using the panel's locale rules."""
     value = language.lower().replace("_", "-")
-    return value in {"zh-cn", "zh-sg", "zh-my"} or value.startswith("zh-hans")
+    # Bare zh and Traditional Chinese must not select Simplified Chinese.
+    if value in {"zh-cn", "zh-sg", "zh-my"} or value.startswith("zh-hans"):
+        return _DIGEST_TEXT["zh-hans"]
+    return _DIGEST_TEXT.get(value) or _DIGEST_TEXT.get(value.partition("-")[0], _DIGEST_TEXT["en"])
 
 
 DEVICE_DEBOUNCE = 10
@@ -238,9 +252,9 @@ class ExtensionNotifications:
             pn.async_dismiss(self.hass, NOTIFICATION_ID)
             self.message = None
         else:
-            zh = _simplified_chinese(self.hass.config.language)
+            updates, new, overflow, link = _digest_text(self.hass.config.language)
             lines = []
-            for group, label in (("update", "可更新" if zh else "Updates"), ("new", "新增" if zh else "New")):
+            for group, label in (("update", updates), ("new", new)):
                 # Multiple platforms and models can share one installed extension.
                 rows = {token[1:3]: visible[token] for token in sorted(visible) if token[0] == group}
                 if not rows:
@@ -250,9 +264,8 @@ class ExtensionNotifications:
                     text = re.sub(r"[^\w .()+/·-]", "", f"{model} · {title} {version}")
                     lines.append(f"- {text.strip()[:120]}")
                 if len(rows) > 3:
-                    lines.append(f"- 另有 {len(rows)-3} 项" if zh else f"- {len(rows)-3} more")
+                    lines.append(f"- {overflow.format(count=len(rows) - 3)}")
                 lines.append("")
-            link = "前往 SONOFF Device Hub 查看" if zh else "Open SONOFF Device Hub"
             lines.append(f"[{link}](/{PANEL_PATH})")
             message = "\n".join(lines)
             # Keep current binding tokens even when HA would display identical text.

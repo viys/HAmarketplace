@@ -89,7 +89,7 @@ Developer Local ZIP uses the same archive format as the bundled package.
 
 Hub compares installed Blueprint, Quirk, and Dashboard versions when it loads or refreshes the catalog, after it installs, updates, or removes one, each time its route is shown, and again when the device list is shown. Showing the route includes returning to it without a browser reload. That comparison reads the installed files against the catalog already in memory and does not fetch the catalog. A device page reads those files itself.
 
-The panel follows the current Home Assistant user language. English labels live in `frontend/src/strings.ts`, with Simplified Chinese in the same file. Config flow translations live in `custom_components/sonoff_device_hub/translations/`. Blueprint names, card titles, model names and device names stay in their original language.
+The panel and config flow support English, German, Italian, French, Spanish, Brazilian Portuguese and Simplified Chinese. The panel follows the Home Assistant user language and falls back to English. Keep all labels and placeholders aligned in `frontend/src/strings.ts`. Config flow translations live in `custom_components/sonoff_device_hub/translations/`. Blueprint names, card titles, model names and device names stay in their original language.
 
 The panel uses Node.js 24. After TypeScript changes, rebuild before browser tests or packaging.
 

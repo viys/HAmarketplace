@@ -234,7 +234,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("dashboard_card", {row["type"] for row in view.devices[0]["new_extensions"]})
 
     async def test_traditional_chinese_keeps_english_notification(self):
-        """Only Simplified Chinese instance languages switch the digest text."""
+        """Traditional Chinese and bare zh continue to fall back to English."""
         self.hass.config.language = "zh-Hant"
         await self.activate(self.initial)
         path = self.folder / "blueprints" / "automation" / HOST / "test_contact_link.yaml"
@@ -263,15 +263,54 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.events)
 
     async def test_bounded_sections(self):
-        """Show three entries and an overflow count per category."""
+        """Keep both sections bounded and deduplicated in every instance language."""
         # Distinct bindings for the same extension count once.
         rows = {(group, "blueprint", str(i), str(j)): ("TEST-PANEL", f"Title {i}", "")
                 for group in ("new", "update") for i in range(5) for j in range(2)}
-        self.hub._publish(rows)
-        message = self.events[-1][1]
-        self.assertEqual(message.count("Title"), 6)
-        self.assertEqual(message.count("2 more"), 2)
-        self.assertLess(message.index("Updates (5)"), message.index("New (5)"))
+        for locale, updates, new, more, link in (
+            ("en", "Updates", "New", "2 more", "Open SONOFF Device Hub"),
+            ("de-DE", "Updates", "Neu", "2 weitere", "SONOFF Device Hub öffnen"),
+            ("it", "Aggiornamenti", "Novità", "2 in più", "Apri SONOFF Device Hub"),
+            ("fr-CA", "Mises à jour", "Nouveautés", "2 de plus", "Ouvrir SONOFF Device Hub"),
+            ("es", "Actualizaciones", "Novedades", "2 más", "Abrir SONOFF Device Hub"),
+            ("pt_BR", "Atualizações", "Novidades", "Mais 2", "Abrir o SONOFF Device Hub"),
+            ("zh_CN", "可更新", "新增", "另有 2 项", "前往 SONOFF Device Hub 查看"),
+            ("pt-PT", "Updates", "New", "2 more", "Open SONOFF Device Hub"),
+        ):
+            with self.subTest(locale=locale):
+                self.hass.config.language = locale
+                self.hub._publish(rows)
+                message = self.events[-1][1]
+                self.assertEqual(message.count("Title"), 6)
+                self.assertEqual(message.count(f"- {more}\n"), 2)
+                self.assertLess(message.index(f"{updates} (5)"), message.index(f"{new} (5)"))
+                self.assertTrue(message.endswith(f"[{link}](/sonoff-device-hub)"))
+                self.hub._publish({})
+
+    async def test_language_change_preserves_delivery_state(self):
+        """Only a changed digest should use the new language, without replaying old items."""
+        self.hass.config.language = "fr"
+        await self.activate(self.initial)
+        await self.activate(self.full)
+        self.assertIn("Nouveautés (2)", self.events[-1][1])
+        history = deepcopy(self.hub.history)
+        # A language change alone must not republish or reset notification history.
+        self.hass.config.language = "pt-BR"
+        self.hub.schedule()
+        await self.hub.task
+        self.assertEqual(len(self.events), 1)
+        self.assertEqual(self.hub.history, history)
+        pn.async_dismiss(self.hass, NOTIFICATION_ID)
+        self.hub.schedule()
+        await self.hub.task
+        self.assertEqual(len(self.events), 2)
+        self.assertEqual(self.events[-1][0], pn.UpdateType.REMOVED)
+        # A newly available update uses the current language without replaying additions.
+        self.cards[0].update(state="installed", update_available=True)
+        await self.activate(self.full)
+        self.assertEqual(len(self.events), 3)
+        self.assertIn("Atualizações (1)", self.events[-1][1])
+        self.assertNotIn("Novidades", self.events[-1][1])
 
     async def test_removal_during_matching(self):
         """An inventory event invalidates an in-flight view before the debounce expires."""

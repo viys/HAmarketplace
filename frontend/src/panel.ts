@@ -1898,7 +1898,9 @@ class DeviceHubPanel extends LitElement {
   /** Format catalog dates in the current HA user language. */
   private date(value: string | null) {
     if (!value) return this.text.notAvailable;
-    return new Date(value).toLocaleString(this.hass?.language || this.hass?.locale?.language || "en");
+    // Intl requires hyphens even when the user's language tag uses underscores.
+    const locale = this.hass?.language || this.hass?.locale?.language || "en";
+    return new Date(value).toLocaleString(locale.replaceAll("_", "-"));
   }
 
   /**
@@ -2173,7 +2175,7 @@ class DeviceHubPanel extends LitElement {
             <span class="muted">${item.model ?? t.unknown} · ${item.integration === "mqtt" ? "Zigbee2MQTT" : "ZHA"}</span>
             <span class="muted device-counts">
               <span>${item.compatible_count} ${item.compatible_count === 1 ? t.extension : t.extensionCount}</span>
-              ${item.new_extensions?.length ? html`<span class="new-count">${item.new_extensions.length} ${t.newCount}</span>` : null}
+              ${item.new_extensions?.length ? html`<span class="new-count">${item.new_extensions.length} ${item.new_extensions.length === 1 ? t.newCountSingle : t.newCount}</span>` : null}
               ${item.update_available ? html`<span class="update">${t.updateAvailable}</span>` : null}
             </span>
           </span>

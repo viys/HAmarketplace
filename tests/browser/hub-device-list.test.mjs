@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { chromium } from "../../frontend/node_modules/playwright/index.mjs";
+import { labelsFor } from "../../frontend/src/strings.ts";
 
 const panelPath = fileURLToPath(
   new URL("../../custom_components/sonoff_device_hub/frontend/panel.js", import.meta.url),
@@ -995,19 +996,19 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await page.getByText("No results for this search.").waitFor();
     assert.equal(await cards.count(), 0);
     const summary = page.locator(".supported-tools .summary");
-    assert.equal(await summary.innerText(), "0 products");
+    assert.equal(await summary.innerText(), "0 models");
     await search.fill(" sensor ");
-    assert.equal(await summary.innerText(), "1 product");
+    assert.equal(await summary.innerText(), "1 model");
     await search.fill("alias");
     assert.equal(await cards.count(), 1);
     assert.equal(await cards.locator("b").innerText(), "TEST-ALIAS");
     assert.equal(await cards.locator(".variant-count").innerText(), "+1");
     await search.fill("sonoff");
     assert.equal(await cards.count(), 4);
-    assert.equal(await summary.innerText(), "4 products · 1 update available");
+    assert.equal(await summary.innerText(), "4 models · 1 update available");
     await search.fill("valve");
     assert.equal(await cards.count(), 1);
-    assert.equal(await summary.innerText(), "1 product · 1 update available");
+    assert.equal(await summary.innerText(), "1 model · 1 update available");
     await page.keyboard.press("Tab");
     assert.equal(await cards.evaluate((button) => button.matches(":focus-visible")), true);
     await page.keyboard.press("Enter");
@@ -1090,7 +1091,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
     await refresh();
     await retired.waitFor();
     assert.equal(await search.inputValue(), "sensor");
-    assert.equal(await summary.innerText(), "0 products");
+    assert.equal(await summary.innerText(), "0 models");
     await search.fill("xxx");
 
     // Two instances share a model and image. HA must receive the selected registry ID.
@@ -1519,7 +1520,7 @@ test("device-first home opens a managed device detail without top-level extensio
     await page.getByRole("button", { name: "All 1", pressed: true }).waitFor();
     await page.getByRole("button", { name: "Updates 1" }).waitFor();
     await page.getByRole("button", { name: "Supported Devices", exact: true }).click();
-    await page.getByText("1 product · 1 update available", { exact: true }).waitFor();
+    await page.getByText("1 model · 1 update available", { exact: true }).waitFor();
     await page.getByRole("button", { name: /TEST-PANEL.*Update available/ }).waitFor();
     await page.getByRole("button", { name: "Back to My Devices", exact: true }).click();
     await page.getByRole("button", { name: /TEST-PANEL/ }).click();
@@ -2039,12 +2040,29 @@ test("dashboard cards show plain-text descriptions and omit an empty line", asyn
   }
 });
 
+test("panel translations match config flow locales and preserve runtime tokens", () => {
+  // Compare each shipped language against the English interpolation contract.
+  const directory = new URL("../../custom_components/sonoff_device_hub/translations/", import.meta.url);
+  const english = labelsFor("en");
+  const token = /\{[^}]+\}|configuration\.yaml|custom_quirks_path|\bzha\b|lovelace\.resources|\/local\//g;
+  for (const file of readdirSync(directory).filter(name => name.endsWith(".json"))) {
+    const labels = labelsFor(file.slice(0, -5));
+    if (file !== "en.json") assert.notEqual(labels, english, file);
+    assert.deepEqual(Object.keys(labels).sort(), Object.keys(english).sort(), file);
+    for (const [key, value] of Object.entries(labels)) {
+      assert.ok(value.trim(), `${file} ${key}`);
+      assert.deepEqual(value.match(token)?.sort(), english[key].match(token)?.sort(), `${file} ${key}`);
+    }
+  }
+});
+
 test("panel labels follow the HA user language", async () => {
   const browser = await launchBrowser();
   try {
     const page = await browser.newPage();
     await page.setContent("<sonoff-device-hub></sonoff-device-hub>");
     await page.addScriptTag({ path: panelPath, type: "module" });
+    // Render both counts on the same panel while switching HA languages.
     const show = (language) => page.evaluate((uiLanguage) => {
       const connection = Object.assign(new EventTarget(), { connected: true });
       document.querySelector("sonoff-device-hub").hass = {
@@ -2057,14 +2075,35 @@ test("panel labels follow the HA user language", async () => {
             capabilities: ["status", "catalog", "discovery", "diagnostics"],
           };
           if (message.type === "sonoff_device_hub/get_catalog_status") return {
-            freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null,
+            freshness: "fresh", outcome: "updated", last_checked_at: "2026-01-01T00:00:00Z", generated_at: null, safe_error: null,
           };
-          return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+          const items = message.type.endsWith("/list_devices") ? [1, 2].map(count => ({
+            id: String(count), name: `Sensor ${count}`, model: "TEST-SENSOR", integration: "zha",
+            discovery_token: String(count).repeat(64),
+            state: "compatible", compatible_count: count, reasons: ["supported"],
+            new_extensions: Array.from({ length: count }, (_, i) => ({ type: "blueprint", id: `sample-${i}` })),
+          })) : [];
+          return { items, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
         },
       };
     }, language);
 
-    await show("zh-Hans");
+    await page.setViewportSize({ width: 320, height: 800 });
+    for (const [locale, heading, single, plural] of [
+      ["en", "My Devices", "new", "new"],
+      ["de-DE", "Meine Geräte", "neu", "neu"],
+      ["it", "I miei dispositivi", "novità", "novità"],
+      ["fr", "Mes appareils", "nouvelle", "nouvelles"],
+      ["es-ES", "Mis dispositivos", "nueva", "nuevas"],
+      ["pt_BR", "Meus dispositivos", "nova", "novas"],
+      ["zh-Hans", "我的设备", "项新增", "项新增"],
+    ]) {
+      await show(locale);
+      await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+      await page.locator(".new-count").nth(1).waitFor();
+      assert.deepEqual(await page.locator(".new-count").allInnerTexts(), [`1 ${single}`, `2 ${plural}`]);
+      assert.equal(await page.locator(".content").evaluate(el => el.scrollWidth > el.clientWidth), false, locale);
+    }
     await page.getByRole("heading", { name: "我的设备", exact: true }).waitFor();
     await page.getByRole("button", { name: "支持的设备", exact: true }).waitFor();
     await show("zh-CN");

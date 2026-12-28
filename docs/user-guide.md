@@ -2,26 +2,26 @@
 
 English · [简体中文](zh-CN/user-guide.zh-CN.md)
 
-Install the integration from the [README](../README.md), then open **Sonoff Device Hub** from the sidebar with a Home Assistant administrator account. The Hub follows the current user's Home Assistant language. The labels below are the English interface. Ordinary installs use the catalog shipped with the installed Hub version.
+Install the integration from the [README](../README.md), then open **Sonoff Device Hub** from the sidebar with a Home Assistant administrator account. The panel and setup flow follow your Home Assistant language and support English, German, Italian, French, Spanish, Brazilian Portuguese and Simplified Chinese. The labels below are the English interface. Ordinary installs use the catalog shipped with the installed Hub version.
 
 ## Find devices and extensions
 
 - **My Devices** shows SONOFF devices with at least one matching extension. Combine search with **All**, **Updates** or **New** and an integration filter. Counts refer to devices. A device can appear in both **Updates** and **New**. Only ZHA devices include Quirks in their details and counts. Select **View in Home Assistant** on a device to open its native settings.
-- **Supported** has its own search. The summary counts matching models and models with updates. **In home** counts local matches. Refreshing a model keeps its details open if the same model ID is still available. If it disappears, the Hub returns to the filtered grid.
+- **Supported Devices** has its own search. The summary counts matching models and models with updates. **In home** counts local matches. Refreshing a model keeps its details open if the same model ID is still available. If it disappears, the Hub returns to the filtered grid.
 
 Details group applicable extensions under **Recommended Automations**, **Device Enhancements** and **Dashboard Cards**. In **Preview mode**, installation and updates are disabled.
 
 **New** tracks newly available extensions by model and integration. The first catalog sets a baseline. A first switch to another source compares it with the previous catalog. Returning to a known source uses that source's history. Version changes alone do not create a **NEW** badge.
 
-On a device detail page, a badge counts as read when at least half of it is visible. The badge stays on that page until you leave. The list updates on return. Devices of the same model and integration share read status for that extension. Each administrator has separate read status, saved across Home Assistant restarts. Browsing **Supported** does not mark anything as read.
+On a device detail page, a badge counts as read when at least half of it is visible. The badge stays on that page until you leave. The list updates on return. Devices of the same model and integration share read status for that extension. Each administrator has separate read status, saved across Home Assistant restarts. Browsing **Supported Devices** does not mark anything as read.
 
-A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home** under **Supported**. If you expected other extensions, check the model, manufacturer, and integration in Home Assistant, then choose **Refresh catalog** in the Hub menu. Each extension may also require a specific entity or device capability.
+A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home** under **Supported Devices**. If you expected other extensions, check the model, manufacturer, and integration in Home Assistant, then choose **Refresh catalog** in the Hub menu. Each extension may also require a specific entity or device capability.
 
-**My Devices** and **Supported** show the same product images in their lists and detail pages. Hub reads pictures from the active catalog package. The panel keeps decoded pictures until the browser page reloads. Models sharing an image reuse the same file. The cube icon appears while a picture is loading or unavailable. You can still open the model and manage its extensions.
+**My Devices** and **Supported Devices** show the same product images in their lists and detail pages. Hub reads pictures from the active catalog package. The panel keeps decoded pictures until the browser page reloads. Models sharing an image reuse the same file. The cube icon appears while a picture is loading or unavailable. You can still open the model and manage its extensions.
 
 ## Extension notifications
 
-Hub loads the active catalog at startup and again when you refresh. While the bundled catalog is active, Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions. The notification follows the Home Assistant instance language. A Local ZIP does not publish these notifications.
+Hub loads the active catalog at startup and again when you refresh. While the bundled catalog is active, Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions. The shared notification uses the Home Assistant instance language, independently of each user's panel language. It supports the same seven languages as the panel and falls back to English. Changing the language alone does not resend the notification. The next new or updated notification uses the current instance language. A Local ZIP does not publish these notifications.
 
 Dismiss the notification to silence those additions and versions. Each administrator keeps their own **New** badges in the panel.
 
@@ -37,7 +37,7 @@ If Import says the static files cannot be read, restart Home Assistant after `ww
 
 ## Manage a ZHA Quirk
 
-1. Open a matched ZHA device, or open a model under **Supported** that has the Quirk.
+1. Open a matched ZHA device, or open a model under **Supported Devices** that has the Quirk.
 2. Under **Device Enhancements**, select **Install**, **Update**, or **Uninstall**, and confirm the prompt. A Quirk applies by matched model, so devices of the same model may share it.
 3. If the Hub says it wrote the custom Quirk path into `configuration.yaml`, restart Home Assistant, then return to the Hub and select **Install**. If it cannot write the configuration, check the existing `zha:` configuration and `custom_quirks_path`, add the path for the current Home Assistant configuration layout, and restart.
 4. Restart Home Assistant after an installation, update or removal changes the Quirk file. Refreshing the catalog keeps the reminder visible until you leave this detail view. Check the resulting entities in ZHA. Follow any backup or conflict prompt for an existing Quirk.

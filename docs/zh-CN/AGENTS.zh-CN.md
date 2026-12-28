@@ -89,7 +89,7 @@ Hub 发版是目录的发布通道。启动和随包目录刷新都读取该压�
 
 Hub 在载入或刷新目录时比较已安装蓝图、Quirk 和 Dashboard 的版本，安装、更新或移除之后再比较一次，每次显示 Hub 路由时再比较一次，回到设备列表时再比较一次。不刷新浏览器、只是地址回到 Hub，也算再次显示。这次比较读取已安装文件和内存中的目录，不重新下载目录。设备页面自己读取这些文件。
 
-面板跟随当前 Home Assistant 用户语言。英文标签在 `frontend/src/strings.ts`，简体中文也在同一文件。配置流翻译在 `custom_components/sonoff_device_hub/translations/`。蓝图名称、卡片标题、型号和设备名保持原文。
+面板和配置流程支持英语、德语、意大利语、法语、西班牙语、巴西葡萄牙语和简体中文。面板跟随当前 Home Assistant 用户语言，未匹配时使用英语。请在 `frontend/src/strings.ts` 中保持各语言的标签键和占位符一致。配置流翻译在 `custom_components/sonoff_device_hub/translations/`。蓝图名称、卡片标题、型号和设备名保持原文。
 
 面板使用 Node.js 24。修改 TypeScript 后，先重新构建，再跑浏览器测试或打包。
 

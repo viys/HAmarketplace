@@ -1,0 +1,13 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Sonoff Device Hub ist bereits konfiguriert."
+    },
+    "step": {
+      "user": {
+        "title": "Sonoff Device Hub",
+        "description": "Bei der Einrichtung wird der Erweiterungskatalog dieser Version von Sonoff Device Hub verwendet."
+      }
+    }
+  }
+}

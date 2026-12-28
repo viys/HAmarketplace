@@ -63,7 +63,12 @@ RUNTIME_FILES = (
     "quirks/quirk_lifecycle.py",
     "quirks/quirk_preflight.py",
     "quirks/quirk_source.py",
+    "translations/de.json",
     "translations/en.json",
+    "translations/es.json",
+    "translations/fr.json",
+    "translations/it.json",
+    "translations/pt-BR.json",
     "translations/zh-Hans.json",
     "bundled/extensions.zip",
 )

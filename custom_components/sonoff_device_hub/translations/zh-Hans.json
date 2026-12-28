@@ -6,7 +6,7 @@
     "step": {
       "user": {
         "title": "Sonoff Device Hub",
-        "description": "使用此 Hub 版本随包发布的目录设置 Device Hub。"
+        "description": "设置时将使用当前版本内置的扩展目录。"
       }
     }
   }
