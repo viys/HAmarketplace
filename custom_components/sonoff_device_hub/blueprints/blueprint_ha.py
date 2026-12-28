@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from posixpath import normpath
-import re
 from urllib.parse import unquote, urlsplit
 
 from homeassistant.components.automation import automations_with_blueprint
@@ -13,56 +12,30 @@ from homeassistant.components.automation.helpers import async_get_blueprints
 from homeassistant.components.blueprint import Blueprint, BlueprintInputs
 from homeassistant.components.blueprint.errors import BlueprintException, BlueprintInUse, FailedToLoad, FileAlreadyExists
 from homeassistant.components.blueprint.importer import ImportedBlueprint, fetch_blueprint_from_url
-from homeassistant.components.blueprint.models import Blueprint as BlueprintModel
-from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
 from homeassistant.config import async_hass_config_yaml, config_per_platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.util import yaml as yaml_util
 import probatio
-
-_GITHUB_BLOB = re.compile(
-    r"^https://github\.com/(?P<repo>[^/]+/[^/]+)/blob/(?P<ref>[^/]+)/(?P<path>.+)$"
-)
-_GITHUB_RAW = re.compile(
-    r"^https://raw\.githubusercontent\.com/(?P<repo>[^/]+/[^/]+)/(?P<ref>[^/]+)/(?P<path>.+)$"
-)
-_HA_WEBSITE = re.compile(r"[a-z0-9-]+\.home-assistant\.io")
 
 
 def native_blueprint_path(url: str, *, package: bool = False) -> str | None:
-    """Return the automation path Home Assistant assigns to one import URL.
+    """Return the automation path Home Assistant assigns to one packaged import URL.
 
-    A GitHub blob or raw address uses the repository owner in that address.
-    Any other HTTPS address uses the URL host.
-    The filename is the last segment of the address. Gist and community
-    topic addresses are named from a network response, so they have no path here.
+    Hub publishes Blueprint YAML at ``/local/sonoff_device_hub/blueprints/<id>.yaml``.
+    Home Assistant stores that file under the instance host folder.
     """
+    if not package:
+        return None
     parsed = urlsplit(url.strip())
     host = (parsed.hostname or "").lower()
-    local = parsed.path.startswith("/local/sonoff_device_hub/blueprints/")
     parts = [unquote(part) for part in parsed.path.split("/") if part]
-    # A loaded package is the only source that may install from the Hub's public folder.
-    if local and not package:
-        return None
     if (
-        (parsed.scheme != "https" and not (package and parsed.scheme == "http" and local)) or not host or not parts
+        parsed.scheme not in {"http", "https"} or not host or not parts
+        or not parsed.path.startswith("/local/sonoff_device_hub/blueprints/")
         or any(part in {".", ".."} for part in parts)
-        or host in {"gist.github.com", "community.home-assistant.io"}
     ):
         return None
-    filename = parts[-1]
-    if host == "github.com":
-        if len(parts) < 5 or parts[2] != "blob":
-            return None
-        return _yaml_path(parts[0], filename)
-    if host == "raw.githubusercontent.com":
-        if len(parts) < 4:
-            return None
-        return _yaml_path(parts[0], filename)
-    if _HA_WEBSITE.fullmatch(host) and filename.endswith(".yaml"):
-        return _yaml_path("homeassistant", filename)
-    return _yaml_path(host, filename)
+    return _yaml_path(host, parts[-1])
 
 
 def _yaml_path(folder: str, filename: str) -> str | None:
@@ -84,50 +57,12 @@ class BlueprintHA:
         """Keep a reference to the local HA instance only."""
         self.hass = hass
 
-    def _local_extensions_file(self, url: str) -> Path | None:
-        """Map a GitHub blueprint URL to a read-only local Extensions checkout when present."""
-        match = _GITHUB_BLOB.fullmatch(url) or _GITHUB_RAW.fullmatch(url)
-        if match is None:
-            return None
-        relative = match.group("path")
-        if ".." in relative.split("/"):
-            return None
-        root = Path(self.hass.config.config_dir) / "sonoff-device-hub-extensions"
-        candidate = root / relative
-        try:
-            if candidate.is_file() and candidate.resolve().is_relative_to(root.resolve()):
-                return candidate
-        except OSError:
-            return None
-        return None
-
-    def _load_local_blueprint(self, path: Path, url: str) -> ImportedBlueprint:
-        """Build an ImportedBlueprint from a local Extensions YAML file."""
-        raw_yaml = path.read_text(encoding="utf-8")
-        data = yaml_util.parse_yaml(raw_yaml)
-        if not isinstance(data, dict):
-            raise BlueprintHAError("verification_failed")
-        blueprint = BlueprintModel(data, schema=BLUEPRINT_SCHEMA)
-        # Match github importer: owner/stem from path …/automation/<owner>/<file>.yaml
-        parts = path.parts
-        owner = parts[-2] if len(parts) >= 2 else "local"
-        suggested = f"{owner}/{path.stem}"
-        return ImportedBlueprint(suggested, raw_yaml, blueprint)
-
-    async def async_fetch(self, url: str, *, require_remote: bool = False) -> ImportedBlueprint:
+    async def async_fetch(self, url: str) -> ImportedBlueprint:
         """Fetch and validate a blueprint URL the same way Settings → Import does."""
         try:
             imported = await fetch_blueprint_from_url(self.hass, url)
         except HomeAssistantError as error:
-            local = None if require_remote else self._local_extensions_file(url)
-            if local is None:
-                raise BlueprintHAError("artifact_unavailable") from error
-            try:
-                imported = await self.hass.async_add_executor_job(
-                    self._load_local_blueprint, local, url,
-                )
-            except (OSError, HomeAssistantError, ValueError, TypeError) as local_error:
-                raise BlueprintHAError("artifact_unavailable") from local_error
+            raise BlueprintHAError("artifact_unavailable") from error
         if imported is None:
             raise BlueprintHAError("unsafe_artifact_source")
         domain = imported.blueprint.metadata.get("domain")
@@ -148,7 +83,7 @@ class BlueprintHA:
 
     async def async_import(self, url: str, *, allow_override: bool = True, expected_path: str | None = None) -> dict:
         """Import like Settings: fetch URL, then save as ``<suggested>.yaml``."""
-        imported = await self.async_fetch(url, require_remote=True) if expected_path else await self.async_fetch(url)
+        imported = await self.async_fetch(url)
         # Match ``blueprint/save``: always persist with a ``.yaml`` suffix.
         path = imported.suggested_filename
         if not path.endswith(".yaml"):

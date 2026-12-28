@@ -285,27 +285,10 @@ class TestCatalogSources(CatalogTestCase):
             with self.assertRaisesRegex(ValueError, "missing target identities"):
                 resolve_quirk("sonoff.test", {**self.quirk, "branch": "feature"}, self.models)
 
-    def test_release_lookup_keeps_last_valid_asset(self):
-        """Stable release advances, while transient and missing assets keep a valid baseline."""
-        card = {"repository": "owner/card", "asset": "test.js"}
-        url = "https://github.com/owner/card/releases/download/v1.2.0/test.js"
-        latest = {"id": 42, "tag_name": "v1.2.0", "draft": False, "prerelease": False,
-                  "assets": [{"name": "test.js", "browser_download_url": url, "size": 128}]}
-        with patch("catalog_sources.github_api", return_value=latest):
-            released = resolve_card("test", card, {}, Path())
-        self.assertEqual(released["version"], "1.2.0")
-        with patch("catalog_sources.github_api", return_value={**latest, "assets": []}):
-            self.assertEqual(resolve_card("test", card, released, Path()), released)
-        with patch("catalog_sources.github_api", side_effect=OSError("rate limited")):
-            self.assertEqual(resolve_card("test", card, released, Path()), released)
-            self.assertIsNone(resolve_card("test", card, {}, Path())["release"])
-            self.assertIsNone(resolve_card("test", {**card, "asset": "other.js"}, released, Path())["release"])
-            # A v3 baseline stores only the resolved URL, not the Release object.
-            retained = resolve_card("test", card, {"download_url": url, "version": "1.2.0"}, Path())
-        self.assert_diagnostic("WARNING: test: latest release not refreshed (missing or invalid asset test.js)")
-        self.assert_diagnostic("WARNING: test: latest release not refreshed (rate limited)")
-        self.assertEqual(retained["release"]["url"], url)
-        self.assertEqual(retained["version"], "1.2.0")
+    def test_third_party_card_source_is_rejected(self):
+        """Packaging accepts official SONOFF modules and rejects GitHub Release cards."""
+        with self.assertRaisesRegex(ValueError, "invalid third-party card source"):
+            resolve_card("test", {"repository": "owner/card", "asset": "test.js"}, {}, Path())
 
     def test_local_card_version_comes_from_the_header(self):
         """A first-party card takes its SemVer from the JavaScript header."""

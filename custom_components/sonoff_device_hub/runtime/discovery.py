@@ -8,7 +8,6 @@ import json
 from homeassistant.helpers import device_registry as dr
 from homeassistant.core import HomeAssistant
 
-from .const import DEFAULT_EXTENSIONS_REPO_NAME
 from ..quirks.quirk_source import QuirkSourceError, quirk_extension_id
 from ..catalog.registry_schema import (
     blueprint_id, card_id_from_ref, catalog_blueprint_version, catalog_card_version,
@@ -182,7 +181,6 @@ def build_view(
     version: str,
     updates: set[tuple[str, str]] | None = None,
     *,
-    repository_name: str | None = None,
     unique_matches: bool = False,
 ) -> DiscoveryView:
     """Build bounded DTOs and apply updates to compatible extension bindings."""
@@ -210,8 +208,6 @@ def build_view(
                     ))
     models = {key: item["model"] for key, item in catalog_devices.items()}
     update_ids = updates or set()
-    # Display name only; downloads use ExtensionsSource (const / config options).
-    repo_name = repository_name or DEFAULT_EXTENSIONS_REPO_NAME
 
     extensions = []
     details = {}
@@ -232,7 +228,7 @@ def build_view(
             "models": model_labels,
             "publisher": "SONOFF",
             "test_only": False,
-            "repository": repo_name,
+            "repository": "",
             "source_path": relative,
         }
         extensions.append(summary)
@@ -437,8 +433,8 @@ def catalog_device_detail(catalog: dict | None, catalog_device_id: str) -> dict 
             "title": card.get("title", card["id"]),
             "description": card.get("description") or "",
             "integrations": list(card.get("integrations") or ()),
-            "repository": card.get("repository"),
-            "source": "github_release" if "repository" in card else "extensions",
+            "repository": "",
+            "source": "extensions",
         })
     return {
         "id": catalog_device_id,

@@ -1274,7 +1274,7 @@ test("Supported groups extensions in English and adapts to the space left by the
       };
       const card = {
         id: "schedule", title: "Weekly schedule", integrations: ["mqtt"], element: "schedule",
-        author: "Author", repository: "author/" + "a".repeat(90), source: "github_release", state: "available",
+        author: "Author", repository: "", source: "extensions", state: "available",
         installed_tag: null, candidate_tag: "v1.0.0", candidate_digest: null, available_version: "1.0.0",
         previous_url: null, resource_url: null, owned: false, withdrawn: false,
       };
@@ -1737,7 +1737,7 @@ test("Dashboard card lifecycle stays on the device and handles external, failed 
             case "sonoff_device_hub/list_dashboard_cards": return {
               items: [{
                 id: "fixture-card", title: "Fixture schedule", element: "fixture-card",
-                author: "Fixture author", repository: "fixture/cards", source: "github_release", state: state.card,
+                author: "Fixture author", repository: "", source: "extensions", state: state.card,
                 installed_version: "1.0.0", available_version: "1.0.0",
                 candidate_tag: state.card === "available" ? "v1" : null,
                 candidate_digest: state.card === "available" ? "a".repeat(64) : null,
@@ -1762,9 +1762,7 @@ test("Dashboard card lifecycle stays on the device and handles external, failed 
     });
     await page.getByRole("button", { name: /Bedroom valve/ }).click();
     await page.getByText("This card is already managed outside Hub.").waitFor();
-    const repository = page.getByRole("link", { name: "fixture/cards" });
-    assert.equal(await repository.getAttribute("href"), "https://github.com/fixture/cards");
-    assert.equal(await page.getByText("v1.0.0", { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("link", { name: /fixture\/cards|github.com/ }).count(), 0);
     assert.equal(await page.getByText("1.0.0", { exact: true }).count(), 1);
     assert.equal(await page.getByRole("button", { name: "Install", exact: true }).count(), 0);
     await page.getByRole("button", { name: "Back to My Devices" }).click();

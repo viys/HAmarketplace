@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from homeassistant.helpers.storage import Store
 
-from .const import DEFAULT_EXTENSIONS_REPOSITORY, DOMAIN
+from .const import DOMAIN
 from .discovery import DiscoveryView
 from ..catalog.registry import Registry
 
@@ -91,7 +91,7 @@ class ExtensionDiscovery:
                 if self._state is None:
                     self._state = await self._load()
                 available, unavailable = await registry.hass.async_add_executor_job(
-                    _bindings, current.data, registry.source.repository.casefold() == DEFAULT_EXTENSIONS_REPOSITORY.casefold(),
+                    _bindings, current.data, True,
                 )
                 if current is not registry.catalog or not (available or unavailable):
                     return

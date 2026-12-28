@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from homeassistant.components.lovelace.const import LOVELACE_DATA
 from homeassistant.components.lovelace.resources import ResourceStorageCollection, ResourceYAMLCollection
@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.sonoff_device_hub.cards.card_asset import (
-    CardError, asset_url, fetch_release, owned_file, resolve_candidate, write_asset,
+    CardError, asset_url, owned_file, resolve_candidate, write_asset,
 )
 from custom_components.sonoff_device_hub.cards.dashboard_cards import DashboardCards
 
@@ -25,7 +25,7 @@ FIRST = {"tag": "v1", "sha256": sha256(RAW).hexdigest(), "asset": "test-card.js"
 SECOND = {**FIRST, "tag": "v2", "sha256": sha256(NEXT).hexdigest(), "sequence": 2}
 CARD = {
     "id": "test-card", "element": "test-card", "title": "Test card", "author": "Test",
-    "repository": "owner/test-card", "source": "github_release", "asset": "test-card.js",
+    "source": "extensions", "asset": "test-card.js",
     "blocked_tags": [], "blocked_sha256": [],
 }
 
@@ -63,13 +63,12 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.sonoff_device_hub.catalog.local_package import Package
         # Exercise the real resolver with a disabled HTTP client.
         self.resolve_live.side_effect = resolve_candidate
-        for group, raw in (("sonoff", RAW), ("upstream", NEXT)):
-            key = f"dashboard/{group}/test-card.js"
+        for raw in (RAW, NEXT):
+            key = "dashboard/sonoff/test-card.js"
             digest = sha256(raw).hexdigest()
             package = Package(digest, b"", {}, {key: raw}, {key: digest})
             card = {**CARD, "package": package, "download_url": key, "version": "1.0.0"}
-            with patch("custom_components.sonoff_device_hub.cards.card_asset.ClientSession", side_effect=AssertionError):
-                await self.cards.async_change(CARD["id"], AsyncMock(return_value=card), selection=card_selection(card))
+            await self.cards.async_change(CARD["id"], AsyncMock(return_value=card), selection=card_selection(card))
             row, = self.collection.async_items()
             self.assertIn(digest, row["url"])
             self.assertEqual(owned_file(self.cards.root, row["url"]).read_bytes(), raw)
@@ -114,46 +113,35 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
         row, = recovered_collection.async_items()
         self.assertEqual(row["url"], asset_url(CARD["id"], FIRST))
 
-    async def test_release_url_fills_missing_repository(self):
-        """A third-party catalog entry names its repository from the Release URL."""
+    async def test_official_card_keeps_optional_description(self):
+        """Official cards expose an empty repository and an optional description."""
         card = {
             "id": "test-valve-card", "title": "TEST-VALVE Weekly Schedule",
-            "element": "test-valve-card", "source": "github_release", "version": "1.0.0",
-            "download_url": (
-                "https://github.com/example/test-valve-card/releases/download/"
-                "v1.0.0/test-valve-card.js"
-            ),
+            "element": "test-valve-card", "source": "extensions", "version": "1.0.0",
+            "download_url": "dashboard/sonoff/test-valve-card.js",
         }
-        status, = await self.cards.async_list([card])
-        self.assertEqual(status["repository"], "example/test-valve-card")
-        hosted = {**card, "download_url": "https://example.com/dashboard/sonoff/card.js", "source": "extensions"}
-        first_party, = await self.cards.async_list([hosted])
+        first_party, = await self.cards.async_list([card])
         self.assertEqual(first_party["repository"], "")
+        self.assertEqual(first_party["source"], "extensions")
         self.assertEqual(first_party["description"], "")
-        described, = await self.cards.async_list([{**hosted, "description": "Show <b>plain</b> text."}])
+        described, = await self.cards.async_list([{**card, "description": "Show <b>plain</b> text."}])
         self.assertEqual(described["description"], "Show <b>plain</b> text.")
 
     async def test_catalog_release_update_uses_confirmed_entry(self):
-        """Version and selection come from one snapshot; unavailable metadata keeps the install."""
-        def release(version: str, release_id: int) -> dict:
-            """Construct the generated metadata for this card's chosen tag."""
-            tag = f"v{version}"
-            return {**CARD, "version": version, "release": {
-                "id": release_id, "tag": tag,
-                "url": f"https://github.com/{CARD['repository']}/releases/download/{tag}/{CARD['asset']}",
-            }}
-
-        first, next_release = release("1.0.0", 1), release("1.1.0", 2)
+        """Version and selection come from one snapshot; a failed read keeps the install."""
+        path = "dashboard/sonoff/test-card.js"
+        first = {**CARD, "download_url": path, "version": "1.0.0"}
+        next_release = {**CARD, "download_url": path, "version": "1.1.0"}
         display, = await self.cards.async_list([first])
-        self.resolve_live.return_value = _candidate(RAW, "v1.0.0")
+        self.resolve_live.return_value = _candidate(RAW, "1.0.0")
         await self.cards.async_change(CARD["id"], AsyncMock(return_value=first), selection=display["candidate_key"])
         display, = await self.cards.async_list([next_release])
         self.assertTrue(display["update_available"])
-        self.assertEqual(display["candidate_tag"], "v1.1.0")
+        self.assertEqual(display["candidate_tag"], "1.1.0")
         self.resolve_live.reset_mock()
         with self.assertRaisesRegex(CardError, "card_selection_changed"):
             await self.cards.async_change(
-                CARD["id"], AsyncMock(return_value=release("1.2.0", 3)), selection=display["candidate_key"],
+                CARD["id"], AsyncMock(return_value={**CARD, "download_url": path, "version": "1.2.0"}), selection=display["candidate_key"],
             )
         self.resolve_live.assert_not_awaited()
         self.resolve_live.side_effect = CardError("card_download_failed")
@@ -232,7 +220,7 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
         item, = await self.cards.async_list([CARD])
         self.assertEqual(item["state"], "installed")
         self.assertTrue(item["owned"])
-        self.assertEqual(item["source"], "github_release")
+        self.assertEqual(item["source"], "extensions")
         self.assertIn(CARD["id"], self.cards.items)
         await self.cards.async_change(CARD["id"], AsyncMock(return_value=None), remove=True)
         self.assertEqual(self.collection.async_items(), [])
@@ -271,84 +259,27 @@ class DashboardInstallationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DashboardSourceTests(unittest.IsolatedAsyncioTestCase):
-    """Test tip download routes without contacting repositories."""
+    """Read packaged SONOFF modules without contacting a remote host."""
 
-    async def test_v3_module_uses_the_announced_url(self):
-        """Fetch the flat asset path. The catalog version is not read from the file."""
-        url = "https://raw.githubusercontent.com/fork/extensions/dev/dashboard/sonoff/test-card.js"
-        raw = b"export {};"
+    async def test_packaged_module_uses_private_bytes(self):
+        """Install bytes come from the loaded package, not a download URL."""
+        from custom_components.sonoff_device_hub.catalog.local_package import Package
 
-        async def chunks(_limit):
-            """Stream the example module in one chunk."""
-            yield raw
+        key = "dashboard/sonoff/test-card.js"
+        digest = sha256(RAW).hexdigest()
+        package = Package(digest, b"", {}, {key: RAW}, {key: digest})
+        card = {**CARD, "package": package, "download_url": key, "version": "1.0.0"}
+        candidate = await resolve_candidate(card)
+        self.assertEqual(candidate["raw"], RAW)
+        self.assertEqual(candidate["sha256"], digest)
+        self.assertEqual(candidate["tag"], "1.0.0")
 
-        response = SimpleNamespace(status=200, content_length=len(raw), headers={},
-                                   content=SimpleNamespace(iter_chunked=chunks))
-        with patch("custom_components.sonoff_device_hub.cards.card_asset.ClientSession") as constructor:
-            session = constructor.return_value.__aenter__.return_value
-            session.get = MagicMock()
-            session.get.return_value.__aenter__.return_value = response
-            card = {"id": "test-card", "source": "extensions", "version": "1.0.0", "download_url": url}
-            self.assertEqual((await resolve_candidate(card))["raw"], raw)
-            session.get.assert_called_once_with(url, allow_redirects=False)
-            mirrored = "https://raw.githubusercontent.com/fork/extensions/master/dashboard/sonoff/test-card.js"
-            self.assertEqual((await resolve_candidate({**card, "download_url": mirrored, "version": "2.0.0"}))["raw"], raw)
-
-    async def test_download_routes_and_digest(self):
-        """Read from latest Release and the Extensions tip asset path."""
-        async def chunks(_limit):
-            yield RAW
-
-        response = SimpleNamespace(status=200, content_length=len(RAW), headers={},
-                                   content=SimpleNamespace(iter_chunked=chunks))
-        with patch("custom_components.sonoff_device_hub.cards.card_asset.ClientSession") as constructor:
-            session = constructor.return_value.__aenter__.return_value
-            session.get = MagicMock()
-            session.get.return_value.__aenter__.return_value = response
-
-            local_url = "https://example.com/test-card.js"
-            local = {
-                "id": "test-card", "source": "extensions", "version": None,
-                "download_url": local_url, "asset": "test-card.js",
-            }
-            candidate = await resolve_candidate(local)
-            self.assertEqual(candidate["sha256"], FIRST["sha256"])
-            session.get.assert_called_with(local_url, allow_redirects=False)
-
-            hop = SimpleNamespace(
-                status=302, content_length=0, headers={
-                    "Location": "https://github.com/owner/test-card/releases/download/v1.0.0/test-card.js",
-                },
-                content=SimpleNamespace(iter_chunked=chunks),
-            )
-            cdn = SimpleNamespace(
-                status=302, content_length=0, headers={
-                    "Location": "https://release-assets.githubusercontent.com/download/v1.0.0/test-card.js",
-                },
-                content=SimpleNamespace(iter_chunked=chunks),
-            )
-            body = SimpleNamespace(status=200, content_length=len(RAW), headers={},
-                                   content=SimpleNamespace(iter_chunked=chunks))
-            upstream = {**CARD}
-            # latest → github tag URL → CDN → asset body
-            session.get.return_value.__aenter__.side_effect = [hop, cdn, body]
-            candidate = await resolve_candidate(upstream)
-            self.assertEqual(candidate["tag"], "v1.0.0")
-            self.assertEqual(candidate["sha256"], FIRST["sha256"])
-
-            session.get.return_value.__aenter__.side_effect = None
-            session.get.return_value.__aenter__.return_value = body
-            self.assertEqual(await fetch_release(local, FIRST), RAW)
-            with self.assertRaisesRegex(CardError, "card_digest_mismatch"):
-                await fetch_release(local, SECOND)
-            session.get.return_value.__aenter__.side_effect = [
-                SimpleNamespace(
-                    status=302, headers={"Location": "https://example.com/test-card.js"},
-                    content=SimpleNamespace(iter_chunked=chunks),
-                ),
-            ]
-            with self.assertRaisesRegex(CardError, "card_source_invalid"):
-                await fetch_release(CARD, FIRST)
-            session.get.side_effect = TimeoutError
-            with self.assertRaisesRegex(CardError, "card_download_failed"):
-                await resolve_candidate(local)
+    async def test_remote_or_missing_package_is_rejected(self):
+        """Reject GitHub Release cards and catalog entries without a loaded package."""
+        with self.assertRaisesRegex(CardError, "card_source_invalid"):
+            await resolve_candidate({
+                **CARD,
+                "download_url": "https://github.com/owner/test-card/releases/download/v1.0.0/test-card.js",
+            })
+        with self.assertRaisesRegex(CardError, "card_source_invalid"):
+            await resolve_candidate({k: v for k, v in CARD.items() if k != "download_url"})

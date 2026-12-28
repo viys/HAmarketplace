@@ -1411,14 +1411,6 @@ class DeviceHubPanel extends LitElement {
     return installed ?? available ?? null;
   }
 
-  /** Hide a GitHub tag that only repeats the SemVer already shown. */
-  private releaseTag(tag: string | null, version: string | null) {
-    if (!tag) return null;
-    if (!version) return tag;
-    const bare = tag.startsWith("v") ? tag.slice(1) : tag;
-    return version.split(/ (?:->|→) /).some((part) => part === tag || part === bare) ? null : tag;
-  }
-
   /** Open a managed device and load only its applicable blueprints and quirk. */
   private async openDevice(device: Device, keepRestart = false) {
     if (!this.hass) return;
@@ -1646,7 +1638,7 @@ class DeviceHubPanel extends LitElement {
     if (!this.hass || this.refreshing || this.cardBusy) return;
     const deviceId = this.page === "detail" ? this.device?.id : undefined;
     const catalogDeviceId = this.page === "catalog" ? this.catalogDevice?.id : undefined;
-    // Confirm the displayed release, including third-party updates from the catalog.
+    // Confirm the packaged module version displayed for this card.
     const canInstall = !remove && (card.state === "available" || this.canUpdateCard(card))
       && card.installable !== false && !this.catalog?.local_preview;
     if (!remove && !canInstall) return;
@@ -1693,8 +1685,6 @@ class DeviceHubPanel extends LitElement {
         const version = this.formatVersions(
           card.installed_version, card.available_version, !!card.update_available,
         );
-        const tag = card.source === "github_release"
-          ? this.releaseTag(card.installed_tag ?? card.candidate_tag, version) : null;
         return html`<article class="card">
         ${detail ? html`
           <svg class="detail-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -1712,11 +1702,6 @@ class DeviceHubPanel extends LitElement {
               <span class="muted">${integrations.map((item) => item === "mqtt" ? "Zigbee2MQTT" : "ZHA").join(" · ")}</span>
             ` : null}
             ${version ? html`<span class="muted">${version}</span>` : null}
-            ${tag ? html`<span class="muted">${tag}</span>` : null}
-            ${card.source === "github_release" && card.repository ? html`
-              <a class="upstream" href=${`https://github.com/${card.repository}`}
-                target="_blank" rel="noopener noreferrer">${card.repository}</a>
-            ` : null}
           </div>
           ${card.state === "external" ? html`<p>${t.cardExternal}</p>` : null}
           ${card.state === "conflict" ? html`<p>${t.cardConflict}</p>` : null}

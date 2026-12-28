@@ -1,1 +1,1 @@
-"""Catalog contract, registry, and public URL checks."""
+"""Catalog contract, registry, and packaged catalog loading."""

@@ -15,6 +15,7 @@ from custom_components.sonoff_device_hub.runtime.discovery import (
 from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
 from custom_components.sonoff_device_hub.runtime.runtime import Runtime
 from support.catalog_sample import sample_catalog_bytes
+from support.local_import import HOST, bind_local_blueprints
 
 
 class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
@@ -132,9 +133,10 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         ], 0)
         folder = Path(self.enterContext(TemporaryDirectory()))
         runtime = Runtime(HomeAssistant(str(folder)), "0.3.2")
-        runtime.registry.catalog = SimpleNamespace(data=self.data, digest="0" * 64)
+        runtime.registry.package = object()
+        runtime.registry.catalog = SimpleNamespace(data=bind_local_blueprints(self.data), digest="0" * 64)
         # Read a Settings-imported Blueprint without a Hub installation record.
-        blueprint = folder / "blueprints" / "automation" / runtime.source.blueprint_owner / "test_source_link.yaml"
+        blueprint = folder / "blueprints" / "automation" / HOST / "test_source_link.yaml"
         blueprint.parent.mkdir(parents=True)
         blueprint.write_text(
             "blueprint:\n  name: Sensor\n  description: |\n    version: 0.9.0\n",

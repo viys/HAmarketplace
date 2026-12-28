@@ -2,7 +2,6 @@
 
 import argparse
 from hashlib import sha256
-import importlib.util
 import json
 from pathlib import Path
 import re
@@ -13,16 +12,6 @@ ROOT = Path(__file__).resolve().parents[2]
 DOMAIN = "sonoff_device_hub"
 COMPONENT = ROOT / "custom_components" / DOMAIN
 
-
-def _load_hosting_const():
-    """Load runtime/const.py without importing Home Assistant packages."""
-    path = COMPONENT / "runtime" / "const.py"
-    spec = importlib.util.spec_from_file_location(f"{DOMAIN}_hosting_const", path)
-    if spec is None or spec.loader is None:
-        raise ValueError(f"unable to load hosting constants from {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 RUNTIME_FILES = (
     "__init__.py",
     "blueprints/__init__.py",
@@ -39,7 +28,6 @@ RUNTIME_FILES = (
     "catalog/catalog_contract.py",
     "catalog/card_header.py",
     "catalog/device_images.py",
-    "catalog/extensions_source.py",
     "catalog/local_package.py",
     "catalog/public_urls.py",
     "catalog/registry.py",
@@ -113,11 +101,10 @@ def build_package(version: str, output: Path) -> None:
         raise ValueError("manifest and repository metadata do not identify the same integration")
     if manifest.get("version") != version:
         raise ValueError("source manifest version must match the proposed tag")
-    hosting = _load_hosting_const()
-    if manifest.get("documentation") != hosting.DEFAULT_HUB_URL:
-        raise ValueError("manifest documentation must match DEFAULT_HUB_URL in runtime/const.py")
-    if manifest.get("issue_tracker") != hosting.DEFAULT_HUB_ISSUES_URL:
-        raise ValueError("manifest issue_tracker must match DEFAULT_HUB_ISSUES_URL in runtime/const.py")
+    for field in ("documentation", "issue_tracker"):
+        value = manifest.get(field)
+        if not isinstance(value, str) or not value.startswith("https://"):
+            raise ValueError(f"manifest {field} must be an HTTPS URL")
     files["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
     if not all(files.values()):
         raise ValueError("runtime files and licenses must be non-empty")

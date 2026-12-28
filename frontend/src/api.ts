@@ -32,7 +32,7 @@ export interface DashboardCard {
   element: string;
   author: string;
   repository: string;
-  source: "extensions" | "github_release";
+  source: "extensions";
   state: "available" | "installed" | "external" | "yaml_pending" | "conflict";
   installed_version?: string | null;
   available_version?: string | null;
@@ -125,7 +125,7 @@ export interface CatalogDeviceDetail {
     description?: string;
     integrations: Array<"zha" | "mqtt">;
     repository: string | null | undefined;
-    source: "extensions" | "github_release";
+    source: "extensions";
   }>;
 }
 export interface Blueprint {
@@ -183,7 +183,7 @@ export function isDashboardCards(value: unknown): value is { items: DashboardCar
     /^climate\.[a-z0-9_]+$/.test(value.entity))) && Array.isArray(value.items) && value.items.every((item) =>
     record(item) && ["id", "title", "element", "author", "repository"].every((key) => typeof item[key] === "string") &&
     (item.description === undefined || typeof item.description === "string") &&
-    (item.source === "extensions" || item.source === "github_release") &&
+    item.source === "extensions" &&
     ["available", "installed", "external", "yaml_pending", "conflict"].includes(String(item.state)) &&
 
     ["candidate_tag", "installed_tag"].every((key) => item[key] === null || typeof item[key] === "string") &&
@@ -310,7 +310,7 @@ export function isCatalogDeviceDetail(value: unknown): value is CatalogDeviceDet
       (item.description === undefined || typeof item.description === "string") &&
       Array.isArray(item.integrations) &&
       item.integrations.every((integration) => integration === "zha" || integration === "mqtt") &&
-      (item.source === "extensions" || item.source === "github_release"));
+      item.source === "extensions");
 }
 
 /** Validate blueprint summaries, including the source shown as inert text. */

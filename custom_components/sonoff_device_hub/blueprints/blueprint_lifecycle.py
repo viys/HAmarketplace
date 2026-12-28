@@ -69,7 +69,7 @@ class BlueprintLifecycle:
             await self.journal.async_load()
             self._journal_ready = True
 
-    def _native_path(self, extension_id: str) -> str:
+    def _native_path(self, extension_id: str) -> str | None:
         """Resolve one catalog Blueprint to the file Home Assistant stored for its import URL."""
         entry = ((self._catalog_data() or {}).get("blueprints") or {}).get(extension_id) or {}
         url = entry.get("import_url") if isinstance(entry, dict) else None
@@ -77,18 +77,30 @@ class BlueprintLifecycle:
         packaged = getattr(self.registry, "package", None) is not None
         if isinstance(url, str) and (path := native_blueprint_path(url, package=packaged)):
             return path
-        return f"{self.registry.source.blueprint_owner}/{extension_id}.yaml"
+        # Catalog refresh can fail after an import. Recover the host folder from the journal.
+        try:
+            installed = self.journal.state.get("installed", {})
+        except JournalError:
+            return None
+        for key in installed:
+            if Path(key).stem == extension_id and "/" in key:
+                return key if key.endswith(".yaml") else f"{key}.yaml"
+        return None
 
     def _automation_files(self, extension_id: str) -> list[Path]:
         """Return the YAML candidates for one catalog Blueprint, without scanning the tree."""
+        path = self._native_path(extension_id)
+        if not path:
+            return []
         base = (
-            Path(self.hass.config.config_dir) / "blueprints" / "automation" / self._native_path(extension_id)
+            Path(self.hass.config.config_dir) / "blueprints" / "automation" / path
         ).with_suffix("")
         return [base.with_suffix(".yaml"), base.with_suffix(".yml"), base]
 
     def _journal_id(self, extension_id: str, path: str) -> str:
-        """Keep official journal keys compatible and isolate fork installations by path."""
-        return extension_id if path.split("/", 1)[0] == self.registry.source.blueprint_owner else path
+        """Keep each packaged Blueprint installation keyed by its native host path."""
+        del extension_id
+        return path
 
     def _import_url(self, extension_id: str) -> str:
         url = ((self._catalog_data() or {}).get("blueprints", {}).get(extension_id) or {}).get("import_url")
@@ -141,7 +153,8 @@ class BlueprintLifecycle:
         del owner
         await self._ensure_journal()
         state = self.journal.state
-        journal_id = self._journal_id(extension_id, self._native_path(extension_id))
+        path = self._native_path(extension_id)
+        journal_id = self._journal_id(extension_id, path) if path else extension_id
         record = state["installed"].get(journal_id)
         # Filesystem SemVer reads must leave the event loop (HA blocks sync open).
         present, installed = await self.hass.async_add_executor_job(
@@ -153,7 +166,7 @@ class BlueprintLifecycle:
             source_url = self._import_url(extension_id)
         except LifecycleError:
             source_url = None
-        path = self._native_path(extension_id) if imported else None
+        path = path if imported else None
         pending = state["pending"]
         return {
             "imported": imported,
@@ -185,7 +198,8 @@ class BlueprintLifecycle:
             identifiers.add(pending["extension_id"])
         items = []
         for extension_id in sorted({Path(key).stem for key in identifiers}):
-            record = state["installed"].get(self._journal_id(extension_id, self._native_path(extension_id)))
+            native = self._native_path(extension_id)
+            record = state["installed"].get(self._journal_id(extension_id, native) if native else extension_id)
             _, installed = await self.hass.async_add_executor_job(
                 self._status_versions, extension_id, record,
             )
@@ -215,6 +229,8 @@ class BlueprintLifecycle:
             if state["pending"] is not None:
                 raise LifecycleError("recovery_required")
             path = self._native_path(extension_id)
+            if not path:
+                raise LifecycleError("not_found")
             journal_id = self._journal_id(extension_id, path)
             previous = state["installed"].get(journal_id)
             installed = self._installed_version(extension_id, previous)

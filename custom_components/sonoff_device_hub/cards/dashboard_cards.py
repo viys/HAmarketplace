@@ -22,40 +22,22 @@ from ..catalog.registry_schema import is_semver, semver_update_available
 
 _ROUTE_READY = f"{DOMAIN}.card_route"
 _DIGEST = re.compile(r"^[a-f0-9]{64}$")
-_RELEASE_REPOSITORY = re.compile(
-    r"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/"
-    r"[A-Za-z0-9][A-Za-z0-9._-]{0,99})/releases/download/[^/]+/"
-)
-
-
-def card_repository(card: dict) -> str:
-    """Use the curated repository, or the owner/repo in a GitHub Release URL."""
-    repository = card.get("repository")
-    if isinstance(repository, str) and repository:
-        return repository
-    url = card.get("download_url")
-    if not isinstance(url, str):
-        return ""
-    match = _RELEASE_REPOSITORY.match(url)
-    return match.group(1) if match else ""
 
 
 def card_selection(card: dict) -> str | None:
-    """Identify the exact upstream release displayed for confirmation."""
+    """Identify the packaged module displayed for confirmation."""
     if package := card.get("package"):
         return sha256(f"{package.digest}:{card['id']}:{package.hashes[card['download_url']]}".encode()).hexdigest()
     if url := card.get("download_url"):
         return sha256(json.dumps([card["id"], card["version"], url]).encode()).hexdigest()
-    if not (release := card.get("release")):
-        return None
-    return sha256(json.dumps([card["id"], release], sort_keys=True).encode()).hexdigest()
+    return None
 
 
 class DashboardCards:
     """Serialize HA resource writes across all devices linked to a card."""
 
     def __init__(self, hass: HomeAssistant) -> None:
-        """Keep reviewed assets separate from third-party and user files."""
+        """Keep reviewed assets separate from user files."""
         self.hass = hass
         self.root = Path(hass.config.path("www", DOMAIN, "cards"))
         self.store: Store[dict] = Store(hass, 1, f"{DOMAIN}.dashboard_cards", atomic_writes=True)
@@ -208,7 +190,7 @@ class DashboardCards:
                 "withdrawn": False,
             }
             return {
-                "card": {key: card[key] for key in ("id", "title", "element", "author", "repository")
+                "card": {key: card[key] for key in ("id", "title", "element", "author")
                          if key in card},
                 "active": {"url": path, "release": release},
                 "resource_id": row.get("id"),
@@ -240,40 +222,22 @@ class DashboardCards:
             and not path.startswith(hub_prefix)
             for row in collection.async_items()
         )
-        source = card.get("source") or ("github_release" if card.get("repository") else "extensions")
         catalog_version = card.get("version")
-        catalog_release = card.get("release")
         installed_version = None
         if active:
             recorded = active["release"]
             label = recorded.get("version") or recorded.get("tag")
             if isinstance(label, str) and label != recorded["sha256"][:12]:
-                normalized = label.removeprefix("v") if source == "github_release" else label
-                installed_version = normalized if is_semver(normalized) else None
+                installed_version = label if is_semver(label) else None
         semver_update = semver_update_available(
             installed_version, catalog_version if isinstance(catalog_version, str) else None,
         )
-        digest_update = (
-            candidate is not None
-            and source != "extensions"
-            and (active is None or candidate["sha256"] != active["release"]["sha256"])
-        )
-        available = semver_update or digest_update
         blocked_tags = set(card.get("blocked_tags") or ())
         blocked_digests = set(card.get("blocked_sha256") or ())
         candidate_digest = (
-            candidate["sha256"] if candidate and available and not external and pending is None else None
+            candidate["sha256"] if candidate and semver_update and not external and pending is None else None
         )
-        candidate_tag = None
-        if catalog_release and not external and pending is None:
-            candidate_tag = catalog_release["tag"]
-        elif card.get("download_url") and not external and pending is None:
-            candidate_tag = catalog_version
-        elif available and not external and pending is None:
-            candidate_tag = (
-                catalog_version if source == "extensions" and isinstance(catalog_version, str)
-                else candidate["tag"] if candidate else None
-            )
+        candidate_tag = catalog_version if card.get("download_url") and not external and pending is None else None
         installed_tag = None
         if active:
             installed_tag = active["release"].get("tag")
@@ -285,8 +249,8 @@ class DashboardCards:
         return {
             "id": card["id"], "title": card["title"], "element": card.get("element", card["id"]),
             "description": card.get("description") or "",
-            "author": card.get("author", ""), "repository": card_repository(card),
-            "source": source,
+            "author": card.get("author", ""), "repository": "",
+            "source": "extensions",
             "state": ("yaml_pending" if pending else "external" if external else "installed" if active else "available"),
             "installed_version": (
                 installed_version if isinstance(installed_version, str) and is_semver(installed_version) else None
@@ -297,7 +261,7 @@ class DashboardCards:
             "candidate_digest": candidate_digest,
             "candidate_tag": candidate_tag,
             "candidate_key": card_selection(card),
-            "installable": bool(card["download_url"]) if "download_url" in card else "release" not in card or bool(catalog_release),
+            "installable": bool(card.get("download_url")),
             "resource_url": pending["target"]["url"] if pending and pending["target"] else None,
             "previous_url": active["url"] if active else None,
             "owned": item is not None,
@@ -306,15 +270,6 @@ class DashboardCards:
                 or active["release"]["tag"] in blocked_tags
             )),
         }
-
-    async def _live_candidate(self, card: dict) -> dict | None:
-        """Resolve tip bytes; treat download failures as no candidate."""
-        if "source" not in card:
-            return None
-        try:
-            return await resolve_candidate(card)
-        except CardError:
-            return None
 
     async def async_list(self, cards: list[dict], *, installed_only: bool = False) -> list[dict]:
         """Read state and settle pending work when the resource collection is available."""
@@ -381,7 +336,7 @@ class DashboardCards:
                 if not remove:
                     raise CardError("card_incompatible")
                 card = item["card"]
-            if not remove and ("release" in card or "download_url" in card) and (
+            if not remove and "download_url" in card and (
                 not selection or card_selection(card) != selection
             ):
                 raise CardError("card_selection_changed")
@@ -410,7 +365,7 @@ class DashboardCards:
                 if status["candidate_digest"] is not None and status["candidate_digest"] != digest:
                     raise CardError("card_ownership_conflict")
                 release = {
-                    "tag": str(candidate["tag"] if "release" in card or "download_url" in card else card.get("version") or candidate["tag"]),
+                    "tag": str(candidate["tag"] if "download_url" in card else card.get("version") or candidate["tag"]),
                     "version": card.get("version") if isinstance(card.get("version"), str) else None,
                     "sha256": candidate["sha256"],
                     "asset": candidate["asset"], "sequence": 1, "withdrawn": False,
@@ -424,7 +379,7 @@ class DashboardCards:
                 if self._describe(card, item, collection, candidate)["state"] == "external":
                     raise CardError("card_ownership_conflict")
             entry = {
-                "card": {key: card[key] for key in ("id", "title", "element", "author", "repository")
+                "card": {key: card[key] for key in ("id", "title", "element", "author")
                          if key in card},
                 "active": active, "resource_id": resource_id,
                 "pending": {"mode": "storage" if storage else "yaml", "target": target},

@@ -17,7 +17,7 @@ from homeassistant.exceptions import HomeAssistantError
 from ..blueprints.blueprint_journal import JournalError
 from ..blueprints.blueprint_lifecycle import BlueprintLifecycle
 from ..cards.card_asset import CardError
-from .const import DEFAULT_EXTENSIONS_REPOSITORY, DOMAIN
+from .const import DOMAIN
 from ..cards.dashboard_cards import DashboardCards
 from .discovery import (
     DiscoveryView, build_supported_devices, build_view, catalog_device_detail, read_inventory,
@@ -25,7 +25,6 @@ from .discovery import (
 from .events import EventLog
 from .extension_discovery import ExtensionDiscovery
 from .extension_notifications import ExtensionNotifications
-from ..catalog.extensions_source import ExtensionsSource
 from ..quirks.quirk_ha import observe_quirk
 from ..quirks.quirk_file import installed_quirk_version, installed_quirk_versions
 from ..quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, QuirkLifecycle, ReviewedQuirk, ReviewedQuirkBinding
@@ -56,20 +55,18 @@ class Runtime:
     """Own catalog, local inventory projections and sanitized diagnostics."""
 
     def __init__(
-        self, hass: HomeAssistant, version: str, source: ExtensionsSource | None = None,
+        self, hass: HomeAssistant, version: str,
         *, catalog_file: str | None = None, catalog_mode: str | None = None,
         catalog_install: bool = False,
     ) -> None:
         """Create an entry's private cache path and process-local state."""
         self.hass = hass
         self.version = version
-        self.source = source or ExtensionsSource.from_entry(None)
         self.events = EventLog()
         self.registry = Registry(
             hass,
             Path(hass.config.path(".storage", f"{DOMAIN}.catalog")),
             self.events,
-            source=self.source,
             catalog_file=catalog_file,
             mode=catalog_mode or "bundled", allow_install=catalog_install,
         )
@@ -281,27 +278,26 @@ class Runtime:
                 failed.add("zha_quirk")
         else:
             failed.add("zha_quirk")
-        if self.source.repository.casefold() == DEFAULT_EXTENSIONS_REPOSITORY.casefold():
-            cards = [card for card in catalog.get("dashboard", []) if "version" in card]
-            if cards:
-                try:
-                    statuses = await self.cards.async_list(cards)
-                except (CardError, HomeAssistantError, OSError):
-                    failed.add("dashboard_card")
-                    statuses = []
-                installable.update(
-                    ("dashboard_card", row["id"]) for row in statuses
-                    if row["state"] == "available" and row["installable"]
-                )
-                # Pending or conflicted cards may become installable after recovery.
-                installed.update(
-                    ("dashboard_card", row["id"]) for row in statuses
-                    if row["state"] in {"installed", "external"}
-                )
-                updates.update(
-                    ("dashboard_card", row["id"]) for row in statuses
-                    if row["state"] == "installed" and row["update_available"]
-                )
+        cards = [card for card in catalog.get("dashboard", []) if "version" in card]
+        if cards:
+            try:
+                statuses = await self.cards.async_list(cards)
+            except (CardError, HomeAssistantError, OSError):
+                failed.add("dashboard_card")
+                statuses = []
+            installable.update(
+                ("dashboard_card", row["id"]) for row in statuses
+                if row["state"] == "available" and row["installable"]
+            )
+            # Pending or conflicted cards may become installable after recovery.
+            installed.update(
+                ("dashboard_card", row["id"]) for row in statuses
+                if row["state"] in {"installed", "external"}
+            )
+            updates.update(
+                ("dashboard_card", row["id"]) for row in statuses
+                if row["state"] == "installed" and row["update_available"]
+            )
         return updates, installable, installed, failed
 
     async def async_catalog_changed(self) -> None:
@@ -331,11 +327,10 @@ class Runtime:
         current = self.registry.catalog
         data = current.data if current else None
         inventory = read_inventory(self.hass, sort_devices=not unique_matches)
-        repo_name = self.source.repository_name
         updates = self._extension_updates if include_updates else None
         view = await self.hass.async_add_executor_job(
             lambda: build_view(
-                inventory, data, self.version, updates, repository_name=repo_name, unique_matches=unique_matches,
+                inventory, data, self.version, updates, unique_matches=unique_matches,
             ),
         )
         now = monotonic()
@@ -369,9 +364,7 @@ class Runtime:
         return catalog_device_detail(data, catalog_device_id)
 
     async def async_card_catalog(self, device_id: str | None) -> list[dict]:
-        """Resolve card bindings from the trusted Extensions repository only."""
-        if self.source.repository.casefold() != DEFAULT_EXTENSIONS_REPOSITORY.casefold():
-            return []
+        """Resolve card bindings from the active packaged catalog."""
         while True:
             current = self.registry.catalog
             if current is None:

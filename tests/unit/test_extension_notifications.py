@@ -19,6 +19,7 @@ from custom_components.sonoff_device_hub.runtime.extension_notifications import 
 )
 from custom_components.sonoff_device_hub.runtime.runtime import Runtime
 from support.catalog_sample import sample_catalog_bytes
+from support.local_import import HOST, bind_local_blueprints
 
 
 class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
@@ -58,7 +59,8 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         """Run the production discovery and comparison path for a committed catalog."""
         registry = self.runtime.registry
         registry.mode = mode
-        registry.catalog = SimpleNamespace(data=data, digest="test")
+        registry.package = object()
+        registry.catalog = SimpleNamespace(data=bind_local_blueprints(data), digest="test")
         await self.runtime.async_catalog_changed()
         # As in setup, finish the initial comparison before starting the worker.
         if not self.hub.started:
@@ -82,7 +84,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Quirk", message)
         self.assertEqual(self.runtime.cards.async_list.await_count, 2)
         # A versionless native HA import must also count as already installed.
-        path = self.folder / "blueprints" / "automation" / self.runtime.source.blueprint_owner / "test_contact_link.yaml"
+        path = self.folder / "blueprints" / "automation" / HOST / "test_contact_link.yaml"
         path.parent.mkdir(parents=True)
         path.write_text("blueprint:\n  name: Legacy\n", encoding="utf-8")
         await self.runtime.async_refresh_extension_updates()
@@ -199,7 +201,8 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         """Old panel additions stay silent and only the official source is polled."""
         registry = self.runtime.registry
         # Simulate an existing installation whose administrator never opened My Devices.
-        registry.catalog = SimpleNamespace(data=self.initial, digest="initial")
+        registry.package = object()
+        registry.catalog = SimpleNamespace(data=bind_local_blueprints(self.initial), digest="initial")
         await self.runtime.async_catalog_changed()
         await self.activate(self.full)
         self.assertFalse(self.events)
@@ -215,7 +218,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_blueprint_update_and_new_card_together(self):
         """One digest combines a native Blueprint update with a newly available card."""
         await self.activate(self.initial)
-        path = self.folder / "blueprints" / "automation" / self.runtime.source.blueprint_owner / "test_contact_link.yaml"
+        path = self.folder / "blueprints" / "automation" / HOST / "test_contact_link.yaml"
         path.parent.mkdir(parents=True)
         path.write_text("blueprint:\n  name: Panel\n  description: |\n    version: 0.8.0\n", encoding="utf-8")
         self.hass.config.language = "zh-Hans"
@@ -234,7 +237,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         """Only Simplified Chinese instance languages switch the digest text."""
         self.hass.config.language = "zh-Hant"
         await self.activate(self.initial)
-        path = self.folder / "blueprints" / "automation" / self.runtime.source.blueprint_owner / "test_contact_link.yaml"
+        path = self.folder / "blueprints" / "automation" / HOST / "test_contact_link.yaml"
         path.parent.mkdir(parents=True)
         path.write_text("blueprint:\n  name: Panel\n  description: |\n    version: 0.8.0\n", encoding="utf-8")
         await self.activate(self.full)

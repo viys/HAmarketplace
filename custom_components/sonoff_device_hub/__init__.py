@@ -15,7 +15,6 @@ from .runtime.const import CONF_CATALOG_MODE, CONF_DEVELOPER, DOMAIN
 from .runtime.developer import developer_enabled
 from .blueprints.blueprint_journal import JournalError
 from .diagnostics import HubDiagnosticsView
-from .catalog.extensions_source import ExtensionsSource
 from .panel.panel import PANEL_PATH, async_setup_panel
 from .runtime.runtime import Runtime
 from .panel.websocket import DeviceImageView, PackageUploadView, register_commands
@@ -69,9 +68,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
 
     integration = await async_get_integration(hass, DOMAIN)
     version = str(integration.version)
-    source = ExtensionsSource.from_entry()
     runtime = Runtime(
-        hass, version, source, catalog_file="", catalog_mode="bundled",
+        hass, version, catalog_file="", catalog_mode="bundled",
         catalog_install=True,
     )
     runtime.registry.developer = developer_enabled(hass)

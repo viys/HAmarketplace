@@ -23,7 +23,6 @@ from quirk_preflight import MAX_QUIRK_BYTES, QuirkPreflightError, catalog_quirk_
 MAX_DOWNLOAD = 1024 * 1024
 DOWNLOAD_ATTEMPTS = 8
 REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-RELEASE_TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 
@@ -191,50 +190,19 @@ def check_quirk_overlaps(quirks: dict, files: dict[str, bytes]) -> None:
 
 
 def resolve_card(key: str, source: dict, previous: dict, root: Path) -> dict:
-    """Resolve a card release, retaining a compatible previous result on failure."""
+    """Resolve one official SONOFF module from the working tree."""
+    del previous
+    if "repository" in source:
+        raise ValueError(f"invalid third-party card source: {key}")
     card = {"id": key, **source}
     asset = card.get("asset", f"{key}.js")
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", key) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,95}\.js", asset):
         raise ValueError(f"invalid dashboard file identity: {key}")
-    # Preserve the normalized asset name in the v2 publication during migration.
     card["asset"] = asset
-    if "repository" not in card:
-        module = root / "dashboard" / "sonoff" / asset
-        version = source.get("version")
-        if not isinstance(version, str) or not SEMVER.fullmatch(version):
-            raise ValueError(f"{module}: declare a SemVer @version in the card header")
-        if not module.is_file() or not 0 < module.stat().st_size <= MAX_DOWNLOAD:
-            raise ValueError(f"missing or invalid local card: {module}")
-        return {**card, "version": version}
-
-    repo = card["repository"]
-    if not REPOSITORY.fullmatch(repo) or "release" in source or "version" in source:
-        raise ValueError(f"invalid third-party card source: {key}")
-    release = None
-    try:
-        latest = github_api(f"repos/{repo}/releases/latest")
-        tag = latest["tag_name"]
-        if latest["draft"] or latest["prerelease"] or not RELEASE_TAG.fullmatch(tag) or tag in card.get("blocked_tags", []):
-            raise ValueError("no allowed stable release")
-        url = f"https://github.com/{repo}/releases/download/{tag}/{asset}"
-        matching = [item for item in latest["assets"] if item["name"] == asset and item["browser_download_url"] == url]
-        if len(matching) != 1 or not 0 < matching[0]["size"] <= MAX_DOWNLOAD:
-            raise ValueError(f"missing or invalid asset {asset}")
-        release = {"id": latest["id"], "tag": tag, "url": url}
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        # Only reuse an asset when its curated source matches the current declaration.
-        same_source = all(card.get(field) == previous.get(field) for field in ("repository", "asset", "element"))
-        if same_source and (old := previous.get("release")) and old["tag"] not in card.get("blocked_tags", []):
-            release = old
-        elif (old_url := previous.get("download_url")):
-            # A prior v3 entry can supply a fallback only for the same curated asset.
-            prefix = f"https://github.com/{repo}/releases/download/"
-            tag, _, filename = old_url.removeprefix(prefix).partition("/")
-            if (old_url.startswith(prefix) and filename == asset and RELEASE_TAG.fullmatch(tag)
-                    and tag not in card.get("blocked_tags", [])):
-                release = {"tag": tag, "url": old_url}
-        print(f"WARNING: {key}: latest release not refreshed ({exc})", file=sys.stderr)
-    card["release"] = release
-    if release and SEMVER.fullmatch(version := release["tag"].removeprefix("v")):
-        card["version"] = version
-    return card
+    module = root / "dashboard" / "sonoff" / asset
+    version = source.get("version")
+    if not isinstance(version, str) or not SEMVER.fullmatch(version):
+        raise ValueError(f"{module}: declare a SemVer @version in the card header")
+    if not module.is_file() or not 0 < module.stat().st_size <= MAX_DOWNLOAD:
+        raise ValueError(f"missing or invalid local card: {module}")
+    return {**card, "version": version}

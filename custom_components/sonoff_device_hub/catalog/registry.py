@@ -19,7 +19,6 @@ from homeassistant.core import HomeAssistant
 from .catalog_contract import validate_public_url
 from ..runtime.const import CONF_CATALOG_MODE, DOMAIN
 from ..runtime.events import EventLog, SAFE_ERRORS
-from .extensions_source import ExtensionsSource, SourceError
 from .public_urls import FakeIpBlocked, public_connector
 from .registry_schema import CatalogError, MAX_BODY, SHA256, validate_catalog_bundle
 from .local_package import (
@@ -134,14 +133,12 @@ class Registry:
 
     def __init__(
         self, hass: HomeAssistant, cache_path: Path, events: EventLog,
-        source: ExtensionsSource | None = None,
         catalog_file: str | None = None,
         *, mode: str | None = None, allow_install: bool = False,
     ) -> None:
         """Create an unloaded cache for the bundled or developer package catalog."""
         self.hass = hass
         self.events = events
-        self.source = source or ExtensionsSource.from_entry(None)
         self.catalog_file = catalog_file
         self.base_path = cache_path
         self.mode = mode or "bundled"
@@ -621,11 +618,9 @@ class Registry:
                 except (OSError, CatalogError):
                     pass
                 raise
-        except (CatalogError, TimeoutError, ClientError, OSError, SourceError) as error:
+        except (CatalogError, TimeoutError, ClientError, OSError) as error:
             if isinstance(error, CatalogError):
                 code = str(error)
-            elif isinstance(error, SourceError):
-                code = str(error) if str(error) in SAFE_ERRORS else "invalid_schema"
             elif stage == "cache_save_failure":
                 code = "cache_write"
             elif isinstance(error, TimeoutError):

@@ -1,117 +1,26 @@
 """Validate one automation blueprint before it can reach the HA loader."""
 
-import asyncio
 from hashlib import sha256
 from hmac import compare_digest
 import re
 from typing import Any
-from urllib.parse import urlsplit
 
-from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout, DummyCookieJar
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA
 from homeassistant.components.blueprint import Blueprint
 from homeassistant.components.blueprint.errors import BlueprintException
 from homeassistant.util import yaml as ha_yaml
 import yaml
 
-from ..catalog.extensions_source import ExtensionsSource
 from ..catalog.registry_schema import is_semver
 
 
 MAX_ARTIFACT_BYTES = 1024 * 1024
 MAX_YAML_DEPTH = 40
 MAX_YAML_NODES = 20_000
-ARTIFACT_TIMEOUT = 20
-_ASSET_FILE = re.compile(r"[A-Za-z0-9_]+(?:/[A-Za-z0-9._-]+)+\.ya?ml")
 
 
 class ArtifactError(ValueError):
     """A fixed error code safe to return without blueprint content."""
-
-
-def check_blueprint_source(
-    url: str,
-    source_path: str | None = None,
-    source: ExtensionsSource | None = None,
-) -> None:
-    """Permit only raw YAML from the configured curated repository/ref."""
-    try:
-        configured = source or ExtensionsSource.from_entry(None)
-        path = source_path
-        if path is None:
-            marker = f"/{configured.repository}/{configured.ref}/"
-            parsed = urlsplit(url)
-            if marker not in parsed.path:
-                raise ArtifactError("unsafe_artifact_source")
-            path = parsed.path.split(marker, 1)[1]
-        expected = configured.blueprint_url(path)
-        parsed = urlsplit(url)
-        if (
-            parsed.scheme != "https"
-            or parsed.netloc != "raw.githubusercontent.com"
-            or url != expected
-            or not _ASSET_FILE.fullmatch(path)
-            or any(part in {".", ".."} for part in path.split("/"))
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ArtifactError("unsafe_artifact_source")
-    except ValueError as error:
-        if isinstance(error, ArtifactError):
-            raise
-        raise ArtifactError("unsafe_artifact_source") from None
-
-
-async def download_blueprint(
-    url: str,
-    size: int | None = None,
-    source_path: str | None = None,
-    source: ExtensionsSource | None = None,
-) -> bytes:
-    """Download a bounded configured-tree artifact without credentials or cookies.
-
-    When size is None, accept any body up to MAX_ARTIFACT_BYTES (live tree fetch).
-    """
-    check_blueprint_source(url, source_path, source)
-    if size is not None and not 0 < size <= MAX_ARTIFACT_BYTES:
-        raise ArtifactError("size_mismatch")
-    headers = {"Accept": "application/octet-stream", "Accept-Encoding": "identity"}
-    try:
-        async with asyncio.timeout(ARTIFACT_TIMEOUT), ClientSession(
-            timeout=ClientTimeout(total=ARTIFACT_TIMEOUT), trust_env=False,
-            cookie_jar=DummyCookieJar(), auto_decompress=False,
-        ) as session:
-            async with session.get(url, headers=headers, allow_redirects=False) as response:
-                if response.status != 200:
-                    raise ArtifactError("artifact_unavailable")
-                return await _read_body(response, size)
-    except (TimeoutError, ClientError, OSError):
-        raise ArtifactError("artifact_unavailable") from None
-    except ValueError as error:
-        if isinstance(error, ArtifactError):
-            raise
-        raise ArtifactError("unsafe_artifact_source") from None
-
-
-async def _read_body(response: ClientResponse, expected_size: int | None) -> bytes:
-    """Read bounded bytes; exact size when declared, otherwise up to the max."""
-    if response.status != 200 or response.headers.get("Content-Encoding", "identity").lower() != "identity":
-        raise ArtifactError("artifact_unavailable")
-    limit = expected_size if expected_size is not None else MAX_ARTIFACT_BYTES
-    if expected_size is not None and response.content_length is not None and response.content_length != expected_size:
-        raise ArtifactError("size_mismatch")
-    if expected_size is None and response.content_length is not None and response.content_length > MAX_ARTIFACT_BYTES:
-        raise ArtifactError("size_mismatch")
-    raw = bytearray()
-    async for chunk in response.content.iter_chunked(64 * 1024):
-        if len(raw) + len(chunk) > limit:
-            raise ArtifactError("size_mismatch")
-        raw.extend(chunk)
-    if expected_size is not None and len(raw) != expected_size:
-        raise ArtifactError("size_mismatch")
-    if not raw:
-        raise ArtifactError("artifact_unavailable")
-    return bytes(raw)
 
 
 class _BlueprintLoader(yaml.SafeLoader):

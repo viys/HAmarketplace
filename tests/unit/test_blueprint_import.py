@@ -11,11 +11,7 @@ from homeassistant.core import CoreState
 
 from custom_components.sonoff_device_hub.blueprints.blueprint_ha import BlueprintHAError, native_blueprint_path
 from custom_components.sonoff_device_hub.blueprints.blueprint_lifecycle import BlueprintLifecycle, LifecycleError
-from custom_components.sonoff_device_hub.runtime.const import (
-    DEFAULT_EXTENSIONS_OWNER,
-    DEFAULT_EXTENSIONS_REF,
-    DEFAULT_EXTENSIONS_REPOSITORY,
-)
+from support.local_import import HOST, local_import_url
 
 
 EXTENSION = "test_contact_link"
@@ -32,6 +28,7 @@ RAW = (
     "triggers: []\n"
     "actions: []\n"
 )
+NATIVE = f"{HOST}/{EXTENSION}.yaml"
 
 
 class MemoryStore:
@@ -76,7 +73,7 @@ class FakeHAAdapter:
 
     async def async_fetch(self, url):
         return SimpleNamespace(
-            suggested_filename=f"{DEFAULT_EXTENSIONS_OWNER}/{EXTENSION}",
+            suggested_filename=f"{HOST}/{EXTENSION}",
             raw_data=RAW,
             blueprint=SimpleNamespace(metadata={"domain": "automation", "name": "Fixture Blueprint"}),
         )
@@ -101,7 +98,7 @@ class FakeHAAdapter:
         if self.fail_import:
             raise BlueprintHAError("verification_failed")
         return {
-            "path": expected_path or f"{DEFAULT_EXTENSIONS_OWNER}/{EXTENSION}.yaml",
+            "path": expected_path or NATIVE,
             "source_url": url,
             "exists": False,
             "overridden": False,
@@ -113,24 +110,20 @@ class FakeHAAdapter:
 
 
 class FixtureRegistry:
-    """Keep a valid pinned catalog without network access."""
+    """Keep a valid packaged catalog without network access."""
 
     def __init__(self):
         self.offline = False
+        self.package = object()
+        self.mode = "bundled"
+        self.allow_install = True
         self.publish(1)
 
     def publish(self, marker):
-        from custom_components.sonoff_device_hub.catalog.extensions_source import ExtensionsSource
-
-        self.source = ExtensionsSource(DEFAULT_EXTENSIONS_REPOSITORY, DEFAULT_EXTENSIONS_REF)
-        url = (
-            f"https://github.com/{DEFAULT_EXTENSIONS_REPOSITORY}/blob/{DEFAULT_EXTENSIONS_REF}/"
-            f"blueprints/automation/sonoff/{EXTENSION}.yaml"
-        )
         self.catalog = SimpleNamespace(data={
             "marker": marker,
             "devices": [{"id": "test-panel", "blueprints": {EXTENSION: ["zha"]}}],
-            "blueprints": {EXTENSION: {"import_url": url, "version": "1.0.0"}},
+            "blueprints": {EXTENSION: {"import_url": local_import_url(EXTENSION), "version": "1.0.0"}},
             "dashboard": [],
         })
 
@@ -145,7 +138,7 @@ class FixtureRegistry:
 
 
 class NativePathTests(unittest.TestCase):
-    """Map each catalog import URL to the file Home Assistant stores."""
+    """Map each packaged import URL to the file Home Assistant stores."""
 
     def test_local_source_url(self):
         """Allow only an explicit package to resolve the native HTTP folder."""
@@ -159,27 +152,15 @@ class NativePathTests(unittest.TestCase):
         self.assertEqual(native_blueprint_path(url, package=True), native_blueprint_path(url + "?v=2", package=True))
         self.assertIsNone(native_blueprint_path("http://other/demo.yaml", package=True))
 
-    def test_catalog_urls_select_their_own_folders(self):
+    def test_non_package_urls_have_no_local_path(self):
+        """Reject GitHub and other remote Blueprint addresses."""
         stem = "test_contact_link.yaml"
-        cases = {
-            f"https://github.com/viys/HAmarketplace/blob/master/extensions/blueprints/automation/sonoff/{stem}":
-                f"viys/{stem}",
-            f"https://github.com/fork-user/extensions/blob/dev/blueprints/automation/sonoff/{stem}":
-                f"fork-user/{stem}",
-            f"https://raw.githubusercontent.com/other/repo/abc/extensions/blueprints/automation/sonoff/{stem}":
-                f"other/{stem}",
-            f"https://cdn.example.com/packs/{stem}":
-                f"cdn.example.com/{stem}",
-            "https://www.home-assistant.io/blueprints/tutorial.yaml":
-                "homeassistant/tutorial.yaml",
-        }
-        for url, path in cases.items():
-            with self.subTest(url=url):
-                self.assertEqual(native_blueprint_path(url), path)
-
-    def test_non_file_urls_have_no_local_path(self):
-        self.assertIsNone(native_blueprint_path("https://gist.github.com/someone/abc"))
-        self.assertIsNone(native_blueprint_path("https://github.com/viys/HAmarketplace"))
+        self.assertIsNone(native_blueprint_path(
+            f"https://github.com/viys/HAmarketplace/blob/master/extensions/blueprints/automation/sonoff/{stem}",
+            package=True,
+        ))
+        self.assertIsNone(native_blueprint_path("https://cdn.example.com/packs/{stem}", package=True))
+        self.assertIsNone(native_blueprint_path("https://gist.github.com/someone/abc", package=True))
 
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -206,33 +187,24 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bundled_catalog_uses_the_local_import_folder(self):
         """A shipped package stores Blueprints under the instance host folder."""
-        url = f"http://127.0.0.1:18123/local/sonoff_device_hub/blueprints/{EXTENSION}.yaml"
-        self.registry.mode = "bundled"
-        self.registry.package = object()
-        self.registry.allow_install = True
-        self.registry.catalog.data["blueprints"][EXTENSION] = {"import_url": url, "version": "1.0.0"}
-        relative = f"127.0.0.1/{EXTENSION}.yaml"
-        self.assertEqual(self.hub._native_path(EXTENSION), relative)
+        url = local_import_url(EXTENSION)
+        self.assertEqual(self.hub._native_path(EXTENSION), NATIVE)
         plan = await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="install")
-        self.assertEqual(plan["target"], relative)
+        self.assertEqual(plan["target"], NATIVE)
         self.assertEqual(plan["source_url"], url)
-        target = Path(self.scratch.name) / "blueprints" / "automation" / relative
+        target = Path(self.scratch.name) / "blueprints" / "automation" / NATIVE
         target.parent.mkdir(parents=True)
         target.write_text(RAW, encoding="utf-8")
         status = await self.hub.async_status(OWNER, EXTENSION)
         self.assertTrue(status["imported"])
-        self.assertEqual(status["path"], relative)
+        self.assertEqual(status["path"], NATIVE)
         self.registry.package = None
-        self.assertEqual(self.hub._native_path(EXTENSION), f"{DEFAULT_EXTENSIONS_OWNER}/{EXTENSION}.yaml")
+        # Without a loaded package or a journal record, Hub cannot name the host folder.
+        self.assertIsNone(self.hub._native_path(EXTENSION))
 
     async def test_host_file_is_found_from_the_catalog_url(self):
-        """Recognize a host-folder import, including after the configured owner changes."""
-        url = f"https://cdn.example.com/packs/{EXTENSION}.yaml"
-        self.registry.catalog.data["blueprints"][EXTENSION]["import_url"] = url
-        from custom_components.sonoff_device_hub.catalog.extensions_source import ExtensionsSource
-
-        self.registry.source = ExtensionsSource("fork-user/HAmarketplace", DEFAULT_EXTENSIONS_REF)
-        relative = f"cdn.example.com/{EXTENSION}.yaml"
+        """Recognize a host-folder import from the packaged /local/ address."""
+        relative = NATIVE
         self.assertEqual(self.hub._native_path(EXTENSION), relative)
         missed = Path(self.scratch.name) / "blueprints" / "automation" / "HAmarketplace" / f"{EXTENSION}.yaml"
         missed.parent.mkdir(parents=True)
@@ -253,25 +225,6 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(corrected["update_available"])
         self.assertEqual(target.read_text(encoding="utf-8"), RAW)
 
-    async def test_fork_import_preserves_the_official_install_record(self):
-        """Keep distinct native Blueprint ownership under official and fork owners."""
-        plan = await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="install")
-        await self.hub.async_approve(owner=OWNER, plan_id=plan["plan_id"], key="1" * 32)
-        url = f"https://github.com/fork-user/extensions/blob/dev/blueprints/automation/sonoff/{EXTENSION}.yaml"
-        self.registry.mode = "local"
-        self.registry.allow_install = False
-        self.registry.catalog.data["schema_version"] = 1
-        self.registry.catalog.data["blueprints"][EXTENSION] = {"import_url": url, "version": "1.0.0"}
-        with self.assertRaisesRegex(LifecycleError, "local_preview"):
-            await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="install")
-        self.registry.allow_install = True
-        with patch.object(self.hub.ha, "async_import", wraps=self.hub.ha.async_import) as imported:
-            plan = await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="install")
-            self.assertEqual(plan["target"], f"fork-user/{EXTENSION}.yaml")
-            await self.hub.async_approve(owner=OWNER, plan_id=plan["plan_id"], key="2" * 32)
-            imported.assert_awaited_once_with(url, allow_override=False, expected_path=f"fork-user/{EXTENSION}.yaml")
-        self.assertEqual(set(self.hub.journal.state["installed"]), {EXTENSION, f"fork-user/{EXTENSION}.yaml"})
-
     async def test_remove_requires_absence_of_references(self):
         plan = await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="install")
         await self.hub.async_approve(owner=OWNER, plan_id=plan["plan_id"], key="1" * 32)
@@ -282,27 +235,30 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_remove_with_stale_or_missing_catalog(self):
         """Remove a Settings import by its local path even if the catalog is unavailable."""
-        relative = f"{DEFAULT_EXTENSIONS_OWNER}/{EXTENSION}.yaml"
-        target = Path(self.scratch.name) / "blueprints" / "automation" / relative
+        target = Path(self.scratch.name) / "blueprints" / "automation" / NATIVE
         target.parent.mkdir(parents=True)
+        saved = self.registry.catalog
         self.registry.offline = True
         # The native adapter still receives the same path for either cache state.
-        for key, catalog in (("1" * 32, self.registry.catalog), ("2" * 32, None)):
+        for key, catalog in (("1" * 32, saved), ("2" * 32, None)):
             with self.subTest(catalog_present=catalog is not None):
-                self.registry.catalog = catalog
+                self.registry.offline = False
+                self.registry.catalog = saved
+                plan = await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="install")
+                await self.hub.async_approve(owner=OWNER, plan_id=plan["plan_id"], key=key.replace("1", "a").replace("2", "b"))
                 target.write_text(RAW, encoding="utf-8")
+                self.registry.offline = True
+                self.registry.catalog = catalog
                 with patch.object(self.hub.ha, "async_remove", side_effect=lambda _path: target.unlink()) as remove:
                     plan = await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="remove")
                     result = await self.hub.async_approve(owner=OWNER, plan_id=plan["plan_id"], key=key)
                     self.assertEqual(result["state"], "succeeded", result)
-                    remove.assert_awaited_once_with(relative)
+                    remove.assert_awaited_once_with(NATIVE)
                 self.assertFalse((await self.hub.async_status(OWNER, EXTENSION))["imported"])
 
     async def test_remove_rechecks_references_at_approval(self):
         """Keep the Blueprint when an automation starts using it after preflight."""
-        target = (
-            Path(self.scratch.name) / "blueprints" / "automation" / DEFAULT_EXTENSIONS_OWNER / f"{EXTENSION}.yaml"
-        )
+        target = Path(self.scratch.name) / "blueprints" / "automation" / HOST / f"{EXTENSION}.yaml"
         target.parent.mkdir(parents=True)
         target.write_text(RAW, encoding="utf-8")
         plan = await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="remove")

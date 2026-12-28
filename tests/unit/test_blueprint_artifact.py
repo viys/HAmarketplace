@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 from custom_components.sonoff_device_hub.blueprints.blueprint_artifact import (
-    ArtifactError, blueprint_hub_version, check_blueprint_source, verify_blueprint,
+    ArtifactError, blueprint_hub_version, verify_blueprint,
 )
 
 
@@ -24,29 +24,6 @@ class BlueprintArtifactTests(unittest.TestCase):
         newer = (FIXTURES / "v2.yaml").read_bytes()
         updated = verify_blueprint(newer, size=len(newer), digest=sha256(newer).hexdigest())
         self.assertEqual(updated.inputs, bp.inputs)
-
-    def test_curated_origin(self) -> None:
-        """Reject URLs that do not match the configured repository/ref + path."""
-        from custom_components.sonoff_device_hub.runtime.const import (
-            DEFAULT_EXTENSIONS_OWNER,
-            DEFAULT_EXTENSIONS_REF,
-            DEFAULT_EXTENSIONS_REPOSITORY,
-        )
-        from custom_components.sonoff_device_hub.catalog.extensions_source import ExtensionsSource
-
-        source = ExtensionsSource(DEFAULT_EXTENSIONS_REPOSITORY, DEFAULT_EXTENSIONS_REF)
-        path = "blueprints/automation/sonoff/fixture.yaml"
-        url = source.blueprint_url(path)
-        check_blueprint_source(url, path, source)
-        for bad, source_path in (
-            (url.replace(f"/{DEFAULT_EXTENSIONS_OWNER}/", "/another/"), path),
-            (url.replace("https:", "http:"), path),
-            (url + "?foo=bar", path),
-            (url.replace(f"/{DEFAULT_EXTENSIONS_REF}/", "/main/"), path),
-            (url, "blueprints/../fixture.yaml"),
-        ):
-            with self.assertRaisesRegex(ArtifactError, "^unsafe_artifact_source$"):
-                check_blueprint_source(bad, source_path, source)
 
     def test_identity(self) -> None:
         """Reject wrong length and any modified bytes."""

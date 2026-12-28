@@ -21,49 +21,33 @@ from catalog_contract import validate_package_catalog
 CACHE_ROOT = gen.REPO_ROOT.parent / ".cache/extensions"
 
 
-def upstream(key: str, source: dict, mode: str, models: set | None = None) -> tuple[bytes, str]:
-    """Reuse one verified upstream file or resolve it with the publication checks."""
+def upstream(key: str, source: dict, mode: str, models: set) -> tuple[bytes, str]:
+    """Reuse one verified upstream Quirk or resolve it with the publication checks."""
     # Cosmetic changes do not affect upstream identity. Recheck blocklists on every hit.
-    quirk = models is not None
-    kind = "quirks" if quirk else "dashboard"
-    ignored = {"version"} if quirk else {"title", "author", "license", "integrations", "blocked_tags", "blocked_sha256"}
-    identity = {k: v for k, v in source.items() if k not in ignored}
-    origin = json.dumps([kind, key, identity], sort_keys=True).encode()
-    cache = CACHE_ROOT / kind / (sha256(origin).hexdigest() + ".cache")
-    limit = sources.MAX_QUIRK_BYTES if quirk else sources.MAX_DOWNLOAD
+    identity = {k: v for k, v in source.items() if k != "version"}
+    origin = json.dumps(["quirks", key, identity], sort_keys=True).encode()
+    cache = CACHE_ROOT / "quirks" / (sha256(origin).hexdigest() + ".cache")
     hit = False
     if mode != "refresh":
         try:
-            # Bound the header and payload, and bind the release tag to the checksum.
+            # Bound the header and payload, and bind the pin to the checksum.
             with cache.open("rb") as stream:
                 digest = stream.readline(66)
                 label = stream.readline(66)
-                raw = stream.read(limit + 1)
+                raw = stream.read(sources.MAX_QUIRK_BYTES + 1)
             tag = label.decode("ascii").removesuffix("\n")
-            hit = (0 < len(raw) <= limit and label.endswith(b"\n")
+            hit = (0 < len(raw) <= sources.MAX_QUIRK_BYTES and label.endswith(b"\n")
                    and digest == sha256(origin + label + raw).hexdigest().encode() + b"\n"
-                   and (tag == "" if quirk else bool(sources.RELEASE_TAG.fullmatch(tag)))
-                   and tag not in source.get("blocked_tags", [])
-                   and sha256(raw).hexdigest() not in source.get("blocked_sha256", []))
+                   and tag == "")
         except (OSError, UnicodeError):
             pass
     if hit:
-        if quirk:
-            sources.check_registration(key, raw, models)
+        sources.check_registration(key, raw, models)
     elif mode == "offline":
         raise ValueError(f"{key}: missing, invalid or blocked offline cache. Run online to populate it.")
     else:
-        if quirk:
-            _, raw = sources.resolve_quirk(key, source, models)
-            tag = ""
-        else:
-            release = sources.resolve_card(key, source, {}, gen.REPO_ROOT).get("release")
-            if not release:
-                raise ValueError(f"{key}: no allowed release")
-            tag = release["tag"]
-            raw = sources.download(release["url"])
-            if sha256(raw).hexdigest() in source.get("blocked_sha256", []):
-                raise ValueError(f"{key}: blocked asset")
+        _, raw = sources.resolve_quirk(key, source, models)
+        tag = ""
         # Replace the whole entry atomically so interrupted downloads keep the old file.
         raw.decode("utf-8")
         label = (tag + "\n").encode()
@@ -72,9 +56,8 @@ def upstream(key: str, source: dict, mode: str, models: set | None = None) -> tu
             pending = Path(folder) / "entry"
             pending.write_bytes(sha256(origin + label + raw).hexdigest().encode() + b"\n" + label + raw)
             pending.replace(cache)
-    print(f"{key}: {source.get('commit') if quirk else tag} [{'cache' if hit else 'download'}]", flush=True)
-    version = tag.removeprefix("v")
-    return raw, version if sources.SEMVER.fullmatch(version) else tag
+    print(f"{key}: {source.get('commit')} [{'cache' if hit else 'download'}]", flush=True)
+    return raw, source["version"]
 
 
 def build(overrides: list[str], *, mode: str = "auto") -> tuple[dict, dict[str, bytes]]:
@@ -188,7 +171,7 @@ def main() -> int:
     parser.add_argument("--quirk", action="append", default=[], metavar="ID=PATH")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--refresh", dest="mode", action="store_const", const="refresh",
-                       help="Revalidate upstream Quirks and fetch current Dashboard releases")
+                       help="Revalidate upstream Quirks")
     modes.add_argument("--offline", dest="mode", action="store_const", const="offline",
                        help="Use only cached upstream files and local resources")
     parser.set_defaults(mode="auto")
