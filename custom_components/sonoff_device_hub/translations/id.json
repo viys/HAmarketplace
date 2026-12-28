@@ -1,0 +1,13 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Sonoff Device Hub sudah dikonfigurasi."
+    },
+    "step": {
+      "user": {
+        "title": "Sonoff Device Hub",
+        "description": "Penyiapan menggunakan katalog ekstensi yang disertakan dalam versi Sonoff Device Hub ini."
+      }
+    }
+  }
+}

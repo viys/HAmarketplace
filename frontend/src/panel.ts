@@ -8,7 +8,7 @@ import {
   type DashboardCard, type Device, type HomeAssistant, type HubStatus, type NewExtension,
   type QuirkAction, type QuirkStatus, type SupportedDevice,
 } from "./api";
-import { formatLabel, labelsFor, type Label } from "./strings";
+import { countLabel, formatLabel, labelsFor, type Label } from "./strings";
 
 type Page = "list" | "detail" | "cards" | "catalog" | "source";
 type SourceMode = "bundled" | "package";
@@ -2174,8 +2174,8 @@ class DeviceHubPanel extends LitElement {
             <b>${item.name}</b>
             <span class="muted">${item.model ?? t.unknown} · ${item.integration === "mqtt" ? "Zigbee2MQTT" : "ZHA"}</span>
             <span class="muted device-counts">
-              <span>${item.compatible_count} ${item.compatible_count === 1 ? t.extension : t.extensionCount}</span>
-              ${item.new_extensions?.length ? html`<span class="new-count">${item.new_extensions.length} ${item.new_extensions.length === 1 ? t.newCountSingle : t.newCount}</span>` : null}
+              <span>${countLabel(t, "extensionCount", item.compatible_count)}</span>
+              ${item.new_extensions?.length ? html`<span class="new-count">${countLabel(t, "newCount", item.new_extensions.length)}</span>` : null}
               ${item.update_available ? html`<span class="update">${t.updateAvailable}</span>` : null}
             </span>
           </span>
@@ -2196,8 +2196,8 @@ class DeviceHubPanel extends LitElement {
     return html`
       ${supported ? html`
         <div class="supported-tools">
-          <p class="summary">${supportedRows.length} ${supportedRows.length === 1 ? t.supportedSingle : t.supportedSummary}${updates ?
-            html` · <span class="update">${updates} ${updates === 1 ? t.updateSummary : t.updatesSummary}</span>` : null}</p>
+          <p class="summary">${countLabel(t, "supportedSummary", supportedRows.length)}${updates ?
+            html` · <span class="update">${countLabel(t, "updatesSummary", updates)}</span>` : null}</p>
           <div class="search">
             <label class="sr-only" for="query">${t.modelSearch}</label>
             <input id="query" type="search" .value=${this.supportedQuery} placeholder=${t.modelSearch}
@@ -2219,7 +2219,7 @@ class DeviceHubPanel extends LitElement {
                 <span class=${integration}>${integration === "mqtt" ? "Zigbee2MQTT" : "ZHA"}</span>`)}
             </span>
             <span class="supported-count muted">
-              <span>${item.extension_count} ${item.extension_count === 1 ? t.extension : t.extensionCount}</span>
+              <span>${countLabel(t, "extensionCount", item.extension_count)}</span>
               ${item.update_available ? html`<span class="update">↑ ${t.updateAvailable}</span>` :
                 html`<span class="entry-chevron" aria-hidden="true">›</span>`}
             </span>

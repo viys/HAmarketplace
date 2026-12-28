@@ -2,7 +2,7 @@
 
 [English](../../README.md) · 简体中文
 
-Sonoff Device Hub 是一个 Home Assistant 集成，帮助你为通过 ZHA 或 Zigbee2MQTT 接入的 SONOFF 设备查找适用的自动化蓝图、ZHA Quirk 和 Dashboard 卡片。面板和配置流程跟随当前用户的 Home Assistant 语言，支持英语、德语、意大利语、法语、西班牙语、巴西葡萄牙语和简体中文。在 **我的设备** 查看已匹配的本地设备，在 **支持的设备** 浏览当前目录中的型号。
+Sonoff Device Hub 是一个 Home Assistant 集成，帮助你为通过 ZHA 或 Zigbee2MQTT 接入的 SONOFF 设备查找适用的自动化蓝图、ZHA Quirk 和 Dashboard 卡片。面板和配置流程跟随当前用户的 Home Assistant 语言。在 **我的设备** 查看已匹配的本地设备，在 **支持的设备** 浏览当前目录中的型号。
 
 **我的设备** 按当前设备的接入平台筛选蓝图。**支持的设备** 列出该型号的全部蓝图，并标注 ZHA 或 Z2M（Zigbee2MQTT）。Hub 不检查其他联动设备是否已配对，具体要求请查看蓝图说明。
 

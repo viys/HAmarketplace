@@ -1,0 +1,13 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Sonoff Device Hub đã được cấu hình."
+    },
+    "step": {
+      "user": {
+        "title": "Sonoff Device Hub",
+        "description": "Quá trình thiết lập sử dụng danh mục tiện ích mở rộng đi kèm với phiên bản Sonoff Device Hub này."
+      }
+    }
+  }
+}

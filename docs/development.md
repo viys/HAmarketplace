@@ -19,7 +19,9 @@ npm --prefix frontend run build
 
 The frontend entry is [`frontend/src/panel.ts`](../frontend/src/panel.ts). Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonoff_device_hub/frontend/`. After TypeScript changes, rebuild before browser tests or packaging. [Vite config](../frontend/vite.config.ts)
 
-The panel and config flow support English, German, Italian, French, Spanish, Brazilian Portuguese and Simplified Chinese. The panel follows the Home Assistant user language and falls back to English. Keep all labels and placeholders aligned in [`frontend/src/strings.ts`](../frontend/src/strings.ts). Config flow translations live in [`translations/`](../custom_components/sonoff_device_hub/translations). Blueprint names, card titles, model names and device names stay in their original language. Keep the instance-wide notification labels in `runtime/extension_notifications.py` aligned with the panel locales. Resolve the instance language only when rendering a changed digest.
+The panel and config flow support 18 languages. The panel follows the Home Assistant user language and falls back to English. Keep one JSON file per language with matching keys and placeholders in [`frontend/src/locales/`](../frontend/src/locales/). Config flow translations live in [`translations/`](../custom_components/sonoff_device_hub/translations). Blueprint names, card titles, model names and device names stay in their original language. Keep the instance-wide notification labels in `runtime/extension_notifications.py` aligned with the panel locales. Resolve the instance language only when rendering a changed digest.
+
+Register each language in `frontend/src/strings.ts` and list its config flow JSON in `tools/package/package_marketplace.py`. Count templates must include `{count}` and provide `one` and `other`, plus `few` for Polish, Russian and Czech. The panel selects forms using integer plural rules and uses `other` for all remaining categories.
 
 ### Build a local ZIP
 

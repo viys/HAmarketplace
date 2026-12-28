@@ -2,7 +2,13 @@
 
 English · [简体中文](zh-CN/user-guide.zh-CN.md)
 
-Install the integration from the [README](../README.md), then open **Sonoff Device Hub** from the sidebar with a Home Assistant administrator account. The panel and setup flow follow your Home Assistant language and support English, German, Italian, French, Spanish, Brazilian Portuguese and Simplified Chinese. The labels below are the English interface. Ordinary installs use the catalog shipped with the installed Hub version.
+Install the integration from the [README](../README.md), then open **Sonoff Device Hub** from the sidebar with a Home Assistant administrator account. The panel and setup flow follow your Home Assistant language. The labels below are the English interface. Ordinary installs use the catalog shipped with the installed Hub version.
+
+## Languages
+
+The panel, setup flow and extension notifications follow your Home Assistant language. Unmatched languages fall back to English.
+
+The panel and notifications use Simplified Chinese for `zh-CN`, `zh-SG` and `zh-MY`, and Traditional Chinese for `zh-TW`, `zh-HK`, `zh-MO` and `zh`. An explicit `zh-Hans` or `zh-Hant` script takes precedence over the region.
 
 ## Find devices and extensions
 
@@ -21,7 +27,7 @@ A Zigbee2MQTT device whose model has only ZHA Quirks still counts as **In home**
 
 ## Extension notifications
 
-Hub loads the active catalog at startup and again when you refresh. While the bundled catalog is active, Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions. The shared notification uses the Home Assistant instance language, independently of each user's panel language. It supports the same seven languages as the panel and falls back to English. Changing the language alone does not resend the notification. The next new or updated notification uses the current instance language. A Local ZIP does not publish these notifications.
+Hub loads the active catalog at startup and again when you refresh. While the bundled catalog is active, Home Assistant shows one notification for devices in **My Devices**, counting each extension once across compatible devices. **Updates** covers installed Blueprints, Dashboard cards and ZHA Quirks. **New** covers newly available Blueprints and Dashboard cards only. The first check skips historical additions. The shared notification uses the Home Assistant instance language, independently of each user's panel language. It uses the same languages as the panel and falls back to English. Changing the language alone does not resend the notification. The next new or updated notification uses the current instance language. A Local ZIP does not publish these notifications.
 
 Dismiss the notification to silence those additions and versions. Each administrator keeps their own **New** badges in the panel.
 

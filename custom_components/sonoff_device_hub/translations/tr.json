@@ -1,0 +1,13 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Sonoff Device Hub zaten yapılandırılmış."
+    },
+    "step": {
+      "user": {
+        "title": "Sonoff Device Hub",
+        "description": "Kurulumda Sonoff Device Hub’ın bu sürümüyle birlikte gelen eklenti kataloğu kullanılır."
+      }
+    }
+  }
+}

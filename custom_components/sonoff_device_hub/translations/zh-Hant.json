@@ -1,0 +1,13 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Sonoff Device Hub 已設定。"
+    },
+    "step": {
+      "user": {
+        "title": "Sonoff Device Hub",
+        "description": "設定時將使用此版本內建的擴充功能目錄。"
+      }
+    }
+  }
+}

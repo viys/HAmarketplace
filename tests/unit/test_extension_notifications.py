@@ -15,7 +15,7 @@ from homeassistant.helpers.storage import WriteError
 from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
 from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice
 from custom_components.sonoff_device_hub.runtime.extension_notifications import (
-    ExtensionNotifications, NOTIFICATION_ID,
+    ExtensionNotifications, NOTIFICATION_ID, _DIGEST_TEXT,
 )
 from custom_components.sonoff_device_hub.runtime.runtime import Runtime
 from support.catalog_sample import sample_catalog_bytes
@@ -233,21 +233,21 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.runtime.discovery.annotate(view, "admin")
         self.assertIn("dashboard_card", {row["type"] for row in view.devices[0]["new_extensions"]})
 
-    async def test_traditional_chinese_keeps_english_notification(self):
-        """Traditional Chinese and bare zh continue to fall back to English."""
+    async def test_traditional_chinese_notification(self):
+        """Use Traditional Chinese for explicit Hant and the bare zh alias."""
         self.hass.config.language = "zh-Hant"
         await self.activate(self.initial)
         path = self.folder / "blueprints" / "automation" / HOST / "test_contact_link.yaml"
         path.parent.mkdir(parents=True)
         path.write_text("blueprint:\n  name: Panel\n  description: |\n    version: 0.8.0\n", encoding="utf-8")
         await self.activate(self.full)
-        self.assertIn("Updates (1)", self.events[-1][1])
-        self.assertIn("New (1)", self.events[-1][1])
+        self.assertIn("**更新 (1)**", self.events[-1][1])
+        self.assertIn("新增 (1)", self.events[-1][1])
         self.hass.config.language = "zh"
         self.hub.message = None
         self.hub.visible = {}
         self.hub._publish({("update", "blueprint", "door", "1.0.1"): ("TEST-PANEL", "Door", "1.0.1")})
-        self.assertIn("Updates (1)", self.events[-1][1])
+        self.assertIn("**更新 (1)**", self.events[-1][1])
 
     async def test_unavailable_cards_and_external_ownership(self):
         """Exclude unavailable, externally managed and pending Dashboard resources."""
@@ -262,6 +262,12 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         await self.activate(changed)
         self.assertFalse(self.events)
 
+    def test_notification_languages_match_config_flow(self):
+        """Require a notification translation for every shipped config flow locale."""
+        # Compare locale tags case-insensitively, as in the notification resolver.
+        directory = Path(__file__).resolve().parents[2] / "custom_components" / "sonoff_device_hub" / "translations"
+        self.assertCountEqual(_DIGEST_TEXT.keys(), [path.stem.lower() for path in directory.glob("*.json")])
+
     async def test_bounded_sections(self):
         """Keep both sections bounded and deduplicated in every instance language."""
         # Distinct bindings for the same extension count once.
@@ -275,6 +281,18 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
             ("es", "Actualizaciones", "Novedades", "2 más", "Abrir SONOFF Device Hub"),
             ("pt_BR", "Atualizações", "Novidades", "Mais 2", "Abrir o SONOFF Device Hub"),
             ("zh_CN", "可更新", "新增", "另有 2 项", "前往 SONOFF Device Hub 查看"),
+            ("zh-Hans-HK", "可更新", "新增", "另有 2 项", "前往 SONOFF Device Hub 查看"),
+            ("zh-TW", "更新", "新增", "另有 2 項", "開啟 SONOFF Device Hub"),
+            ("cs", "Aktualizace", "Novinky", "Další položky: 2", "Otevřít SONOFF Device Hub"),
+            ("id", "Pembaruan", "Baru", "2 lainnya", "Buka SONOFF Device Hub"),
+            ("ja", "アップデート", "新着", "ほか 2 件", "SONOFF Device Hub を開く"),
+            ("ko", "업데이트", "신규", "외 2개", "SONOFF Device Hub 열기"),
+            ("nl-BE", "Updates", "Nieuw", "nog 2", "SONOFF Device Hub openen"),
+            ("pl", "Aktualizacje", "Nowości", "Jeszcze 2", "Otwórz SONOFF Device Hub"),
+            ("ru", "Обновления", "Новинки", "Ещё 2", "Открыть SONOFF Device Hub"),
+            ("th", "อัปเดต", "มาใหม่", "อีก 2 รายการ", "เปิด SONOFF Device Hub"),
+            ("tr", "Güncellemeler", "Yenilikler", "2 tane daha", "SONOFF Device Hub’ı aç"),
+            ("vi", "Bản cập nhật", "Mới", "Còn 2 mục", "Mở SONOFF Device Hub"),
             ("pt-PT", "Updates", "New", "2 more", "Open SONOFF Device Hub"),
         ):
             with self.subTest(locale=locale):

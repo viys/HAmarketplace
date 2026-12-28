@@ -19,7 +19,9 @@ npm --prefix frontend run build
 
 前端入口是 [`frontend/src/panel.ts`](../../frontend/src/panel.ts)。Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。修改 TypeScript 后重新构建，再运行浏览器测试或打包。 [Vite 配置](../../frontend/vite.config.ts)
 
-面板和配置流程支持英语、德语、意大利语、法语、西班牙语、巴西葡萄牙语和简体中文。面板跟随当前 Home Assistant 用户语言，未匹配时使用英语。请在 [`frontend/src/strings.ts`](../../frontend/src/strings.ts) 中保持各语言的标签键和占位符一致。配置流翻译在 [`translations/`](../../custom_components/sonoff_device_hub/translations)。蓝图名称、卡片标题、型号和设备名保持原文。`runtime/extension_notifications.py` 中的实例级通知应与面板支持相同的语言，仅在汇总内容变化、需要生成通知时读取实例语言。
+面板和配置流程支持 18 种语言。面板跟随当前 Home Assistant 用户语言，未匹配时使用英语。请在 [`frontend/src/locales/`](../../frontend/src/locales/) 中为每种语言维护一个 JSON 文件，保持键名和占位符一致。配置流翻译在 [`translations/`](../../custom_components/sonoff_device_hub/translations)。蓝图名称、卡片标题、型号和设备名保持原文。`runtime/extension_notifications.py` 中的实例级通知应与面板支持相同的语言，仅在汇总内容变化、需要生成通知时读取实例语言。
+
+在 `frontend/src/strings.ts` 注册语言，并在 `tools/package/package_marketplace.py` 的打包清单中加入对应的配置流 JSON。数量文案必须保留 `{count}`，提供 `one` 和 `other`，波兰语、俄语和捷克语还需提供 `few`。面板按语言的整数复数规则选择词形，其他类别使用 `other`。
 
 ### 构建本地 ZIP
 

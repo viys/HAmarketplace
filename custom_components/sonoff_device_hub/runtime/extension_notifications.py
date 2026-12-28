@@ -26,23 +26,36 @@ NEW_TYPES = {"blueprint", "dashboard_card"}
 
 # Updates, new extensions, overflow text and panel link for the shared digest.
 _DIGEST_TEXT = {
-    "en": ("Updates", "New", "{count} more", "Open SONOFF Device Hub"),
+    "cs": ("Aktualizace", "Novinky", "Další položky: {count}", "Otevřít SONOFF Device Hub"),
     "de": ("Updates", "Neu", "{count} weitere", "SONOFF Device Hub öffnen"),
-    "it": ("Aggiornamenti", "Novità", "{count} in più", "Apri SONOFF Device Hub"),
-    "fr": ("Mises à jour", "Nouveautés", "{count} de plus", "Ouvrir SONOFF Device Hub"),
+    "en": ("Updates", "New", "{count} more", "Open SONOFF Device Hub"),
     "es": ("Actualizaciones", "Novedades", "{count} más", "Abrir SONOFF Device Hub"),
+    "fr": ("Mises à jour", "Nouveautés", "{count} de plus", "Ouvrir SONOFF Device Hub"),
+    "id": ("Pembaruan", "Baru", "{count} lainnya", "Buka SONOFF Device Hub"),
+    "it": ("Aggiornamenti", "Novità", "{count} in più", "Apri SONOFF Device Hub"),
+    "ja": ("アップデート", "新着", "ほか {count} 件", "SONOFF Device Hub を開く"),
+    "ko": ("업데이트", "신규", "외 {count}개", "SONOFF Device Hub 열기"),
+    "nl": ("Updates", "Nieuw", "nog {count}", "SONOFF Device Hub openen"),
+    "pl": ("Aktualizacje", "Nowości", "Jeszcze {count}", "Otwórz SONOFF Device Hub"),
     "pt-br": ("Atualizações", "Novidades", "Mais {count}", "Abrir o SONOFF Device Hub"),
+    "ru": ("Обновления", "Новинки", "Ещё {count}", "Открыть SONOFF Device Hub"),
+    "th": ("อัปเดต", "มาใหม่", "อีก {count} รายการ", "เปิด SONOFF Device Hub"),
+    "tr": ("Güncellemeler", "Yenilikler", "{count} tane daha", "SONOFF Device Hub’ı aç"),
+    "vi": ("Bản cập nhật", "Mới", "Còn {count} mục", "Mở SONOFF Device Hub"),
     "zh-hans": ("可更新", "新增", "另有 {count} 项", "前往 SONOFF Device Hub 查看"),
+    "zh-hant": ("更新", "新增", "另有 {count} 項", "開啟 SONOFF Device Hub"),
 }
 
 
 def _digest_text(language: str) -> tuple[str, str, str, str]:
     """Resolve the HA instance language using the panel's locale rules."""
     value = language.lower().replace("_", "-")
-    # Bare zh and Traditional Chinese must not select Simplified Chinese.
-    if value in {"zh-cn", "zh-sg", "zh-my"} or value.startswith("zh-hans"):
-        return _DIGEST_TEXT["zh-hans"]
-    return _DIGEST_TEXT.get(value) or _DIGEST_TEXT.get(value.partition("-")[0], _DIGEST_TEXT["en"])
+    # Respect explicit scripts before region aliases, as in the panel.
+    base, _, suffix = value.partition("-")
+    if base == "zh":
+        simplified = suffix.partition("-")[0] in {"hans", "cn", "sg", "my"}
+        return _DIGEST_TEXT["zh-hans" if simplified else "zh-hant"]
+    return _DIGEST_TEXT.get(value) or _DIGEST_TEXT.get(base, _DIGEST_TEXT["en"])
 
 
 DEVICE_DEBOUNCE = 10
