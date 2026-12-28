@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -184,7 +183,7 @@ class PackageTests(IsolatedAsyncioTestCase):
         await restored.async_restore_source(options)
         self.assertEqual(restored.source_options(), options)
         self.assertEqual(self.file.read_bytes(), old)
-        self.assertEqual((await restored.async_refresh())["source_mode"], "package")
+        self.assertEqual(restored.status()["source_mode"], "package")
         self.assertEqual(list((self.root/"www").rglob("*.*")), [self.file])
         (restored.package_dir / (restored.package.digest + ".zip")).write_bytes(b"bad")
         broken = Registry(self.hass, self.path, EventLog())
@@ -303,7 +302,6 @@ class PackageTests(IsolatedAsyncioTestCase):
         imported = self.registry.imported_at
         self.assertNotEqual(imported, self.registry.status()["built_at"])
         self.assertTrue(self.registry.source_key.endswith(self.registry.package.digest))
-        self.assertTrue(self.registry.path.name.endswith(sha256(self.registry.source_key.encode()).hexdigest()[:24]))
         self.assertEqual(parse_package(fixture()).digest, self.registry.package.digest)
         self.registry.cancel_preview("token", "admin")
         self.assertEqual(self.registry.imported_at, imported)

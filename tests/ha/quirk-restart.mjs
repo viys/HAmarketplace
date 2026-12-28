@@ -65,7 +65,6 @@ async function reboot(previous, version, clusters) {
   }, "new C3 boot", 120);
   assert.deepEqual(observed.clusters, clusters);
   await waitFor(() => admin.send(hub("get_status")), "restarted Hub entry");
-  await admin.send(hub("refresh_catalog"));
   await checkInstalled(version);
 }
 
@@ -148,6 +147,8 @@ try {
   console.log("PASS native admin authorization, owner isolation, cancellation and explicit approval");
 
   await reboot(firstBoot.boot, "1.0.0", [0, 0xfc11]);
+  await waitFor(async () => (await admin.send(hub("get_quirk"), scope)).quirk?.available_version === "2.0.0",
+    "newer fixture catalog");
   assert.equal((await admin.send(hub("get_quirk"), scope)).quirk.update_available, true);
   console.log("PASS install loads the native ZHA cluster after restart and detects the newer catalog version");
   await change("update", "2.0.0", [0, 0xfc11], [0, 0xfc12]);

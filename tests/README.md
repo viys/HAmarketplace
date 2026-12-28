@@ -4,7 +4,7 @@ Run these commands from the Hub repository root. Catalog projection tests build 
 
 | Coverage | Command |
 | --- | --- |
-| Catalog refresh and cache, Blueprint import, Quirk configuration and lifecycle | `python -B -m unittest discover -s tests` in a Home Assistant environment with ZHA dependencies |
+| Catalog load, Blueprint import, Quirk configuration and lifecycle | `python -B -m unittest discover -s tests` in a Home Assistant environment with ZHA dependencies |
 | Hub UI | `npm --prefix frontend ci`, `npm --prefix frontend run build`, then `npm --prefix frontend test`. The browser test uses Playwright Chromium. |
 | Hub Dashboard resource management | Run `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage` and repeat with `-Mode yaml`. Both select a SONOFF module with a compatible device binding from the working tree or a trusted `-ExtensionsZip <path>`. Only Hub operations and HA resources are tested. |
 | Quirk installation, update and removal | Run `pwsh -File tests/ha/run-quirk-restart.ps1` to check native cluster changes across three Home Assistant restarts. |

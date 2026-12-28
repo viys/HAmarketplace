@@ -109,7 +109,7 @@ class DeviceHubPanel extends LitElement {
       padding: 0 clamp(0.85rem, 3vw, 2.5rem) clamp(0.85rem, 2vw, 2rem);
     }
     h1, h2, h3, p { margin: 0; }
-    h1 { font-size: var(--ha-font-size-xl, 20px); line-height: 1.2; font-weight: var(--ha-font-weight-normal, 400); }
+    h1 { font-size: var(--ha-font-size-xl, 20px); line-height: var(--header-height, 56px); font-weight: var(--ha-font-weight-normal, 400); }
     h2 { font-size: clamp(1.05rem, 0.4vw + 1rem, 1.25rem); font-weight: 600; }
     h3 { font-size: clamp(1.1rem, 0.35vw + 1.05rem, 1.25rem); font-weight: 600; margin: 1.35rem 0 0.55rem; }
     /* Follow the HA app bar, including themes that color it. */
@@ -126,8 +126,8 @@ class DeviceHubPanel extends LitElement {
       display: flex;
       align-items: center;
       gap: 0.5rem;
-      min-height: var(--header-height, 56px);
-      padding-inline: 24px 12px;
+      height: var(--header-height, 56px);
+      padding-inline: 36px 12px;
       color: var(--app-header-text-color, var(--hub-ink));
       background: var(--hub-bar);
       border-bottom: var(--app-header-border-bottom, 1px solid var(--hub-edge));
@@ -1123,12 +1123,7 @@ class DeviceHubPanel extends LitElement {
         }
       }
       if (hub === undefined || sequence !== this.sequence) return;
-      let catalog = await call(hass, "get_catalog_status", isCatalog);
-      for (let count = 0; catalog.outcome === "refreshing" && count < 44; count += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        if (sequence !== this.sequence) return;
-        catalog = await call(hass, "get_catalog_status", isCatalog);
-      }
+      const catalog = await call(hass, "get_catalog_status", isCatalog);
       // Startup can finish without a verified catalog. Keep Retry available.
       if (catalog.freshness === "missing") throw new Error("missing catalog");
       // Home Assistant can write a Blueprint while this panel is gone. Re-read

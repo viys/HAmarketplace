@@ -218,8 +218,7 @@ class BlueprintLifecycle:
             await self._ensure_journal()
             if action == "import":
                 action = "install"
-            if action in {"install", "update"} and (getattr(self.registry, "catalog_file", None)
-                    or not getattr(self.registry, "allow_install", True)):
+            if action in {"install", "update"} and not getattr(self.registry, "allow_install", True):
                 raise LifecycleError("local_preview")
             if action not in {"install", "update", "restore", "remove"}:
                 raise LifecycleError("invalid_request")
@@ -261,7 +260,7 @@ class BlueprintLifecycle:
                 if references or active:
                     raise LifecycleError("blueprint_in_use")
             # Local deletion only needs the target and its automation references.
-            if action != "remove" and getattr(self.registry, "mode", None) != "local" and self.registry.status()["freshness"] != "fresh":
+            if action != "remove" and self.registry.status()["freshness"] != "fresh":
                 raise LifecycleError("stale_catalog")
             source_url = None
             catalog_digest = None
@@ -335,18 +334,11 @@ class BlueprintLifecycle:
             if plan.action in {"install", "update"}:
                 if not getattr(self.registry, "allow_install", True) or plan.source_url != self._import_url(plan.extension_id):
                     raise LifecycleError("plan_changed")
-                refresh = (self.registry.status() if getattr(self.registry, "mode", None) == "local"
-                           else await self.registry.async_refresh())
-                if refresh["freshness"] != "fresh" and getattr(self.registry, "mode", None) != "local":
+                # Approve against the catalog already in memory. Do not reload the ZIP.
+                if self.registry.catalog is None or self.registry.status()["freshness"] != "fresh":
                     raise LifecycleError("stale_catalog")
-                # Online refresh is preferred; keep a still-fresh cache if github.com pin fails.
-                if refresh["outcome"] not in {"updated", "unchanged"}:
-                    if self._catalog_digest() != plan.catalog_digest:
-                        raise LifecycleError("stale_catalog")
-                elif self._catalog_digest() != plan.catalog_digest:
-                    raise LifecycleError("plan_changed")
-                live = self._available_version(plan.extension_id)
-                if (live != plan.available_version or not getattr(self.registry, "allow_install", True)
+                if (self._catalog_digest() != plan.catalog_digest
+                        or self._available_version(plan.extension_id) != plan.available_version
                         or getattr(self.registry, "source_generation", 0) != plan.source_generation):
                     raise LifecycleError("plan_changed")
             if state["installed"].get(plan.journal_id) != plan.previous:

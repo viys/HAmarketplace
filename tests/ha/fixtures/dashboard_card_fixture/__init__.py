@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 from homeassistant.components import websocket_api
-from homeassistant.core import callback
 import probatio as p
 import yaml
 
@@ -65,15 +64,26 @@ async def async_setup(hass, config):
             "asset": f"{card_id}.js", "sequence": 1, "withdrawn": False,
         }
 
+    async def reload_fixture_catalog():
+        """Publish the current fixture revision into the live Hub catalog."""
+        from custom_components.sonoff_device_hub.runtime.runtime import active_runtime
+
+        runtime = active_runtime(hass)
+        if runtime is None:
+            return
+        await load_fixture_catalog(runtime.registry)
+        await runtime.async_catalog_changed()
+
     @websocket_api.websocket_command(p.All(p.Schema({
         "type": "dashboard_card_fixture/control",
         "revision": int, "bad": bool,
     }, required=True)))
     @websocket_api.require_admin
-    @callback
-    def control(_hass, connection, msg):
-        """Change fixture inputs without exposing a test path in Hub itself."""
+    @websocket_api.async_response
+    async def control(_hass, connection, msg):
+        """Change fixture inputs and reload the test catalog without a Hub refresh command."""
         mode.update(revision=msg["revision"], bad=msg["bad"])
+        await reload_fixture_catalog()
         connection.send_result(msg["id"])
 
     async def load_fixture_catalog(target):

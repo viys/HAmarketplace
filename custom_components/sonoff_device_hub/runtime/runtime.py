@@ -56,8 +56,7 @@ class Runtime:
 
     def __init__(
         self, hass: HomeAssistant, version: str,
-        *, catalog_file: str | None = None, catalog_mode: str | None = None,
-        catalog_install: bool = False,
+        *, catalog_mode: str | None = None, catalog_install: bool = False,
     ) -> None:
         """Create an entry's private cache path and process-local state."""
         self.hass = hass
@@ -67,7 +66,6 @@ class Runtime:
             hass,
             Path(hass.config.path(".storage", f"{DOMAIN}.catalog")),
             self.events,
-            catalog_file=catalog_file,
             mode=catalog_mode or "bundled", allow_install=catalog_install,
         )
         self.images = DeviceImages(self.registry)
@@ -160,7 +158,7 @@ class Runtime:
 
     async def async_ensure_quirk_binding(self, extension_id: str) -> ReviewedQuirkBinding:
         """Download one catalog quirk.py and bind it for prepare/approve."""
-        if self.registry.catalog_file or not self.registry.allow_install:
+        if not self.registry.allow_install:
             raise QuirkPreflightError("local_preview")
         await self.async_init_quirks()
         if self.quirks is None:
@@ -171,9 +169,8 @@ class Runtime:
         artifact_version = catalog_quirk_version(catalog_data, extension_id)
         existing = self.reviewed_quirks.get(extension_id)
         if existing is not None and (
-            self.registry.catalog_file is None
-            or (entry and self.registry.package is None and not existing.candidate.package_digest
-                and existing.candidate.commit == artifact_version)
+            entry and self.registry.package is None and not existing.candidate.package_digest
+            and existing.candidate.commit == artifact_version
         ):
             return existing
         if self.quirk_dir_for(extension_id) is None or artifact_version is None or not isinstance(entry, dict):

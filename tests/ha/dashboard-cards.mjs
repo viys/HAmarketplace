@@ -111,7 +111,6 @@ try {
       await panel.getByRole("button", { name: /TEST-PANEL/ }).click();
       await panel.getByRole("button", { name: "Uninstall", exact: true }).waitFor();
       await admin.send("dashboard_card_fixture/control", { revision: 2, bad: true });
-      await admin.send(domain + "/refresh_catalog");
       await page.reload();
       await panel.getByRole("button", { name: "Update", exact: true }).waitFor();
       await panel.getByRole("button", { name: "Back to Supported" }).click();
@@ -122,7 +121,6 @@ try {
     }
   } else {
     await admin.send("dashboard_card_fixture/control", { revision: 2, bad: true });
-    await admin.send(domain + "/refresh_catalog");
   }
 
   const upgrade = await readCard();

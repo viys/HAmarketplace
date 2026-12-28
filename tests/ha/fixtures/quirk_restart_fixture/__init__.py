@@ -50,8 +50,9 @@ async def async_setup(hass, config):
         active.original_signature = bare.original_signature
     boot = uuid4().hex
 
-    # Offer a newer catalog only after the installed module actually changes the native device.
-    revision = 2 if len(active.endpoints[1].in_clusters) > 1 else 1
+    def current_revision() -> int:
+        """Offer a newer catalog only after the installed module changes the native device."""
+        return 2 if len(active.endpoints[1].in_clusters) > 1 else 1
 
     def quirk_bytes(version: int) -> bytes:
         """Return one inert Quirk script for the requested catalog revision."""
@@ -75,12 +76,12 @@ async def async_setup(hass, config):
                 "match_rules": [{"id": "zha-fixture", "integration": "zha",
                                  "predicates": {"manufacturer": "SONOFF", "model": _MODEL}}],
             }],
-            "quirks": {_EXTENSION: {"version": f"{revision}.0.0", "download_url": path}},
+            "quirks": {_EXTENSION: {"version": f"{current_revision()}.0.0", "download_url": path}},
         }
         output = BytesIO()
         with ZipFile(output, "w") as archive:
             archive.writestr(ZipInfo("catalog.json"), json.dumps(catalog))
-            archive.writestr(ZipInfo(path), quirk_bytes(revision))
+            archive.writestr(ZipInfo(path), quirk_bytes(current_revision()))
         return parse_package(output.getvalue())
 
     async def offline_quirk(extension_id, entry, **kwargs):
@@ -88,6 +89,16 @@ async def async_setup(hass, config):
         assert extension_id == _EXTENSION
         version = int(entry["version"].split(".")[0])
         return extension_id, quirk_bytes(version)
+
+    async def reload_fixture_catalog():
+        """Publish the current fixture revision into a Hub entry that already restored."""
+        from custom_components.sonoff_device_hub.runtime.runtime import active_runtime
+
+        live = active_runtime(hass)
+        if live is None:
+            return
+        await load_fixture_catalog(live.registry)
+        await live.async_catalog_changed()
 
     @websocket_api.websocket_command(p.All(p.Schema({"type": "quirk_restart_fixture/status"}, required=True)))
     @websocket_api.require_admin
@@ -122,4 +133,13 @@ async def async_setup(hass, config):
     registry.Registry.async_restore_source = restore_fixture
     runtime.fetch_published_quirk = offline_quirk
     websocket_api.async_register_command(hass, fixture_status)
+    # A restart can restore the Hub entry before this fixture patches the registry.
+    await reload_fixture_catalog()
+
+    @callback
+    def _reload_after_start(_event):
+        """Catch a Hub restore that finished while this fixture was still starting."""
+        hass.async_create_task(reload_fixture_catalog())
+
+    hass.bus.async_listen_once("homeassistant_started", _reload_after_start)
     return True

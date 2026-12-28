@@ -72,7 +72,7 @@ Hub 打包把每张被引用的图片放在 extensions ZIP 的 `devices/images/<
 | --- | --- |
 | 前端静态检查 | `npm --prefix frontend run typecheck` 和 `npm --prefix frontend run lint`，分别检查类型和 lint。 |
 | 面板浏览器测试 | 构建后运行 `npm --prefix frontend test`。通过 Playwright Chromium 和模拟 HA 响应验证设备列表、目录来源、面板操作、Hub 地址和浏览器历史。 |
-| Python 单元测试 | 在有 HA 和 ZHA 依赖的环境中运行 `python -B -m unittest discover -s tests`。覆盖目录刷新与缓存、设备匹配、Blueprint、Quirk、Dashboard 卡片和诊断。 |
+| Python 单元测试 | 在有 HA 和 ZHA 依赖的环境中运行 `python -B -m unittest discover -s tests`。覆盖目录载入、设备匹配、Blueprint、Quirk、Dashboard 卡片和诊断。 |
 | Quirk 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-quirk-restart.ps1`。脚本使用本机回环端口 `18130`，验证权限、操作确认以及安装、更新和卸载后每次重启时 ZHA 原生集群的变化。设备为模拟设备，无需无线硬件。 |
 | Dashboard 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage`，再用 `-Mode yaml` 运行。两者分别使用本机回环端口 `18155` 和 `18156`，从工作区或可信的 `-ExtensionsZip <path>` 中选择一个已关联兼容设备的 SONOFF 自有模块，使用两台模拟设备验证 Hub 资源管理。两种模式都会传入损坏的模块内容，确认原资源仍可用后重新尝试更新。storage 模式另在目录变化后重新加载当前打开的支持的设备型号页，YAML 模式重新加载引用的资源文件。测试不操作卡片内部控件。 |
 

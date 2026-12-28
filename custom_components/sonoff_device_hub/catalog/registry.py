@@ -1,37 +1,27 @@
-"""Read the fixed C1 catalog and atomically retain its last valid snapshot."""
+"""Load the packaged Hub catalog and keep the last valid in-memory snapshot."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
-import json
-import os
 from pathlib import Path
-import re
-from tempfile import NamedTemporaryFile
 from time import monotonic
-from uuid import uuid4
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar
+from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 from homeassistant.core import HomeAssistant
 
 from .catalog_contract import validate_public_url
 from ..runtime.const import CONF_CATALOG_MODE, DOMAIN
-from ..runtime.events import EventLog, SAFE_ERRORS
-from .public_urls import FakeIpBlocked, public_connector
+from ..runtime.events import EventLog
+from .public_urls import public_connector
 from .registry_schema import CatalogError, MAX_BODY, SHA256, validate_catalog_bundle
 from .local_package import (
     MAX_UPLOAD, PUBLIC, Package, async_ensure_local, atomic_file, check_static, parse_package, publish,
 )
 
 HTTP_TIMEOUT = 20
-MAX_HISTORY = 10_000
-MAX_CACHE = 5 * MAX_BODY
-MANUAL_COOLDOWN = 10
-_ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{0,254}"')
 _USER_AGENT = "SONOFF-Device-Hub"
-_LOCAL_FILENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.json")
 _BUNDLED_SOURCE = "bundled"
 
 
@@ -46,11 +36,6 @@ def read_bundled_package() -> Package:
     if not path.is_file():
         raise CatalogError("package_invalid")
     return parse_package(path.read_bytes())
-
-
-def _cache_path(base: Path, source_key: str) -> Path:
-    """Cache file for one source, beside the base catalog path."""
-    return base.with_suffix(f".catalog-{sha256(source_key.encode()).hexdigest()[:24]}")
 
 
 @dataclass(frozen=True)
@@ -114,46 +99,25 @@ async def _fetch_bytes(
         return Response(response.status, response.headers.get("ETag"), bytes(body))
 
 
-def read_local_catalog(hass: HomeAssistant, filename: str) -> bytes:
-    """Read a bounded catalog from the HA config subtree, resolving symlinks first."""
-    if not _LOCAL_FILENAME.fullmatch(filename):
-        raise CatalogError("invalid_source_path")
-    config = Path(hass.config.path()).resolve()
-    expected = config / DOMAIN / "catalogs"
-    path = (expected / filename).resolve()
-    if not path.is_relative_to(expected) or not path.is_file():
-        raise CatalogError("artifact_unavailable")
-    with path.open("rb") as stream:
-        return stream.read(MAX_BODY + 1)
-
-
 class Registry:
-    """Own refresh and lifecycle of one active HA config entry."""
+    """Own the active packaged catalog for one HA config entry."""
 
     def __init__(
         self, hass: HomeAssistant, cache_path: Path, events: EventLog,
-        catalog_file: str | None = None,
         *, mode: str | None = None, allow_install: bool = False,
     ) -> None:
-        """Create an unloaded cache for the bundled or developer package catalog."""
+        """Create an unloaded holder for the bundled or developer package catalog."""
         self.hass = hass
         self.events = events
-        self.catalog_file = catalog_file
         self.base_path = cache_path
         self.mode = mode or "bundled"
         self.allow_fake_ip = False
         self.developer = False
         self.allow_install = self.mode in {"bundled", "package"} or allow_install
-        self.source_key = (
-            f"local:{catalog_file}" if catalog_file
-            else f"package:{self.mode}" if self.mode == "package"
-            else _BUNDLED_SOURCE
-        )
-        self.path = cache_path if not catalog_file and self.mode == "bundled" else _cache_path(cache_path, self.source_key)
+        self.source_key = f"package:{self.mode}" if self.mode == "package" else _BUNDLED_SOURCE
         self.catalog: CachedCatalog | None = None
         self.outcome = "idle"
         self.error: str | None = None
-        self._flight: asyncio.Task | None = None
         self._source_lock = asyncio.Lock()
         self.source_generation = 0
         self.package: Package | None = None
@@ -166,8 +130,6 @@ class Registry:
         self._cleanup_timer: asyncio.TimerHandle | None = None
         self.uploading = False
         self.mutation_lock = asyncio.Lock()
-        self._last_manual = float("-inf")
-        self._untrusted_cache = False
         self._closed = False
         self.after_catalog: Callable[[], Awaitable[None]] | None = None
 
@@ -261,11 +223,9 @@ class Registry:
         if mode == "package":
             self._note_package(package, self.imported_at)
         self.mode = mode
-        self.catalog_file = ""
         self.allow_install = True
         self.allow_fake_ip = False
         self.source_key = f"{mode}:{package.digest}"
-        self.path = _cache_path(self.base_path, self.source_key)
         self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
         self.outcome = "updated"
         self.error = None
@@ -315,8 +275,6 @@ class Registry:
     async def async_use_bundled(self) -> None:
         """Leave a developer ZIP and return to the shipped extensions archive."""
         async with self._source_lock:
-            if self._flight is not None and not self._flight.done():
-                await asyncio.shield(self._flight)
             if self.mode == "package" and self.package is not None:
                 self._note_package(self.package, self.imported_at)
             await self.async_load_bundled()
@@ -327,8 +285,6 @@ class Registry:
         if not self.developer:
             raise CatalogError("invalid_source_path")
         async with self._source_lock:
-            if self._flight is not None and not self._flight.done():
-                await asyncio.shield(self._flight)
             preview = self.preview
             if (self._closed or not preview or preview[:3] != (owner, token, self.source_generation)
                     or monotonic() >= preview[3]):
@@ -358,9 +314,8 @@ class Registry:
             self.package = package
             self._note_package(package, self.imported_at)
             self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
-            self.mode, self.catalog_file, self.allow_install, self.allow_fake_ip = "package", "", True, False
+            self.mode, self.allow_install, self.allow_fake_ip = "package", True, False
             self.source_key = "package:" + package.digest
-            self.path = _cache_path(self.base_path, self.source_key)
             self.source_generation += 1
             self.outcome, self.error = "updated", None
 
@@ -369,8 +324,6 @@ class Registry:
         if not self.developer:
             raise CatalogError("invalid_source_path")
         async with self._source_lock:
-            if self._flight is not None and not self._flight.done():
-                await asyncio.shield(self._flight)
             remembered, imported = self.remembered, self.remembered_imported_at
             if self._closed or remembered is None or not imported:
                 raise CatalogError("package_invalid")
@@ -397,92 +350,11 @@ class Registry:
             self.package = package
             self._note_package(package, imported)
             self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
-            self.mode, self.catalog_file, self.allow_install, self.allow_fake_ip = "package", "", True, False
+            self.mode, self.allow_install, self.allow_fake_ip = "package", True, False
             self.source_key = "package:" + package.digest
-            self.path = _cache_path(self.base_path, self.source_key)
             self.source_generation += 1
             self.preview = None
             self.outcome, self.error = "updated", None
-
-    async def async_load(self) -> None:
-        """Load the saved catalog on a worker before serving requests."""
-        try:
-            self.catalog = await self.hass.async_add_executor_job(self._read_cache)
-        except (OSError, CatalogError):
-            # Schema migrations and corrupt envelopes leave catalog=None; discard the
-            # unreadable file so a later network refresh can commit a fresh snapshot.
-            self.catalog = None
-            self._untrusted_cache = False
-            self.error = "cache_invalid"
-            self.outcome = "error"
-            self.events.record("cache_load_failure", error=self.error)
-            await self.hass.async_add_executor_job(self._discard_cache)
-            return
-        if self.catalog:
-            self.events.record("cache_load")
-
-    def _read_cache(self) -> CachedCatalog | None:
-        """Recover bounded, internally consistent data or refuse corrupted history."""
-        try:
-            with self.path.open("rb") as stream:
-                content = stream.read(MAX_CACHE + 1)
-        except FileNotFoundError:
-            return None
-        if len(content) > MAX_CACHE:
-            raise CatalogError("cache_invalid")
-
-        try:
-            envelope = json.loads(content)
-            if (
-                set(envelope) != {"schema", "wire", "etag", "checked", "history", "source"}
-                or envelope["schema"] != 1
-                or envelope["source"] != self.source_key
-            ):
-                raise ValueError
-            raw = envelope["wire"].encode("utf-8")
-            data = self._validate_bundle(raw)
-            checked = datetime.fromisoformat(envelope["checked"])
-            etag = envelope["etag"]
-            history = envelope["history"]
-            if (
-                checked.tzinfo != UTC
-                or (etag is not None and (not isinstance(etag, str) or not _ETAG.fullmatch(etag)))
-                or not isinstance(history, dict)
-                or len(history) > MAX_HISTORY
-                or any(
-                    not isinstance(key, str) or not isinstance(digest, str) or not SHA256.fullmatch(digest)
-                    for key, digest in history.items()
-                )
-            ):
-                raise ValueError
-        except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
-            raise CatalogError("cache_invalid") from None
-        return CachedCatalog(raw, data, etag, checked, history)
-
-    def _write_cache(self, catalog: CachedCatalog) -> None:
-        """Persist a private cache atomically without logging a local path."""
-        content = json.dumps({
-            "schema": 1, "wire": catalog.raw.decode("utf-8"),
-            "source": self.source_key,
-            "etag": catalog.etag, "checked": catalog.checked.isoformat(),
-            "history": catalog.history,
-        }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        if len(content) > MAX_CACHE:
-            raise CatalogError("history_limit")
-
-        # A sibling temporary file gives os.replace an atomic same-volume target.
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        stage = None
-        try:
-            with NamedTemporaryFile(dir=self.path.parent, prefix=".device-hub-", delete=False) as stream:
-                stage = Path(stream.name)
-                stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(stage, self.path)
-        finally:
-            if stage is not None:
-                stage.unlink(missing_ok=True)
 
     def status(self) -> dict:
         """Report whether a verified catalog is loaded. Local packages do not expire by age."""
@@ -500,40 +372,10 @@ class Registry:
             "package_built_at": saved.data.get("built_at") if saved else None,
             "active_digest": self.package.digest if self.package else None,
             "safe_error": self.error,
-            "local_preview": not self.allow_install or bool(self.catalog_file),
+            "local_preview": not self.allow_install,
             "source_mode": self.mode or "bundled",
             "developer": self.developer,
         }
-
-    async def async_refresh(self, *, manual: bool = False) -> dict:
-        """Join the active request or start one allowed refresh."""
-        async with self._source_lock:
-            if self._closed:
-                return self.status()
-            if self.mode == "bundled" and not self.catalog_file:
-                try:
-                    await self.async_load_bundled()
-                    if self.after_catalog is not None:
-                        await self.after_catalog()
-                except (OSError, CatalogError, ValueError):
-                    self.error, self.outcome = "package_invalid", "error"
-                return self.status()
-            if self.mode == "package" and not self.catalog_file:
-                return {**self.status(), "safe_error": "local_catalog"} if manual else self.status()
-            if not self.catalog_file:
-                return self.status()
-            if self._flight is None or self._flight.done():
-                now = monotonic()
-                if manual:
-                    if now - self._last_manual < MANUAL_COOLDOWN:
-                        return {**self.status(), "outcome": "rate_limited", "safe_error": "rate_limited"}
-                    self._last_manual = now
-                self._flight = self.hass.async_create_background_task(
-                    self._refresh(), "Sonoff Device Hub catalog refresh",
-                )
-            flight = self._flight
-        # An abandoned WebSocket request must not cancel other refresh callers.
-        return await asyncio.shield(flight)
 
     def source_options(self) -> dict:
         """Persist the active catalog mode and any remembered developer ZIP."""
@@ -545,24 +387,11 @@ class Registry:
         return options
 
     async def async_close(self) -> None:
-        """Stop the owned refresh and finish any persistence already in flight."""
+        """Stop delayed package cleanup for this config entry."""
         async with self._source_lock:
             self._closed = True
             if self._cleanup_timer:
                 self._cleanup_timer.cancel()
-            if self._flight is not None and not self._flight.done():
-                self._flight.cancel()
-                try:
-                    await self._flight
-                except asyncio.CancelledError:
-                    pass
-
-    def _discard_cache(self) -> None:
-        """Remove an unreadable cache file so the next refresh can rewrite it."""
-        try:
-            self.path.unlink(missing_ok=True)
-        except OSError:
-            pass
 
     def catalog_token(self) -> str | None:
         """Identify the cached catalog bytes for cursors and in-flight checks."""
@@ -570,72 +399,6 @@ class Registry:
             return self.package.digest
         return None if self.catalog is None else self.catalog.digest
 
-    def _accept_bundle(self, raw: bytes, etag: str | None, checked: datetime) -> CachedCatalog:
-        """Validate one catalog and keep its wire bytes."""
-        return CachedCatalog(raw, self._validate_bundle(raw), etag, checked, {})
-
     def _validate_bundle(self, raw: bytes) -> dict:
         """Accept only the current catalog protocol."""
         return validate_catalog_bundle(raw)
-
-    async def _refresh(self) -> dict:
-        """Validate, expand devices, persist, then expose the result of one refresh."""
-        correlation = uuid4()
-        start = monotonic()
-        previous = self.catalog
-        self.outcome = "refreshing"
-        self.events.record("refresh_start", correlation=correlation)
-        stage = "refresh_failure"
-        try:
-            raw = await self.hass.async_add_executor_job(read_local_catalog, self.hass, self.catalog_file)
-            response = Response(200, body=raw)
-
-            etag = response.etag if response.etag and _ETAG.fullmatch(response.etag) else None
-            checked = datetime.now(UTC)
-            if response.status == 304:
-                if previous is None:
-                    raise CatalogError("missing_cache")
-                candidate = replace(previous, etag=etag or previous.etag, checked=checked)
-            elif response.status == 200:
-                stage = "validation_rejected"
-                candidate = await self.hass.async_add_executor_job(self._accept_bundle, response.body, etag, checked)
-            else:
-                raise CatalogError("http_status")
-
-            stage = "cache_save_failure"
-            write = self.hass.async_add_executor_job(self._write_cache, candidate)
-            try:
-                await asyncio.shield(write)
-            except asyncio.CancelledError:
-                try:
-                    await write
-                except (OSError, CatalogError):
-                    pass
-                raise
-        except (CatalogError, TimeoutError, ClientError, OSError) as error:
-            if isinstance(error, CatalogError):
-                code = str(error)
-            elif stage == "cache_save_failure":
-                code = "cache_write"
-            elif isinstance(error, TimeoutError):
-                code = "timeout"
-            elif self.mode == "custom" and isinstance(getattr(error, "os_error", error), FakeIpBlocked):
-                # aiohttp wraps resolver failures in a connector error.
-                code = "fake_ip_blocked"
-            else:
-                code = "offline"
-            self.error = code if code in SAFE_ERRORS else "invalid_schema"
-            self.outcome = "error"
-            self.events.record(stage, correlation=correlation, error=self.error,
-                               duration_ms=int((monotonic() - start) * 1000))
-        else:
-            self.catalog = candidate
-            self.error = None
-            # Compare installed versions before the panel sees this refresh as finished.
-            if self.after_catalog is not None:
-                await self.after_catalog()
-            self.outcome = "updated" if response.status == 200 else "unchanged"
-            self.events.record("cache_save", correlation=correlation)
-            self.events.record(f"refresh_{response.status}", correlation=correlation,
-                               duration_ms=int((monotonic() - start) * 1000))
-        return self.status()

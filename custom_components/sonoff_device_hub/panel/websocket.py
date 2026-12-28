@@ -23,12 +23,12 @@ from ..blueprints.blueprint_journal import JournalError
 from ..blueprints.blueprint_lifecycle import LifecycleError
 from ..blueprints.blueprint_target import TargetError
 from ..cards.card_asset import CardError
-from ..runtime.const import CONF_CATALOG_FILE, CONF_CATALOG_LOCAL_DIGEST, DOMAIN
+from ..runtime.const import DOMAIN
 from ..runtime.events import SAFE_ERRORS
 from ..quirks.quirk_config import zha_configured
-from ..quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, ReviewedQuirkBinding
+from ..quirks.quirk_lifecycle import GLOBAL_DEVICE_ID
 from ..quirks.quirk_preflight import QuirkPreflightError
-from ..catalog.registry_schema import CatalogError, MAX_BODY
+from ..catalog.registry_schema import CatalogError
 from ..runtime.runtime import API_VERSION, CAPABILITIES, Runtime, active_runtime
 
 DEFAULT_LIMIT = 50
@@ -215,7 +215,7 @@ async def _handle(
             connection.send_error(message_id, code, "Catalog source could not be saved")
             return
         entry = hass.config_entries.async_entries(DOMAIN)[0]
-        options = {key: value for key, value in entry.options.items() if key not in {CONF_CATALOG_FILE, CONF_CATALOG_LOCAL_DIGEST}}
+        options = dict(entry.options)
         options.update(registry.source_options())
         hass.config_entries.async_update_entry(entry, options=options)
         if msg.get("token") and registry.package:
@@ -230,9 +230,6 @@ async def _handle(
         reply = {"seen": current is runtime.registry.catalog and await runtime.discovery.async_seen(
             view, connection.user.id, msg,
         )}
-    elif suffix == "refresh_catalog":
-        reply = await runtime.registry.async_refresh(manual=True)
-        # Quirk artifacts download on Install/Update only; journal stays for display.
     elif suffix == "compare_extension_updates":
         # The panel asks for this each time it is shown. Re-read installed files
         # against the catalog already in memory. Do not fetch the catalog again.
@@ -269,7 +266,7 @@ async def _handle(
                 reply = {"items": items, "entity": climates[0] if len(climates) == 1 else None}
             else:
                 remove = suffix == "remove_dashboard_card"
-                if not remove and (runtime.registry.catalog_file or not runtime.registry.allow_install):
+                if not remove and not runtime.registry.allow_install:
                     raise CardError("local_preview")
                 await runtime.cards.async_change(
                     msg["card_id"], resolve_card, digest=msg.get("sha256"), selection=msg.get("selection"), remove=remove,
@@ -393,81 +390,48 @@ async def _quirk(runtime: Runtime, owner: str, suffix: str, msg: dict) -> dict:
         raise QuirkPreflightError("zha_not_configured")
 
     if suffix == "get_quirk":
-        binding = runtime.binding_for(extension_id=extension_id)
-        if binding is not None and runtime.registry.catalog_file is None:
-            display = ReviewedQuirkBinding(
-                binding.lifecycle, device_id or binding.device_id, binding.candidate,
-            )
-            return {"quirk": await binding.lifecycle.async_auto_verify(owner, display)}
         return {
             "quirk": await runtime.async_quirk_display_status(
                     extension_id, owner=owner, device_id=device_id, device_model=device_model,
             ),
         }
 
-    if runtime.registry.catalog_file is not None:
-        await runtime.async_init_quirks()
-        lifecycle = runtime.quirks
-        if lifecycle is None:
-            raise QuirkPreflightError("quirk_unavailable")
-        if suffix == "prepare_quirk":
-            action = msg["action"]
-            candidate = None
-            generation = runtime.registry.source_generation
-            if action != "remove":
-                binding = await runtime.async_ensure_quirk_binding(extension_id)
-                candidate = binding.candidate
-            return await lifecycle.async_prepare(
-                owner, GLOBAL_DEVICE_ID, action, extension_id, candidate, source_generation=generation,
-            )
-        result = {}
-        if suffix == "approve_quirk":
-            # The original plan owns the approved bytes even if the catalog refreshed.
-            approval = await lifecycle.async_approve(
-                owner, msg["plan_id"], extension_id=extension_id,
-                remove_only=bool(runtime.registry.catalog_file) or not runtime.registry.allow_install,
-                source_generation=runtime.registry.source_generation,
-            )
-            result["restart_required"] = approval["restart_required"]
-        else:
-            operation_id = msg["operation_id"]
-            active = lifecycle.status()
-            if active.get("extension_id") != extension_id or active.get("operation_id") != operation_id:
-                raise QuirkPreflightError("invalid_operation")
-            if suffix == "verify_quirk":
-                await lifecycle.async_verify(owner, operation_id)
-            else:
-                await lifecycle.async_rollback(owner, operation_id)
-        result["quirk"] = await runtime.async_quirk_display_status(
-            extension_id, owner=owner, device_id=device_id, device_model=device_model,
+    await runtime.async_init_quirks()
+    lifecycle = runtime.quirks
+    if lifecycle is None:
+        raise QuirkPreflightError("quirk_unavailable")
+    if suffix == "prepare_quirk":
+        action = msg["action"]
+        candidate = None
+        generation = runtime.registry.source_generation
+        if action != "remove":
+            binding = await runtime.async_ensure_quirk_binding(extension_id)
+            candidate = binding.candidate
+        return await lifecycle.async_prepare(
+            owner, GLOBAL_DEVICE_ID, action, extension_id, candidate, source_generation=generation,
         )
-        return result
-
-    binding = await runtime.async_ensure_quirk_binding(extension_id)
-    lifecycle = binding.lifecycle
-    candidate = binding.candidate
-    # Always operate on the model-global journal key; device_id is UI context only.
-    display = ReviewedQuirkBinding(lifecycle, device_id or binding.device_id, candidate)
-    match suffix:
-        case "prepare_quirk":
-            action = msg["action"]
-            return await lifecycle.async_prepare(
-                owner, GLOBAL_DEVICE_ID, action, candidate.extension_id,
-                candidate if action != "remove" else None,
-            )
-        case "approve_quirk":
-            approval = await lifecycle.async_approve(owner, msg["plan_id"], binding=binding)
-            return {"quirk": lifecycle.describe(owner, display), "restart_required": approval["restart_required"]}
-        case "verify_quirk" | "rollback_quirk":
-            operation_id = msg["operation_id"]
-            if lifecycle.describe(owner, display)["operation_id"] != operation_id:
-                raise QuirkPreflightError("invalid_operation")
-            if suffix == "verify_quirk":
-                await lifecycle.async_verify(owner, operation_id)
-            else:
-                await lifecycle.async_rollback(owner, operation_id)
-            return {"quirk": lifecycle.describe(owner, display)}
-    return {"quirk": lifecycle.describe(owner, display)}
+    result = {}
+    if suffix == "approve_quirk":
+        # The original plan owns the approved bytes even if the catalog source changed.
+        approval = await lifecycle.async_approve(
+            owner, msg["plan_id"], extension_id=extension_id,
+            remove_only=not runtime.registry.allow_install,
+            source_generation=runtime.registry.source_generation,
+        )
+        result["restart_required"] = approval["restart_required"]
+    else:
+        operation_id = msg["operation_id"]
+        active = lifecycle.status()
+        if active.get("extension_id") != extension_id or active.get("operation_id") != operation_id:
+            raise QuirkPreflightError("invalid_operation")
+        if suffix == "verify_quirk":
+            await lifecycle.async_verify(owner, operation_id)
+        else:
+            await lifecycle.async_rollback(owner, operation_id)
+    result["quirk"] = await runtime.async_quirk_display_status(
+        extension_id, owner=owner, device_id=device_id, device_model=device_model,
+    )
+    return result
 
 
 
@@ -488,17 +452,12 @@ def register_commands(hass: HomeAssistant) -> None:
             "mode": probatio.All(str, probatio.Match(r"^(bundled|package)\Z")),
             probatio.Optional("token"): _OPERATION,
             probatio.Optional("digest"): _DIGEST,
-            probatio.Optional("url"): probatio.All(str, probatio.Length(max=2048)),
-            probatio.Optional("pasted"): probatio.All(str, probatio.Length(max=MAX_BODY)),
-            probatio.Optional("allow_install"): bool,
-            probatio.Optional("allow_fake_ip"): bool,
         },
         "get_quirk": {**device, probatio.Optional("extension_id"): _EXTENSION},
         "prepare_quirk": {"action": _QUIRK_ACTION, **device, probatio.Optional("extension_id"): _EXTENSION},
         "approve_quirk": {"plan_id": _OPERATION, **device, probatio.Optional("extension_id"): _EXTENSION},
         "verify_quirk": {"operation_id": _OPERATION, **device},
         "rollback_quirk": {"operation_id": _OPERATION, **device},
-        "refresh_catalog": {},
         "compare_extension_updates": {},
         "mark_extensions_seen": {
             "device_id": _DEVICE,

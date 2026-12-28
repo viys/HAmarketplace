@@ -70,10 +70,10 @@ export interface QuirkPlan {
   backup: { source: string; destination: string } | null;
 }
 export interface Catalog {
-  freshness: "fresh" | "stale" | "missing";
+  freshness: "fresh" | "missing";
   last_checked_at: string | null;
   generated_at: string | null;
-  outcome: "idle" | "refreshing" | "updated" | "unchanged" | "error" | "rate_limited";
+  outcome: "idle" | "updated" | "unchanged" | "error";
   safe_error: string | null;
   local_preview?: boolean;
   source_mode?: "bundled" | "package";
@@ -258,8 +258,8 @@ export function isCatalog(value: unknown): value is Catalog {
     (value.developer === undefined || typeof value.developer === "boolean") &&
     (value.source_mode === undefined || value.source_mode === "bundled" || value.source_mode === "package") &&
     (value.active_digest === undefined || value.active_digest === null || typeof value.active_digest === "string") &&
-    ["fresh", "stale", "missing"].includes(String(value.freshness)) &&
-    ["idle", "refreshing", "updated", "unchanged", "error", "rate_limited"].includes(String(value.outcome)) &&
+    ["fresh", "missing"].includes(String(value.freshness)) &&
+    ["idle", "updated", "unchanged", "error"].includes(String(value.outcome)) &&
     (value.safe_error === null || typeof value.safe_error === "string") &&
     [value.last_checked_at, value.generated_at].every((time) =>
       time === null || (typeof time === "string" && Number.isFinite(Date.parse(time))));

@@ -83,10 +83,8 @@ class ExtensionDiscovery:
             current = registry.catalog
             if not current or not current.data.get("devices"):
                 return
-            # ZIP digests identify content, not a source. Never persist a custom URL.
-            source = registry.mode or "official"
-            if source == "custom" or registry.catalog_file:
-                source = sha256(registry.source_key.encode()).hexdigest()
+            # Keep New history on the two packaged sources the panel already uses.
+            source = registry.mode if registry.mode in {"bundled", "package"} else "bundled"
             try:
                 if self._state is None:
                     self._state = await self._load()

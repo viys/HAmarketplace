@@ -52,13 +52,11 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
             patch.object(runtime, "async_ensure_quirk_binding", AsyncMock(return_value=binding)),
             patch.object(runtime, "binding_for", return_value=binding),
         ):
-            for catalog_file in ("", None):
-                runtime.registry.catalog_file = catalog_file
-                for changed in (False, True):
-                    runtime.quirks.async_approve.return_value = {"state": "idle", "restart_required": changed}
-                    result = await _quirk(runtime, "admin", "approve_quirk", {**scope, "plan_id": "b"*32})
-                    self.assertEqual(result, {"quirk": scope, "restart_required": changed})
-                    self.assertEqual(await _quirk(runtime, "admin", "get_quirk", scope), {"quirk": scope})
+            for changed in (False, True):
+                runtime.quirks.async_approve.return_value = {"state": "idle", "restart_required": changed}
+                result = await _quirk(runtime, "admin", "approve_quirk", {**scope, "plan_id": "b"*32})
+                self.assertEqual(result, {"quirk": scope, "restart_required": changed})
+                self.assertEqual(await _quirk(runtime, "admin", "get_quirk", scope), {"quirk": scope})
 
     async def test_mqtt_device_cannot_select_a_model_quirk(self) -> None:
         """Device requests require a compatible Quirk even with an explicit catalog ID."""

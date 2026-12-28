@@ -1,34 +1,19 @@
-"""Exercise refresh and persistence with the device-first catalog format."""
+"""Exercise catalog restore and load with the device-first catalog format."""
 
 import asyncio
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, patch
 
-from custom_components.sonoff_device_hub import _refresh_until_reachable
 from custom_components.sonoff_device_hub.runtime.developer import developer_enabled
 from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, build_view
 from custom_components.sonoff_device_hub.runtime.events import EventLog
-from custom_components.sonoff_device_hub.catalog.registry import Registry, read_local_catalog
+from custom_components.sonoff_device_hub.catalog.registry import Registry
 from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError
 from custom_components.sonoff_device_hub.catalog.public_urls import PublicResolver
 from support.bundled_package import write_bundled_package
-
-
-DEVICE = {
-    "id": "test-panel",
-    "manufacturer": "SONOFF",
-    "model": ["TEST-PANEL"],
-    "match_rules": [
-        {"id": "panel-zha", "integration": "zha", "predicates": {"manufacturer": "SONOFF", "model": "TEST-PANEL"}},
-        {"id": "panel-mqtt", "integration": "mqtt", "predicates": {"manufacturer": "SONOFF", "model_id": "TEST-PANEL"}},
-    ],
-    "blueprints": {"test_contact_link": ["zha"]},
-    "quirks": ["test-panel-quirk"],
-}
 
 
 class FakeHass:
@@ -39,12 +24,12 @@ class FakeHass:
         return await asyncio.to_thread(target, *args)
 
     def async_create_background_task(self, coro, name):
-        """Schedule a named refresh task."""
+        """Schedule a named background task."""
         return asyncio.create_task(coro, name=name)
 
 
-class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
-    """Exercise bundled catalog refresh and isolated local files."""
+class CatalogLoadTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise bundled restore, damaged archives and Local ZIP recovery."""
 
     async def asyncSetUp(self):
         """Make independent cache and HA config paths for each test."""
@@ -60,28 +45,9 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.enterContext(patch("homeassistant.helpers.network.get_url", return_value="http://127.0.0.1:18123"))
 
-    def catalog(self, version="1.0.0"):
-        """Build a valid schema 1 body with one device, Blueprint and Quirk."""
-        return json.dumps({
-            "schema_version": 1, "dashboard": {},
-            "devices": [{
-                "id": DEVICE["id"], "manufacturer": DEVICE["manufacturer"], "model": DEVICE["model"],
-                "match_rules": DEVICE["match_rules"],
-                "blueprints": {"test_contact_link": ["zha"]}, "quirks": ["test-panel-quirk"],
-            }],
-            "blueprints": {"test_contact_link": {
-                "version": version,
-                "import_url": "blueprints/automation/sonoff/test_contact_link.yaml",
-            }},
-            "quirks": {"test-panel-quirk": {
-                "version": "1.0.0",
-                "download_url": "quirks/test-panel-quirk/quirk.py",
-            }},
-        }).encode()
-
-    async def test_bundled_refresh_reloads_the_shipped_archive(self):
-        """Startup and refresh read the packaged extensions ZIP without a network request."""
-        registry = Registry(self.hass, self.cache, EventLog(), catalog_file="")
+    async def test_bundled_restore_loads_the_shipped_archive(self):
+        """Startup reads the packaged extensions ZIP without a network request."""
+        registry = Registry(self.hass, self.cache, EventLog())
         await registry.async_restore_source({})
         self.assertEqual(registry.mode, "bundled")
         self.assertTrue(registry.allow_install)
@@ -90,51 +56,21 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["active_digest"], registry.package.digest)
         self.assertIsNone(status["package_digest"])
         self.assertIsNone(status["imported_at"])
-        write_bundled_package(self.bundled, version="2.0.0")
-        self.assertEqual((await registry.async_refresh())["outcome"], "updated")
-        self.assertEqual(registry.catalog.data["blueprints"]["test_contact_link"]["version"], "2.0.0")
+        self.assertEqual(status["freshness"], "fresh")
+        self.assertEqual(status["outcome"], "updated")
 
     async def test_invalid_bundled_archive_keeps_the_last_catalog(self):
         """A damaged shipped archive reports an error and leaves the previous catalog."""
-        registry = Registry(self.hass, self.cache, EventLog(), catalog_file="")
+        registry = Registry(self.hass, self.cache, EventLog())
         await registry.async_restore_source({})
         original = registry.catalog.raw
         self.bundled.write_bytes(b"not-a-zip")
-        self.assertEqual((await registry.async_refresh())["safe_error"], "package_invalid")
+        with self.assertRaises(CatalogError):
+            await registry.async_load_bundled()
         self.assertEqual(registry.catalog.raw, original)
-
-    async def test_refresh_compares_extensions_before_the_panel_sees_it(self):
-        """A finished bundled refresh includes the version comparison."""
-        registry = Registry(self.hass, self.cache, EventLog(), catalog_file="")
         await registry.async_restore_source({})
-        seen = []
-
-        async def after_catalog():
-            seen.append(registry.outcome)
-
-        registry.after_catalog = after_catalog
-        self.assertEqual((await registry.async_refresh())["outcome"], "updated")
-        self.assertEqual(seen, ["updated"])
-
-    async def test_local_accepts_rebuild_and_keeps_separate_last_good(self):
-        """Replace local bytes at the same revision without a network fetch."""
-        path = self.root / "sonoff_device_hub" / "catalogs" / "preview.json"
-        path.parent.mkdir(parents=True)
-        path.write_bytes(self.catalog())
-        registry = Registry(self.hass, self.cache, EventLog(), catalog_file=path.name)
-        await registry.async_load()
-        self.assertTrue((await registry.async_refresh())["local_preview"])
-        path.write_bytes(self.catalog(version="2.0.0"))
-        await registry.async_refresh()
-        self.assertEqual(registry.catalog.data["blueprints"]["test_contact_link"]["version"], "2.0.0")
-        path.write_bytes(b"invalid")
-        self.assertEqual((await registry.async_refresh())["safe_error"], "invalid_json")
-        self.assertEqual(registry.catalog.raw, self.catalog(version="2.0.0"))
-        with self.assertRaisesRegex(CatalogError, "invalid_source_path"):
-            read_local_catalog(self.hass, "../private.json")
-        other = Registry(self.hass, self.cache, EventLog(), catalog_file="")
-        await other.async_load()
-        self.assertIsNone(other.catalog)
+        self.assertEqual(registry.catalog.raw, original)
+        self.assertEqual(registry.error, "package_invalid")
 
     async def test_legacy_remote_options_restore_the_bundled_catalog(self):
         """Ignore saved Official, Custom URL and Paste JSON options after an upgrade."""
@@ -232,44 +168,3 @@ class CatalogBundleTests(unittest.IsolatedAsyncioTestCase):
         view = build_view(devices, registry.catalog.data, "0.4.0", updates)
         self.assertTrue(view.devices[0]["update_available"])
         self.assertIn("test_contact_link", {row["id"] for row in view.blueprints("panel")})
-
-
-class StartupRefreshRetryTests(unittest.IsolatedAsyncioTestCase):
-    """Startup repeats only a refresh that never reached the catalog host."""
-
-    async def test_retries_offline_and_timeout_then_keeps_a_reached_catalog(self):
-        """Two unreachable attempts wait, and the successful attempt ends the loop."""
-        responses = [
-            {"outcome": "error", "safe_error": "offline"},
-            {"outcome": "error", "safe_error": "timeout"},
-            {"outcome": "unchanged", "safe_error": None},
-        ]
-        calls = []
-        sleeps = []
-
-        async def refresh():
-            calls.append("refresh")
-            return responses[len(calls) - 1]
-
-        async def sleep(delay):
-            sleeps.append(delay)
-
-        status = await _refresh_until_reachable(refresh, sleep)
-        self.assertEqual(status["outcome"], "unchanged")
-        self.assertEqual(sleeps, [5, 10])
-        self.assertEqual(len(calls), 3)
-
-    async def test_schema_error_is_not_retried(self):
-        """A catalog that was reached but rejected stays failed without another request."""
-        calls = []
-
-        async def refresh():
-            calls.append("refresh")
-            return {"outcome": "error", "safe_error": "invalid_schema"}
-
-        async def sleep(delay):
-            raise AssertionError(delay)
-
-        status = await _refresh_until_reachable(refresh, sleep)
-        self.assertEqual(status["safe_error"], "invalid_schema")
-        self.assertEqual(calls, ["refresh"])

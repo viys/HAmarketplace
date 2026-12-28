@@ -179,6 +179,14 @@ test("The app bar returns to the parent list and keeps one row on narrow screens
     await page.evaluate(() => { window.discovery.failCard = false; });
     await entry.waitFor();
     assert.equal(await title.innerText(), "Sonoff Device Hub");
+    // Match the native To-do lists title inset when the sidebar is docked.
+    assert.equal((await title.boundingBox()).x - (await bar.boundingBox()).x, 36);
+    // The bottom border stays inside the themed bar height.
+    assert.equal((await bar.boundingBox()).height, 56);
+    await bar.evaluate(el => el.style.setProperty("--header-height", "64px"));
+    assert.equal(await title.evaluate(el => getComputedStyle(el).lineHeight), "64px");
+    assert.equal((await bar.boundingBox()).height, 64);
+    await bar.evaluate(el => el.style.removeProperty("--header-height"));
     assert.equal(await bar.locator("[aria-pressed]").count(), 0);
     assert.equal(await back.count(), 0);
 
@@ -272,8 +280,7 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
           if (message.type === "sonoff_device_hub/get_status") {
             return new Promise((resolve, reject) => requests.push({ message, resolve, reject }));
           }
-          if (message.type === "sonoff_device_hub/get_catalog_status"
-              || message.type === "sonoff_device_hub/refresh_catalog") {
+          if (message.type === "sonoff_device_hub/get_catalog_status") {
             if (state.missing) return Promise.resolve({
               revision: null, freshness: "missing", outcome: "error",
               last_checked_at: null, generated_at: null, safe_error: "offline",
@@ -423,7 +430,6 @@ test("My Devices combines local filters, keeps separate searches and recounts af
               return { api_version: 1, app_version: "0.4.8", readiness: "ready",
                 capabilities: ["status", "catalog", "discovery", "diagnostics"] };
             case "sonoff_device_hub/get_catalog_status":
-            case "sonoff_device_hub/refresh_catalog":
               return { revision: 1, freshness: "fresh", outcome: "updated",
                 last_checked_at: null, generated_at: null, safe_error: null };
             case "sonoff_device_hub/compare_extension_updates": return { compared: true };
@@ -903,10 +909,6 @@ test("Device views share artwork, link only to individual devices and keep Suppo
         },
         callWS: async (message) => {
           switch (message.type) {
-            case "sonoff_device_hub/refresh_catalog":
-              if (window.modelFixture.hold) await new Promise(resolve => { window.modelFixture.finish = resolve; });
-              return { freshness: "fresh", outcome: window.modelFixture.outcome, last_checked_at: null,
-                generated_at: null, safe_error: window.modelFixture.outcome === "updated" ? null : window.modelFixture.outcome };
             case "sonoff_device_hub/get_status":
               return { api_version: 1, app_version: "0.4.8", readiness: "ready",
                 capabilities: ["status", "catalog", "discovery", "diagnostics"] };
@@ -1159,8 +1161,7 @@ test("Artwork survives leaving the panel and is released only when the catalog r
           switch (type.split("/")[1]) {
             case "get_status": return { api_version: 1, app_version: "0.4.8", readiness: "ready",
               capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-            case "get_catalog_status":
-            case "refresh_catalog": return { revision: 1, freshness: "fresh", outcome: "updated",
+            case "get_catalog_status": return { revision: 1, freshness: "fresh", outcome: "updated",
               last_checked_at: null, generated_at: null, safe_error: null };
             case "compare_extension_updates": return { compared: true };
             case "list_devices": return page([{ id: "a", name: "Test valve", integration: "zha", model: "TEST-VALVE",
@@ -1439,10 +1440,6 @@ test("device-first home opens a managed device detail without top-level extensio
             case "sonoff_device_hub/get_catalog_status":
               return { revision: 3, freshness: "fresh", outcome: "updated",
                 last_checked_at: null, generated_at: null, safe_error: null };
-            case "sonoff_device_hub/refresh_catalog":
-              if (fixture.holdRefresh) await new Promise(resolve => { fixture.finishRefresh = resolve; });
-              return { revision: 3, freshness: "fresh", outcome: fixture.refreshError ?? "updated",
-                last_checked_at: null, generated_at: null, safe_error: fixture.refreshError ?? null };
             case "sonoff_device_hub/list_devices":
               return { items: [{
                 id: "dev-1", name: "TEST-PANEL", model: "TEST-PANEL", integration: "zha",
@@ -1780,7 +1777,6 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
               capabilities: ["status", "catalog", "discovery", "diagnostics"],
             };
             if (message.type === "sonoff_device_hub/get_catalog_status") return snapshot();
-            if (message.type === "sonoff_device_hub/refresh_catalog") return { ...snapshot(), safe_error: "local_catalog" };
             if (message.type === "sonoff_device_hub/get_catalog_source") return {
               mode: state.mode, developer: true, allow_install: true,
             };

@@ -1,6 +1,5 @@
 """Set up the read-only Device Hub panel and its entry-owned state."""
 
-import asyncio
 import logging
 
 from homeassistant.components import frontend
@@ -26,28 +25,6 @@ CONFIG_SCHEMA = vol.Schema({
         vol.Optional(CONF_DEVELOPER, default=False): bool,
     }),
 }, extra=vol.ALLOW_EXTRA)
-# Container DNS is often down for the first request. These waits stay off the setup path.
-_STARTUP_REFRESH_DELAYS = (5, 10, 20, 40)
-
-
-def _refresh_unreachable(status: dict) -> bool:
-    """True when this attempt did not reach the catalog host."""
-    return status.get("outcome") == "error" and status.get("safe_error") in {"offline", "timeout"}
-
-
-async def _refresh_until_reachable(refresh, sleep=asyncio.sleep) -> dict:
-    """Retry a startup refresh only while the catalog host cannot be contacted.
-
-    A schema or cache error is final. The last valid catalog stays in place
-    until a later attempt replaces it.
-    """
-    status = await refresh()
-    for delay in _STARTUP_REFRESH_DELAYS:
-        if not _refresh_unreachable(status):
-            return status
-        await sleep(delay)
-        status = await refresh()
-    return status
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -68,10 +45,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
 
     integration = await async_get_integration(hass, DOMAIN)
     version = str(integration.version)
-    runtime = Runtime(
-        hass, version, catalog_file="", catalog_mode="bundled",
-        catalog_install=True,
-    )
+    runtime = Runtime(hass, version, catalog_mode="bundled", catalog_install=True)
     runtime.registry.developer = developer_enabled(hass)
     await runtime.registry.async_restore_source(entry.options)
     await runtime.cards.async_load()
@@ -92,12 +66,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     runtime.events.record("setup")
 
-    async def _startup_refresh() -> None:
-        """Refresh catalog and load the quirk journal; artifacts download on Install."""
+    async def _startup() -> None:
+        """Finish late Quirk setup and start notifications after HA is ready."""
         had_quirks = runtime.quirks is not None
-        await _refresh_until_reachable(runtime.registry.async_refresh)
         await runtime.async_init_quirks()
-        # The refresh already compared versions. Repeat only if the journal just became readable.
+        # Setup already compared versions. Repeat only if the journal just became readable.
         if runtime.quirks is not None and not had_quirks:
             await runtime.async_refresh_extension_updates()
 
@@ -110,7 +83,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
 
         entry.async_on_unload(async_at_started(hass, _start_notifications))
 
-    entry.async_create_background_task(hass, _startup_refresh(), "Sonoff Device Hub startup refresh")
+    entry.async_create_background_task(hass, _startup(), "Sonoff Device Hub startup")
     return True
 
 

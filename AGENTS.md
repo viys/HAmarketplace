@@ -108,7 +108,7 @@ Vite writes `panel.js` and `THIRD_PARTY_LICENSES.md` to `custom_components/sonof
 ## Changes
 
 - Make the smallest change that addresses the root cause. Reuse existing code before adding helpers. Comment new functions and important steps. Check timing, state transitions, concurrency, and timeouts when they apply.
-- Preserve licenses, Quirk provenance, Home Assistant authorization checks, user-owned files, and automation references. Keep the last valid catalog when refresh fails.
+- Preserve licenses, Quirk provenance, Home Assistant authorization checks, user-owned files, and automation references. Keep the last valid catalog when a load fails.
 - Use an isolated Home Assistant instance and simulated devices for unattended tests.
 - Get explicit approval before a release, a production catalog change, a destructive operation, or a write to a real device.
 - When a workflow, publish path, command, or other behavior changes, update the documents that describe it in the same change. Check the README, AGENTS.md, Contributing, the development guide, and the user guide.

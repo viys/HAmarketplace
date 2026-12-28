@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, patch
 
 from homeassistant.core import HomeAssistant
 
-from custom_components.sonoff_device_hub.catalog.registry import Response
 from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
 from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, build_view
 from custom_components.sonoff_device_hub.runtime.extension_discovery import ExtensionDiscovery
@@ -39,10 +38,9 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             LocalDevice("c", "C", "SONOFF", "Valve", "TEST-VALVE", "mqtt"),
         ]
 
-    async def activate(self, data, mode="bundled", key="bundled"):
+    async def activate(self, data, mode="bundled"):
         """Expose a committed snapshot through the same discovery hook as the runtime."""
         self.registry.mode = mode
-        self.registry.source_key = key
         self.registry.catalog = SimpleNamespace(data=data)
         await self.discovery.async_catalog_changed()
 
@@ -146,8 +144,8 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.additions("other"), expected)
         self.assertEqual([row["id"] for row in self.view().devices if row["update_available"]], ["a", "b"])
 
-    async def test_only_committed_refreshes_advance_discovery(self):
-        """Exercise the runtime hook with rejected, identical, changed and cached responses."""
+    async def test_only_committed_loads_advance_discovery(self):
+        """Exercise the runtime hook with rejected, identical and changed catalogs."""
         changed = sample_catalog()
         self.catalog_valve(changed)["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
         snapshots = [
@@ -168,49 +166,58 @@ class ExtensionDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             registry.outcome = "updated"
             registry.error = None
 
+        async def commit():
+            """Load one catalog and compare versions only after a successful commit."""
+            try:
+                await self.registry.async_load_bundled()
+            except CatalogError:
+                self.registry.error = "package_invalid"
+                self.registry.outcome = "error"
+                return
+            await self.runtime.async_catalog_changed()
+
         from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError
         with (
             patch.object(self.registry, "async_load_bundled", load_bundled),
             patch.object(self.runtime, "async_refresh_extension_updates", AsyncMock()),
         ):
-            self.registry.after_catalog = self.runtime.async_catalog_changed
-            self.assertEqual((await self.registry.async_refresh())["outcome"], "updated")
+            await commit()
             self.assertEqual(self.additions(), {})
-            self.assertEqual((await self.registry.async_refresh())["safe_error"], "package_invalid")
+            await commit()
+            self.assertEqual(self.registry.error, "package_invalid")
             self.assertEqual(self.additions(), {})
-            self.assertEqual((await self.registry.async_refresh())["outcome"], "updated")
+            await commit()
             self.assertEqual(len(self.additions()), 3)
             view = self.view()
             self.assertTrue(await self.discovery.async_seen(view, "admin", self.receipt(view, "a")))
-            self.assertEqual((await self.registry.async_refresh())["outcome"], "updated")
+            await commit()
             self.assertEqual(self.additions(), {"c": {"test_contact_link"}})
-            self.assertEqual((await self.registry.async_refresh())["safe_error"], "package_invalid")
+            await commit()
+            self.assertEqual(self.registry.error, "package_invalid")
             self.assertEqual(self.additions(), {"c": {"test_contact_link"}})
 
     async def test_first_switch_return_and_package_replacement(self):
         """Compare new sources to the previous one and returning sources to themselves."""
         await self.activate(self.initial)
-        await self.activate(self.full, "custom", "remote:https://example.test/one")
+        await self.activate(self.full)
         view = self.view()
         request = self.receipt(view, "a")
         self.assertTrue(await self.discovery.async_seen(view, "admin", request))
-        await self.activate(self.full, "custom", "remote:https://example.test/two")
+        await self.activate(self.full, "package")
         self.assertEqual(self.additions(), {})
-        await self.activate(self.full, "custom", "remote:https://example.test/one")
-        self.assertEqual(self.additions(), {"c": {"test-valve-card"}})
-        await self.activate(self.full)
-        self.assertEqual(len(self.additions()), 3)
-        self.assertFalse(await self.discovery.async_seen(self.view(), "admin", request))
-        await self.activate(self.initial, "local", "pasted")
-        await self.activate(self.full, "package", "package:first")
-        self.assertEqual(len(self.additions()), 3)
         newer = deepcopy(self.full)
         self.catalog_valve(newer)["blueprints"]["test_contact_link"] = ["zha", "mqtt"]
-        await self.activate(newer, "package", "package:second")
-        self.assertEqual(self.additions()["c"], {"test-valve-card", "test_contact_link"})
-        await self.activate(self.initial, "local", "pasted")
-        self.assertEqual(self.additions(), {})
-        self.assertNotIn("example.test", str(await self.discovery.store.async_load()))
+        await self.activate(newer, "package")
+        self.assertEqual(self.additions()["c"], {"test_contact_link"})
+        await self.activate(self.full)
+        # Seeing the shared ZHA quirk on one valve also clears the other ZHA valve.
+        self.assertEqual(self.additions(), {"c": {"test-valve-card"}})
+        self.assertFalse(await self.discovery.async_seen(self.view(), "admin", request))
+        await self.activate(newer, "package")
+        self.assertEqual(self.additions()["c"], {"test_contact_link"})
+        saved = str(await self.discovery.store.async_load())
+        self.assertIn("bundled", saved)
+        self.assertIn("package", saved)
 
     async def test_partial_receipt_and_concurrent_addition(self):
         """An old detail cannot clear a later association; partial reads merge safely."""

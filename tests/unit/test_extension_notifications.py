@@ -59,6 +59,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         """Run the production discovery and comparison path for a committed catalog."""
         registry = self.runtime.registry
         registry.mode = mode
+        registry.allow_install = True
         registry.package = object()
         registry.catalog = SimpleNamespace(data=bind_local_blueprints(data), digest="test")
         await self.runtime.async_catalog_changed()
@@ -147,11 +148,10 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.devices.extend(devices)
         await self.activate(self.full)
         self.assertFalse(self.events)
-        # Even an installed update cannot create a notification from a preview.
+        # Local ZIP uses the same update rules as the bundled catalog.
         self.cards[0].update(state="installed", update_available=True)
-        for mode in ("custom", "local", "package"):
-            await self.activate(self.full, mode)
-        self.assertFalse(self.events)
+        await self.activate(self.full, "package")
+        self.assertIn("Updates (1)", self.events[-1][1])
 
     async def test_partial_failure_and_dismissed_new(self):
         """Do not clear a live card on a failed check or replay dismissed NEW."""
@@ -197,8 +197,8 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.hub.timer.cancelled())
         self.assertFalse(self.events)
 
-    async def test_startup_baseline_and_periodic_refresh(self):
-        """Old panel additions stay silent and only the official source is polled."""
+    async def test_startup_baseline_skips_historical_additions(self):
+        """Old panel additions stay silent after the first catalog comparison."""
         registry = self.runtime.registry
         # Simulate an existing installation whose administrator never opened My Devices.
         registry.package = object()
@@ -206,14 +206,6 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         await self.runtime.async_catalog_changed()
         await self.activate(self.full)
         self.assertFalse(self.events)
-        with patch.object(registry, "async_refresh", AsyncMock()) as refresh:
-            await self.hub._refresh(None)
-            registry.mode = "custom"
-            await self.hub._refresh(None)
-            registry.mode = "bundled"
-            await self.hub.async_close()
-            await self.hub._refresh(None)
-            refresh.assert_awaited_once_with()
 
     async def test_blueprint_update_and_new_card_together(self):
         """One digest combines a native Blueprint update with a newly available card."""
@@ -353,14 +345,14 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_retry_failed_history_write(self):
         """Retry persistence without redisplaying a notification after dismissal."""
         await self.activate(self.initial)
-        # A temporary storage error must not break a catalog refresh.
+        # A temporary storage error must not break a catalog comparison.
         with patch.object(self.hub.store, "async_save", AsyncMock(side_effect=OSError("full"))):
             with self.assertLogs("custom_components.sonoff_device_hub.runtime.extension_notifications", "ERROR"):
                 await self.activate(self.full)
         pn.async_dismiss(self.hass, NOTIFICATION_ID)
         await self.activate(self.full)
         self.assertEqual(len(self.events), 2)
-        self.assertEqual(await self.hub.store.async_load(), self.hub.history)
+        self.assertEqual(await self.hub.store.async_load(), {"sources": {"bundled": self.hub.history}})
 
     async def test_storage_logged_failure_and_restart(self):
         """A swallowed HA write failure must stay dirty until a verified save."""
@@ -378,7 +370,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         await self.hub.task
         self.assertTrue(retry.cancelled())
         self.assertFalse(self.hub.unsaved)
-        self.assertEqual(await self.hub.store.async_load(), self.hub.history)
+        self.assertEqual(await self.hub.store.async_load(), {"sources": {"bundled": self.hub.history}})
         await self.hub.async_close()
         self.hub = self.runtime.notifications = ExtensionNotifications(self.runtime)
         self.addAsyncCleanup(self.hub.async_close)
@@ -410,12 +402,13 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
                 await self.activate(self.full)
         self.assertTrue(self.hub.unsaved)
         later.assert_any_call(60, self.hub.schedule)
-        self.runtime.registry.mode = "local"
+        self.runtime.registry.mode = "package"
         self.hub.schedule()
         await self.hub.task
         self.assertIsNone(self.hub.retry)
         self.assertFalse(self.hub.unsaved)
-        self.assertEqual(self.hub.history, await self.hub.store.async_load())
+        saved = await self.hub.store.async_load()
+        self.assertEqual(saved["sources"]["bundled"], self.hub.store_state["sources"]["bundled"])
 
     async def test_unique_match_projection_only_for_notifications(self):
         """Only matching metadata determines the number of notification rows."""
@@ -489,3 +482,62 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("New (2)", self.events[-1][1])
         await self.activate(self.full)
         self.assertEqual(len(self.events), 2)
+
+    async def test_local_zip_history_is_separate_and_switch_restores_unhandled(self):
+        """Notify from the active ZIP, keep source history apart, and restore unhandled items."""
+        await self.activate(self.initial)
+        await self.activate(self.full)
+        self.assertIn("New (2)", self.events[-1][1])
+        bundled_events = len(self.events)
+        await self.activate(self.full, "package")
+        # The same catalog is not new on Local ZIP, so the bundled NEW digest goes away.
+        self.assertEqual(self.events[-1][0], pn.UpdateType.REMOVED)
+        saved = await self.hub.store.async_load()
+        self.assertIn("bundled", saved["sources"])
+        self.assertIn("package", saved["sources"])
+        await self.activate(self.full)
+        self.assertEqual(len(self.events), bundled_events + 2)
+        self.assertIn("New (2)", self.events[-1][1])
+        pn.async_dismiss(self.hass, NOTIFICATION_ID)
+        await self.activate(self.full, "package")
+        await self.activate(self.full)
+        last = self.events[-1]
+        self.assertTrue(last[0] == pn.UpdateType.REMOVED or "New" not in last[1])
+
+    async def test_first_local_zip_notifies_new_bindings(self):
+        """A first Local ZIP with extra associations notifies those additions."""
+        await self.activate(self.initial)
+        await self.activate(self.full)
+        self.assertIn("New (2)", self.events[-1][1])
+        newer = deepcopy(self.full)
+        panel = next(row for row in newer["devices"] if row["id"] == "test-panel")
+        panel["blueprints"]["test_source_link"] = ["zha"]
+        await self.activate(newer, "package")
+        self.assertIn("New (1)", self.events[-1][1])
+        self.assertNotIn("Weekly Schedule", self.events[-1][1])
+
+    async def test_preview_does_not_publish_notifications(self):
+        """A Local ZIP preview leaves the active catalog and its notifications unchanged."""
+        await self.activate(self.initial)
+        registry = self.runtime.registry
+        registry.allow_install = False
+        registry.catalog = SimpleNamespace(data=bind_local_blueprints(self.full), digest="preview")
+        await self.runtime.async_catalog_changed()
+        if self.hub.task:
+            await self.hub.task
+        self.assertFalse(self.events)
+        await self.activate(self.full)
+        self.assertIn("New (2)", self.events[-1][1])
+
+    async def test_legacy_history_migrates_to_bundled(self):
+        """Treat the old global delivery history as the bundled source."""
+        await self.activate(self.initial)
+        await self.activate(self.full)
+        legacy = deepcopy(self.hub.history)
+        await self.hub.async_close()
+        await self.hub.store.async_save(legacy)
+        self.hub = self.runtime.notifications = ExtensionNotifications(self.runtime)
+        self.addAsyncCleanup(self.hub.async_close)
+        await self.activate(self.full)
+        self.assertEqual([event for event, _ in self.events], [pn.UpdateType.ADDED, pn.UpdateType.REMOVED])
+

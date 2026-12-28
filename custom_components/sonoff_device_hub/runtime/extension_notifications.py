@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from copy import deepcopy
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from homeassistant.components import persistent_notification as pn
 from homeassistant.core import callback
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from ..catalog.registry_schema import semver_update_available
@@ -61,6 +60,49 @@ def _digest_text(language: str) -> tuple[str, str, str, str]:
 DEVICE_DEBOUNCE = 10
 MAX_DEVICE_DELAY = 60
 SAVE_RETRY_DELAY = 60
+_NOTIFY_SOURCES = {"bundled", "package"}
+
+
+def _empty_history() -> dict:
+    """Start a source with no consumed additions or delivered versions."""
+    return {}
+
+
+def _history_slice(raw: dict) -> dict:
+    """Keep consumed additions only after a source has completed its first check."""
+    history = {}
+    if isinstance(raw.get("new"), list):
+        history["new"] = list(raw["new"])
+    if isinstance(raw.get("updates"), dict):
+        history["updates"] = dict(raw["updates"])
+    return history
+
+
+def _normalize_store(raw) -> dict:
+    """Accept the current per-source store or migrate the old bundled history."""
+    if not isinstance(raw, dict):
+        return {"sources": {}}
+    if isinstance(raw.get("sources"), dict):
+        sources = {}
+        for key, value in raw["sources"].items():
+            if key in _NOTIFY_SOURCES and isinstance(value, dict):
+                sources[key] = _history_slice(value)
+        return {"sources": sources}
+    # Earlier instances only notified for the bundled catalog.
+    if "new" in raw or "updates" in raw:
+        return {"sources": {"bundled": _history_slice(raw)}}
+    return {"sources": {}}
+
+
+def _known_additions(history: dict, store_state: dict | None, additions: set[str]) -> set[str]:
+    """Skip historical additions only on the first Hub notification check."""
+    if "new" in history:
+        return set(history["new"])
+    sources = (store_state or {}).get("sources", {})
+    # A later source already has discovery additions for this catalog.
+    if any(isinstance(saved, dict) and "new" in saved for saved in sources.values()):
+        return set()
+    return set(additions)
 
 
 class ExtensionNotifications:
@@ -74,8 +116,12 @@ class ExtensionNotifications:
                            atomic_writes=True, serialize_in_event_loop=False)
         # Only currently displayed items survive a partial install, never a dismissal.
         self.visible: dict[tuple[str, str, str, str], tuple[str, str, str]] = {}
+        self.visible_by_source: dict[str, dict] = {}
         self.message: str | None = None
         self.history: dict | None = None
+        self.store_state: dict | None = None
+        self.source: str | None = None
+        self._internal_dismiss = False
         self.unsaved = False
         self.snapshot = None
         self.task = None
@@ -90,23 +136,21 @@ class ExtensionNotifications:
         # Entry callbacks also remove the subscriptions during a configuration reload.
         entry.async_on_unload(pn.async_register_callback(self.hass, self._removed))
         entry.async_on_unload(self.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._device_changed))
-        entry.async_on_unload(async_track_time_interval(self.hass, self._refresh, timedelta(days=1)))
         self.started = True
         if self.runtime.registry.outcome != "error":
             self.schedule()
-
-    async def _refresh(self, now) -> None:
-        """Use the registry's shared request and existing refresh callback."""
-        # Local and developer sources are never polled by the notification service.
-        if self.started and self.runtime.registry.mode == "bundled":
-            await self.runtime.registry.async_refresh()
 
     @callback
     def _removed(self, event, notifications) -> None:
         """Forget the displayed digest when a user dismisses it or clears all."""
         # Delivery history remains durable even when the panel is never opened.
         if event == pn.UpdateType.REMOVED and NOTIFICATION_ID in notifications:
+            if self._internal_dismiss:
+                self._internal_dismiss = False
+                return
             self.visible.clear()
+            if self.source:
+                self.visible_by_source[self.source] = {}
             self.message = None
 
     @callback
@@ -163,11 +207,15 @@ class ExtensionNotifications:
             revision = self.revision
             try:
                 registry = self.runtime.registry
-                if registry.mode != "bundled" or registry.catalog_file or not registry.allow_install:
+                source = registry.mode if registry.mode in _NOTIFY_SOURCES else None
+                if source is None or not registry.allow_install or not registry.catalog:
+                    # Preview and a missing catalog hide the digest without a user dismiss.
+                    self._stash_source()
                     self._publish({})
                 elif self.snapshot and self.snapshot[0] is registry.catalog and registry.catalog:
-                    if self.history is None:
-                        self.history = await self.store.async_load() or {}
+                    if self.store_state is None:
+                        self.store_state = _normalize_store(await self.store.async_load())
+                    self._use_source(source)
                     view, _ = await self.runtime.async_view(unique_matches=True)
                     # Matching runs in an executor; both source and installations can change.
                     if not self.started or self.timer or self.snapshot[0] is not registry.catalog:
@@ -194,15 +242,17 @@ class ExtensionNotifications:
         models = {row["id"]: row["model"][0] for row in data["devices"]}
         additions = {key for key in additions if key.split(":")[2] in NEW_TYPES}
         # First enablement baselines old NEW badges. Later pairing cannot replay them.
-        known = set(self.history.get("new", additions))
+        known = _known_additions(self.history, self.store_state, additions)
         delivered = dict(self.history.get("updates", {}))
         matches = {}
         for device in view.devices:
             for ext, binding in self.runtime.discovery.matches(view, device).items():
                 matches.setdefault(ext, set()).add(binding)
+        # Restore this source's still-visible items. On-screen tokens may belong to the previous source.
+        shown = dict(self.visible_by_source.get(self.source, {})) if self.source else dict(self.visible)
         # Preserve failed checks only while the corresponding device still exists.
         visible = {
-            token: row for token, row in self.visible.items()
+            token: row for token, row in shown.items()
             if token[1] in failed and token[1:3] in matches
             and (token[0] == "update" or token[3] in matches[token[1:3]])
         }
@@ -222,13 +272,13 @@ class ExtensionNotifications:
                 token = ("update", kind, key, version)
                 identity = f"{kind}:{key}"
                 if (identity not in delivered or semver_update_available(delivered[identity], version)
-                        or token in self.visible):
+                        or token in shown):
                     visible[token] = (models[min(bindings).split(":")[0]], title, version)
                     delivered[identity] = version
             elif (kind, key) in installable and kind in NEW_TYPES:
                 for binding in bindings & additions:
                     token = ("new", kind, key, binding)
-                    if binding not in known or token in self.visible:
+                    if binding not in known or token in shown:
                         visible[token] = (models[binding.split(":")[0]], title, "")
         # Unknown installation state must not consume a matched addition.
         pending = {
@@ -238,10 +288,35 @@ class ExtensionNotifications:
         }
         history = {"new": sorted(known | (additions - pending)), "updates": delivered}
         self._publish(visible)
+        if self.source:
+            self.visible_by_source[self.source] = dict(self.visible)
         if history != self.history:
             # Keep deduplication effective in memory even if the disk is temporarily unavailable.
             self.history = history
+            if self.source and self.store_state is not None:
+                self.store_state["sources"][self.source] = history
             self.unsaved = True
+
+    def _stash_source(self) -> None:
+        """Keep the current source history and still-visible items before leaving it."""
+        if not self.source:
+            return
+        self.visible_by_source[self.source] = dict(self.visible)
+        if self.history is not None and self.store_state is not None:
+            self.store_state["sources"][self.source] = self.history
+
+    def _use_source(self, source: str) -> None:
+        """Load one source's delivery history and restore items that were still showing."""
+        if self.source == source:
+            if self.history is None:
+                saved = (self.store_state or {}).get("sources", {}).get(source)
+                self.history = deepcopy(saved) if saved is not None else _empty_history()
+            return
+        self._stash_source()
+        self.source = source
+        saved = (self.store_state or {}).get("sources", {}).get(source)
+        self.history = deepcopy(saved) if saved is not None else _empty_history()
+        # Leave the on-screen digest in place until reconcile publishes the new source.
 
     async def _save_history(self) -> None:
         """Verify writes because HA Store may log a write error and return normally."""
@@ -249,9 +324,14 @@ class ExtensionNotifications:
             self.retry.cancel()
             self.retry = None
         try:
-            await self.store.async_save(self.history)
+            if self.source and self.history is not None:
+                if self.store_state is None:
+                    self.store_state = {"sources": {}}
+                self.store_state["sources"][self.source] = self.history
+            payload = self.store_state if self.store_state is not None else {"sources": {}}
+            await self.store.async_save(payload)
             # Read back only after a changed or previously failed write.
-            self.unsaved = await self.store.async_load() != self.history
+            self.unsaved = await self.store.async_load() != payload
         except Exception:
             _LOGGER.exception("Unable to save extension notification history")
         if self.unsaved and self.started:
@@ -262,7 +342,10 @@ class ExtensionNotifications:
         if visible == self.visible:
             return
         if not visible:
-            pn.async_dismiss(self.hass, NOTIFICATION_ID)
+            # A source switch or empty digest must not count as a manual close.
+            if self.message is not None or self.visible:
+                self._internal_dismiss = True
+                pn.async_dismiss(self.hass, NOTIFICATION_ID)
             self.message = None
         else:
             updates, new, overflow, link = _digest_text(self.hass.config.language)

@@ -117,6 +117,7 @@ class FixtureRegistry:
         self.package = object()
         self.mode = "bundled"
         self.allow_install = True
+        self.source_generation = 0
         self.publish(1)
 
     def publish(self, marker):
@@ -129,12 +130,9 @@ class FixtureRegistry:
 
     def status(self):
         return {
-            "outcome": "error" if self.offline else "unchanged",
-            "freshness": "stale" if self.offline else "fresh",
+            "outcome": "error" if self.offline else "updated",
+            "freshness": "missing" if self.catalog is None else ("stale" if self.offline else "fresh"),
         }
-
-    async def async_refresh(self):
-        return self.status()
 
 
 class NativePathTests(unittest.TestCase):
