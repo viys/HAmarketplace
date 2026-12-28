@@ -26,7 +26,7 @@ Open the repository in your Home Assistant using the button above. Follow the pr
 ## Install from a ZIP
 
 1. Open GitHub Releases, choose a version, and download `sonoff_device_hub.zip` from **Assets**. [GitHub Releases](https://github.com/viys/HAmarketplace/releases)
-2. Extract the ZIP contents into `custom_components/sonoff_device_hub/` under your Home Assistant configuration directory. The integration manifest should be at `custom_components/sonoff_device_hub/manifest.json`.
+2. Extract the ZIP contents into `custom_components/sonoff_device_hub/` under your Home Assistant configuration directory. The integration manifest should be at `custom_components/sonoff_device_hub/manifest.json`, and the bundled catalog should be at `custom_components/sonoff_device_hub/bundled/extensions.zip`.
 3. Restart Home Assistant. Go to **Settings → Devices & Services → Add Integration**, search for **Sonoff Device Hub**, and add it.
 4. Open **Sonoff Device Hub** in the sidebar.
 

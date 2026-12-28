@@ -17,7 +17,7 @@ Generated catalogs and local ZIPs always store `devices[].model` as a nonempty l
 
 ### Optional product artwork
 
-Place a static PNG up to 1 MiB and 2048 × 2048 pixels in `extensions/devices/images/`. Use lowercase letters, digits, underscores and hyphens in the basename, starting with a letter or digit. Set `image: images/trv-zbl.png` in the device file. Share one path across models with the same artwork. Omit the field for a placeholder. Use a new filename for changed artwork because Hub caches packaged images across restarts.
+Place a static PNG up to 1 MiB and 2048 × 2048 pixels in `extensions/devices/images/`. Use lowercase letters, digits, underscores and hyphens in the basename, starting with a letter or digit. Set `image: images/trv-zbl.png` in the device file. Share one path across models with the same artwork. Omit the field for a placeholder. Use a new filename for changed artwork because the panel keeps decoded images until the browser page reloads.
 
 The initial artwork comes from Zigbee2MQTT at `https://www.zigbee2mqtt.io/images/devices/<MODEL>.png`, for example [TRV-ZBL](https://www.zigbee2mqtt.io/images/devices/TRV-ZBL.png). The single-channel valve group uses `swv-zf.png` from SWV-ZFE. Only use shared artwork after checking the models.
 
@@ -27,13 +27,13 @@ The initial artwork comes from Zigbee2MQTT at `https://www.zigbee2mqtt.io/images
 2. Describe the roles and required devices or entities in the YAML, and declare the minimum Home Assistant version.
 3. Map the ID to the supported integrations for each device under `blueprints`. For example, use `trv_target_temperature_link_tp_wgzba: [zha, mqtt]` for TP-WGZBA and `trv_target_temperature_link_tp_wgzba: [zha]` for TRV-ZBL. Check selector warnings against the actual automation. Add or update the matching `test_<filename>.py` in [`extensions/blueprints/tests/`](extensions/blueprints/tests). Cover supported integrations, input validation, and any state transitions or timing affected by the change.
 
-Hub packaging includes each Blueprint in the bundled extensions ZIP. Home Assistant fetches the stored `/local/` address again when updating. Raise the Blueprint version when the YAML logic changes.
+Hub packaging includes each Blueprint in the bundled extensions ZIP. Hub publishes that YAML to the instance `/local/sonoff_device_hub/blueprints/<id>.yaml` address. Home Assistant fetches the stored `/local/` address again when updating. Raise the Blueprint version when the YAML logic changes.
 
 ## Register or update a ZHA Quirk
 
 1. In the device file's `quirks` mapping, set `repository`, `file`, the full 40-character `commit`, and a SemVer `version`. Use either `pr` or `branch` to identify the source of the commit. The Quirk ID defaults to `<device-id>-quirk`; set `id` when it differs, as with `swv1c-quirk`.
 2. Confirm that the upstream script explicitly registers the ZHA manufacturer and model for every referenced device, including when several models share one Quirk. If two devices share a Quirk, repeat the same source and ID.
-3. Record the upstream change and raise `version` when the published script changes. Hub packaging includes `quirks/<id>/quirk.py` and keeps the version in the catalog. Packaging copies the pinned script into the ZIP.
+3. Record the upstream change and raise `version` when the published script changes. Hub packaging includes `quirks/<id>/quirk.py` and keeps the version in the catalog. Packaging copies the pinned script into the ZIP. Hub installs that packaged script.
 
 ## Add or update a Dashboard card
 
@@ -41,7 +41,7 @@ Hub packaging includes each Blueprint in the bundled extensions ZIP. Home Assist
 | --- | --- |
 | Official SONOFF card | Put the JavaScript file in [`extensions/dashboard/sonoff/`](extensions/dashboard/sonoff). Put `@name` and `@version` in one leading `/** … */` block. `@description` is optional. Declare the card on each device as `dashboard: { <id>: [platforms] }`. |
 
-Dashboard cards are official SONOFF modules only. Local card platforms must be nonempty and stay inside the device platforms. The same local card on two devices must use the same platform list. Hub rejects a catalog whose Dashboard download URL is a GitHub Release asset.
+Dashboard cards are official SONOFF modules only. Local card platforms must be nonempty and stay inside the device platforms. The same local card on two devices must use the same platform list. Hub rejects a catalog whose Dashboard download path is not the packaged module.
 
 Hub packaging includes an official SONOFF module at `dashboard/sonoff/<file>.js` inside the bundled ZIP. Raise `@version` when the module changes.
 

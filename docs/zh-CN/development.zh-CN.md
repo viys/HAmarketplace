@@ -29,9 +29,9 @@ python tools/package/package_local.py
 
 脚本构建面板，从 [`manifest.json`](../../custom_components/sonoff_device_hub/manifest.json) 读取版本，并在 `dist/<version>/` 写出 `sonoff_device_hub.zip` 和 `SHA256SUMS.txt`。缺少前端依赖目录时脚本会执行 `npm ci`。若锁文件有变更，先手动执行上面的依赖安装命令。
 
-将 ZIP 内容解压到隔离 HA 配置目录下的 `custom_components/sonoff_device_hub/`，确认其中包含 `manifest.json` 和 `frontend/panel.js`。重启 HA，添加 **Sonoff Device Hub** 集成，再用管理员账户打开侧边栏面板。若面板加载失败，优先核对 HA 日志和实际安装目录中的构建文件。 [打包脚本](../../tools/package/package_local.py) · [安装说明](README.zh-CN.md)
+将 ZIP 内容解压到隔离 HA 配置目录下的 `custom_components/sonoff_device_hub/`，确认其中包含 `manifest.json`、`frontend/panel.js` 和 `bundled/extensions.zip`。重启 HA，添加 **Sonoff Device Hub** 集成，再用管理员账户打开侧边栏面板。若面板加载失败，优先核对 HA 日志和实际安装目录中的构建文件。 [打包脚本](../../tools/package/package_local.py) · [安装说明](README.zh-CN.md)
 
-发布或导出 ZIP 时，生成器复用 Hub 的 Quirk 静态校验。如果多个脚本注册了相同厂商和型号（包括附加型号），构建将失败。每个注册组合应只归属一个脚本。
+打包固定提交的 Quirk 脚本时，生成器复用 Hub 的 Quirk 静态校验。如果多个脚本注册了相同厂商和型号（包括附加型号），构建将失败。每个注册组合应只归属一个脚本。
 
 ### 构建本地扩展源
 
@@ -44,7 +44,7 @@ python -m tools.package.package_extensions --refresh
 python -m tools.package.package_extensions --offline
 ```
 
-将 `build/local-extensions/` 下的 ZIP 用作 Hub 来源，与集成安装包分开使用。打包后安装所需文件均在 ZIP 内。请仅分享有权分发的资源。
+启用开发者模式后，才能把 `build/local-extensions/` 下的 ZIP 用作 Hub 来源，并与集成安装包分开使用。打包后安装所需文件均在 ZIP 内。请仅分享有权分发的资源。
 
 本地打包将通过校验的上游 Quirk 缓存在 `.cache/extensions/`，Git 会忽略该目录。默认只下载缓存缺失、损坏或来源发生变化的 Quirk。缓存完整时不会请求 GitHub。命令会打印固定提交，并标明使用缓存还是下载。匿名请求受限时可设置 `GH_TOKEN`。
 
@@ -52,15 +52,17 @@ python -m tools.package.package_extensions --offline
 - `--offline` 禁止联网。缓存缺失或不可用时停止打包并提示资源 ID。首次使用前先联网执行一次默认打包。两个参数不能同时使用。
 - 蓝图、SONOFF Dashboard 和 `--quirk` 指定的覆盖文件始终读取本地文件。覆盖文件不会写入上游缓存。
 
-ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编码和两空格缩进。输出目录中的文件始终对应最近一次成功打包。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。Hub 忽略它不认识的目录字段，也能读取没有 `built_at` 的旧目录。目录生成和 CI 拒绝未知字段。
+ZIP 内和输出目录中的 `catalog.json` 内容一致，都使用 UTF-8 编码和两空格缩进。输出目录中的文件始终对应最近一次成功打包。本地每次生成都写入 UTC 构建时间 `built_at`，例如 `2026-12-18T07:30:42Z` 对应 `sonoff-extensions-local-20261218T073042Z.zip`。同秒冲突依次追加 `-1`、`-2`。Hub 忽略它不认识的目录字段。schema 1 目录可以省略 `built_at`，打包始终写入该字段。目录生成和 CI 拒绝未知字段。
 
-Hub 打包会生成相同格式的 ZIP，并放到 `sonoff_device_hub.zip` 内的 `custom_components/sonoff_device_hub/bundled/extensions.zip`。普通安装读取该压缩包。开发者模式可在 `configuration.yaml` 设置 `sonoff_device_hub: developer: true`，或设置 `SONOFF_DEVICE_HUB_DEVELOPER=1` 后，从 **更多操作 → 目录来源 → 本地 ZIP** 安装工作区 ZIP。上传只生成预览，不会安装扩展。确认后，只有蓝图 YAML 会公开到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`，Home Assistant 以 `/local/sonoff_device_hub/blueprints/<id>.yaml` 提供该文件，访问不需要登录。Quirk 和 Dashboard 文件留在 Hub 私有目录。导入地址是实例的内部地址加上该路径，例如 `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant，再重新上传 ZIP。回到随包目录会删除这些公开副本。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。
+Hub 打包会生成相同格式的 ZIP，并放到 `sonoff_device_hub.zip` 内的 `custom_components/sonoff_device_hub/bundled/extensions.zip`。普通安装读取该压缩包。随包目录和本地 ZIP 都会把蓝图 YAML 发布到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`，Home Assistant 以 `/local/sonoff_device_hub/blueprints/<id>.yaml` 提供该文件，访问不需要登录。Quirk、Dashboard 和图片文件留在 Hub 私有目录。导入地址是实例的内部地址加上该路径，例如 `http://127.0.0.1:8123/local/sonoff_device_hub/blueprints/door_window_link_tp_wgzba.yaml`。Hub 从当前软件包读取蓝图、Quirk、Dashboard 模块和图片，运行时不从 GitHub 下载这些文件。
+
+开发者模式可在 `configuration.yaml` 设置 `sonoff_device_hub: developer: true`，或设置 `SONOFF_DEVICE_HUB_DEVELOPER=1` 后，从 **更多操作 → 目录来源 → 本地 ZIP** 安装工作区 ZIP。上传只生成预览，不会安装扩展。确认后会切换目录并重新发布蓝图 YAML。第一次创建 `www` 后，如果静态文件还读不到，先重启 Home Assistant。本地 ZIP 需要在这次重启后再上传一次。回到随包目录会重新发布随包蓝图 YAML。已经安装的蓝图、Quirk 和卡片会保留。请先关闭已打开的蓝图导入弹窗，再从 Hub 重新打开；旧弹窗仍可能显示上一次的预览。本地 ZIP 刷新不会替换当前 ZIP。
 
 ### 支持的设备产品图片
 
 Hub 打包把每张被引用的图片放在 extensions ZIP 的 `devices/images/<name>.png`，并离线私有读取。每张被引用的图片只打包一次，保持压缩包 32 MiB、解压后 128 MiB 的限制。参见[图片维护规则](CONTRIBUTING.zh-CN.md#可选产品图片)。
 
-我的设备列表、支持的设备网格、设备详情页和型号详情页共用管理员接口 `/api/sonoff_device_hub/images/{image_id}` 请求图片。Hub 从当前软件包读取校验后的 PNG，并按目录来源和路径存入 `.storage/sonoff_device_hub.images/`。达到 50 MiB 时优先清理不再引用的图片。面板在内存中保留已解码的图片，离开 Hub 后仍然有效，直到浏览器页面重新加载；目录不再引用某张图片时会释放它。换图必须使用新路径，扩展版本和设备关联保持不变。
+我的设备列表、支持的设备网格、设备详情页和型号详情页共用管理员接口 `/api/sonoff_device_hub/images/{image_id}` 请求图片。Hub 从当前软件包读取校验后的 PNG。面板在内存中保留已解码的图片，离开 Hub 后仍然有效，直到浏览器页面重新加载；目录不再引用某张图片时会释放它。换图必须使用新路径，扩展版本和设备关联保持不变。
 
 ## 运行测试
 

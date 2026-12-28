@@ -26,7 +26,7 @@ Sonoff Device Hub 是一个 Home Assistant 集成，帮助你为通过 ZHA 或 Z
 ## 使用 ZIP 手动安装
 
 1. 打开 GitHub Releases，选择要安装的版本，在 **Assets** 中下载 `sonoff_device_hub.zip`。 [GitHub Releases](https://github.com/viys/HAmarketplace/releases)
-2. 将 ZIP 内容解压到 Home Assistant 配置目录下的 `custom_components/sonoff_device_hub/`，确认集成清单位于 `custom_components/sonoff_device_hub/manifest.json`。
+2. 将 ZIP 内容解压到 Home Assistant 配置目录下的 `custom_components/sonoff_device_hub/`，确认集成清单位于 `custom_components/sonoff_device_hub/manifest.json`，随包目录位于 `custom_components/sonoff_device_hub/bundled/extensions.zip`。
 3. 重启 Home Assistant，进入 **设置 → 设备与服务 → 添加集成**，搜索并添加 **Sonoff Device Hub**。
 4. 从侧边栏打开 **Sonoff Device Hub**。
 

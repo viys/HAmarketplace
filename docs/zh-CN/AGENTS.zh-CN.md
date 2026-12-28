@@ -10,12 +10,12 @@
 
 ## 仓库
 
-- 集成、管理面板、设备匹配、目录客户端和共享目录契约在 `custom_components/sonoff_device_hub`。面板源码在 `frontend/`。Hub 测试在 `tests/`。
+- 集成、管理面板、设备匹配、目录读取和共享目录契约在 `custom_components/sonoff_device_hub`。面板源码在 `frontend/`。Hub 测试在 `tests/`。
 - 设备匹配数据、自动化蓝图、ZHA Quirk 来源和 Dashboard 卡片在 `extensions/`。离线工具在 `tools/`。
 - 目录 `schema_version` 为 1。Hub 读取随 Hub 安装包发布的目录。1.0.0 之前，不要兼容更早的目录协议、文件布局、缓存形态或未发布快照，包括本协议的草稿。1.0.0 及之后视为已发布。
 - Hub 忽略它不认识的目录字段，但仍校验它使用的字段。目录生成和 CI 拒绝未知字段。
 - Hub 打包会写入 `custom_components/sonoff_device_hub/bundled/extensions.zip`。普通安装使用该压缩包。只有 `configuration.yaml` 设置 `sonoff_device_hub: developer: true`，或环境变量 `SONOFF_DEVICE_HUB_DEVELOPER=1` 时，才提供本地 ZIP。
-- 托管默认值在 `custom_components/sonoff_device_hub/runtime/const.py`。修改 `DEFAULT_HUB_REPOSITORY` 和 `DEFAULT_EXTENSIONS_REPOSITORY` 时一起改。集成 domain 保持 `sonoff_device_hub`。显示名称是 Sonoff Device Hub。制造商匹配保持 `SONOFF`。
+- 集成 domain 保持 `sonoff_device_hub`。显示名称是 Sonoff Device Hub。制造商匹配保持 `SONOFF`。Hub 从当前软件包读取目录、蓝图、Quirk、Dashboard 模块和产品图片。运行时不从 GitHub 下载这些文件。
 - README 只写当前检出可以执行的安装、使用和命令。
 
 ## 目录
@@ -39,14 +39,14 @@ tools/package/package_local.py
 
 每台设备对应 `extensions/devices/<device-id>.yaml`。设备的 `blueprints` 映射使用稳定 ID。可选的 `quirks` 映射保存一份来源，Quirk ID 默认为 `<device-id>-quirk`。`dashboard` 映射用平台列表声明 SONOFF 官方卡片。Zigbee2MQTT 匹配 `model_id`。ZHA 匹配 `model`。
 
-我的设备列表、Supported 网格、设备详情页和型号详情页使用设备可选字段 `image: images/<name>.png`。多个型号可共用同一路径，换图时使用新文件名。Hub 打包只包含被引用的图片，路径为 `devices/images/<name>.png`。Hub 私有读取这些打包图片，并按来源和路径缓存。换图不需要提升扩展版本。
+我的设备列表、支持的设备网格、设备详情页和型号详情页使用设备可选字段 `image: images/<name>.png`。多个型号可共用同一路径，换图时使用新文件名。Hub 打包只包含被引用的图片，路径为 `devices/images/<name>.png`。Hub 从当前软件包私有读取这些打包图片。面板在浏览器页面重新加载前保留已解码的图片。换图不需要提升扩展版本。
 
 ## Dashboard 卡片
 
 - SONOFF 官方模块放在 `extensions/dashboard/sonoff/<id>.js`。文件头必须有且仅有一个含 `@name` 和 `@version` 的 `/** … */` 块。`@description` 可选。生成器读取这些字段，不执行 JavaScript。
 - 设备用 `dashboard: { <id>: [平台] }` 声明本地卡片。平台列表不能为空，且必须属于该设备平台。同一张本地卡片出现在两台设备上时，平台声明必须一致。
 - Dashboard 只收录 SONOFF 官方模块，不声明第三方卡片。Hub 会拒绝 Dashboard 下载路径不是打包模块的目录。
-- Hub 从随包 extensions ZIP 读取 SONOFF 官方模块。模块字节变化时提高 `@version`。
+- Hub 从当前软件包读取 SONOFF 官方模块。模块字节变化时提高 `@version`。
 - SONOFF 官方协议辅助函数用 `extensions/dashboard/tests/` 下的 Node 测试覆盖。每个官方模块主干保留一个专用的 `<stem>.test.mjs`。公共检查放在 `extensions/dashboard/tests/common/`。运行 Dashboard 测试时，会查找每个本地模块，以及每个专用测试对应的模块。模块缺失、未登记，或专用测试缺少、多余，都会使测试失败。
 
 ## 蓝图
@@ -57,15 +57,15 @@ tools/package/package_local.py
 
 自动化 YAML 放在 `extensions/blueprints/automation/sonoff/`。去掉 `.yaml` 的文件名就是蓝图 ID。在 `blueprint.description` 里单独成段写一行 `version: X.Y.Z`，蓝图变更时更新版本。在各设备文件的 `blueprints` 映射中显式列出支持的平台。例如 TP-WGZBA 填写 `trv_target_temperature_link_tp_wgzba: [zha, mqtt]`，TRV-ZBL 填写 `trv_target_temperature_link_tp_wgzba: [zha]`。无蓝图时可省略该映射。每个文件名在 `extensions/blueprints/tests/` 下保留一个专用测试。
 
-面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。导入地址是当前软件包发布到实例 `/local/sonoff_device_hub/blueprints/<id>.yaml` 的地址。Home Assistant 更新蓝图时会再次获取这个已保存的地址。
+面板把现有 `source_url` 交给 Home Assistant 的原生蓝图导入页。不要新增 Hub 下载代理，不要改写 YAML 注释，也不要替换用户文件。随包目录和本地 ZIP 都会把蓝图 YAML 发布到 `config/www/sonoff_device_hub/blueprints/<id>.yaml`。导入地址是实例的 `/local/sonoff_device_hub/blueprints/<id>.yaml`。Home Assistant 无需登录即可提供该文件，更新蓝图时会再次获取这个已保存的地址。
 
-Hub 根据当前目录里该条目的导入地址定位已安装蓝图，并且只检查目录中列出的蓝图。GitHub 地址对应 `blueprints/automation/<所有者>/<id>.yaml`，所有者来自该地址。其他地址对应 `blueprints/automation/<主机名>/<id>.yaml`。
+Hub 根据当前目录里该条目的导入地址定位已安装蓝图，并且只检查目录中列出的蓝图。Home Assistant 把导入文件存到 `blueprints/automation/<主机名>/<id>.yaml`，主机名来自该 `/local/` 地址。
 
 ## Quirk
 
 在设备文件的 `quirks` 映射中记录 `repository`、`file`、完整 40 位 `commit`、`pr` 或 `branch` 之一，以及 SemVer `version`。仅当 Quirk ID 不是 `<device-id>-quirk` 时才设置 `id`。上游脚本必须为每个被引用的设备明确注册 ZHA 制造商和型号，多个型号共用一个 Quirk 时也一样。
 
-Hub 打包把 `version` 和 `quirks/<id>/quirk.py` 写入目录。打包会把固定提交的脚本下载进 ZIP。更新来源时记录上游变更。
+Hub 打包把 `version` 和 `quirks/<id>/quirk.py` 写入目录。打包会把固定提交的脚本下载进 ZIP。Hub 安装这份打包脚本，运行时不再获取上游文件。更新来源时记录上游变更。
 
 Hub 从 ZHA quirks 目录中的模块文件名读取已安装版本：`sonoff_hub_<id>_<major>_<minor>_<patch>.py`。id 里的连字符写成下划线，点号写成两个下划线。同一个 Quirk 留下多个模块时，已安装版本取文件名里最高的 SemVer。ZHA 把后注册的条目插到该厂商和型号列表的最前面，设备从数据库恢复或重新入网时只保留第一条过滤器也通过的记录。这些脚本没有过滤器，也没有固件版本界限，所以设备使用的是最高版本。
 
@@ -81,7 +81,7 @@ python -B -m unittest discover -s tools/catalog/tests
 
 本地打包读取当前工作树，并写出带相对路径的 extensions ZIP。这条命令不发布 Hub 目录。Hub 打包会把同一份压缩包放到 `bundled/extensions.zip`。
 
-Hub 发版是目录的发布通道。启动和刷新都读取该压缩包。
+Hub 发版是目录的发布通道。启动和随包目录刷新都读取该压缩包。本地 ZIP 刷新不会替换当前 ZIP，需要在目录来源中上传新的 ZIP。
 
 开发用本地 ZIP 与随包目录使用相同的压缩包格式。
 
@@ -139,7 +139,7 @@ type: what the change does
 
 - 公共单元测试、浏览器测试和隔离 HA 测试使用虚拟型号和资源 ID。样例文件放在 `tests/fixtures/`。公共检查所需的设备能力由用例显式传入。
 - 校验真实资源时，从源清单和文件目录获取预期的 ID、关联关系、支持平台和文件，检查遗漏、多余和重复项。固定数量断言仅用于受控样例和协议规则。
-- 验收测试需要真实资源时，从源清单或安装包中选择兼容资源。没有符合条件的资源时，明确报告缺少的前提条件。
+- 验收测试需要真实资源时，从工作树目录或安装包中选择兼容资源。没有符合条件的资源时，明确报告缺少的前提条件。
 - 真实型号、资源 ID 和设备特有行为的预期保留在设备、蓝图或 Dashboard 专属测试中。新增资源时应无需修改公共断言。
 - 测试、夹具和运行器按行为命名。例如 `test_quirk_config.py`、`test_blueprint_import.py`。蓝图测试的文件名主干与 YAML 主干一致。Dashboard 测试的文件名主干与官方模块主干一致。读者应能从名称和源码看出测试覆盖什么。
 - 移动测试时保留功能和回归覆盖。同时更新导入、夹具路径和发现入口。只有在确认行为已退役或已有其他测试覆盖后，才删除检查。

@@ -10,12 +10,12 @@ Some documents exist in English and in Chinese. The language link at the top of 
 
 ## Repository
 
-- The integration, management panel, device matching, catalog client, and shared catalog contract live under `custom_components/sonoff_device_hub`. Panel source is `frontend/`. Hub tests are `tests/`.
+- The integration, management panel, device matching, catalog loader, and shared catalog contract live under `custom_components/sonoff_device_hub`. Panel source is `frontend/`. Hub tests are `tests/`.
 - Device matching data, automation Blueprints, ZHA Quirk sources, and Dashboard cards live under `extensions/`. Offline tooling lives under `tools/`.
 - The catalog `schema_version` is 1. Hub reads the catalog shipped inside the Hub package. Until version 1.0.0, do not keep compatibility with earlier catalog protocols, file layouts, cache shapes, or unpublished snapshots, including drafts of this protocol. Version 1.0.0 and later counts as released.
 - Hub ignores catalog fields it does not recognize and still checks the fields it uses. Catalog generation and CI reject unknown fields.
 - Hub packaging writes `custom_components/sonoff_device_hub/bundled/extensions.zip`. Ordinary installs use that archive. Local ZIP is available only when `configuration.yaml` sets `sonoff_device_hub: developer: true` or `SONOFF_DEVICE_HUB_DEVELOPER=1`.
-- Hosting defaults live in `custom_components/sonoff_device_hub/runtime/const.py`. Change `DEFAULT_HUB_REPOSITORY` and `DEFAULT_EXTENSIONS_REPOSITORY` together. The integration domain stays `sonoff_device_hub`. The display name is Sonoff Device Hub. Manufacturer matching stays `SONOFF`.
+- The integration domain stays `sonoff_device_hub`. The display name is Sonoff Device Hub. Manufacturer matching stays `SONOFF`. Hub reads the catalog, Blueprints, Quirks, Dashboard modules, and product images from the active package. Runtime does not download those files from GitHub.
 - Keep the README focused on installation, usage, and commands that work with the current checkout.
 
 ## Layout
@@ -39,14 +39,14 @@ tools/package/package_local.py
 
 Each device lives in `extensions/devices/<device-id>.yaml`. A device's `blueprints` mapping uses stable ids. An optional `quirks` mapping holds one source; the Quirk id defaults to `<device-id>-quirk`. A `dashboard` mapping lists official SONOFF card ids with platform lists. Zigbee2MQTT matches `model_id`. ZHA matches `model`.
 
-My Devices, Supported and their detail pages use the optional device field `image: images/<name>.png`. Share a path across models and rename the file when replacing artwork. Hub packaging includes only referenced images at `devices/images/<name>.png`. Hub reads those packaged images privately and caches them by source and path. Image changes do not bump extension versions.
+My Devices, Supported and their detail pages use the optional device field `image: images/<name>.png`. Share a path across models and rename the file when replacing artwork. Hub packaging includes only referenced images at `devices/images/<name>.png`. Hub reads those packaged images privately from the active package. The panel keeps decoded images until the browser page reloads. Image changes do not bump extension versions.
 
 ## Dashboard cards
 
 - Define official SONOFF modules as `extensions/dashboard/sonoff/<id>.js`. The file header must contain one `/** … */` block with `@name` and `@version`. `@description` is optional. The generator reads those fields and does not execute the JavaScript.
 - Devices declare local cards as `dashboard: { <id>: [platforms] }`. The platform list must be nonempty and stay inside the device platforms. The same local card on two devices must declare the same platforms.
 - Dashboard cards are official SONOFF modules only. Do not declare third-party cards. Hub rejects a catalog whose Dashboard download path is not the packaged module.
-- Hub reads an official SONOFF module from the bundled extensions ZIP. Raise `@version` when the module bytes change.
+- Hub reads an official SONOFF module from the active package. Raise `@version` when the module bytes change.
 - Cover official SONOFF protocol helpers with Node tests under `extensions/dashboard/tests/`. Keep one dedicated `<stem>.test.mjs` per official module stem. Shared checks live under `extensions/dashboard/tests/common/`. Running the Dashboard suite looks up each local module and each dedicated test's module. Missing modules, unlisted modules, or missing or extra dedicated tests fail the suite.
 
 ## Blueprints
@@ -57,15 +57,15 @@ Catalog generation and CI check device selectors, including grouped inputs. An e
 
 Store automation YAML under `extensions/blueprints/automation/sonoff/`. The filename without `.yaml` is the Blueprint id. Put a single `version: X.Y.Z` line in `blueprint.description`, in its own paragraph, and update it when the Blueprint changes. In each device file's `blueprints` mapping, list supported integrations explicitly. For example, use `trv_target_temperature_link_tp_wgzba: [zha, mqtt]` for TP-WGZBA and `trv_target_temperature_link_tp_wgzba: [zha]` for TRV-ZBL. Omit the mapping for devices without Blueprints. Keep one dedicated test per stem under `extensions/blueprints/tests/`.
 
-The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files. The import URL is the instance’s `/local/sonoff_device_hub/blueprints/<id>.yaml` address published from the active package. Home Assistant updates a Blueprint by fetching that stored address again.
+The panel passes the existing `source_url` to Home Assistant's native Blueprint import page. Do not add a Hub download proxy, rewrite YAML comments, or replace the user's files. Bundled and Local ZIP catalogs both publish Blueprint YAML to `config/www/sonoff_device_hub/blueprints/<id>.yaml`. The import URL is the instance’s `/local/sonoff_device_hub/blueprints/<id>.yaml` address. Home Assistant serves that file without a sign-in and updates a Blueprint by fetching the stored address again.
 
-Hub locates each installed Blueprint from that entry's import URL in the catalog it is using. It checks only the Blueprints listed there. A GitHub address is stored at `blueprints/automation/<owner>/<id>.yaml`, using the owner in the address. Any other address is stored at `blueprints/automation/<host>/<id>.yaml`.
+Hub locates each installed Blueprint from that entry's import URL in the catalog it is using. It checks only the Blueprints listed there. Home Assistant stores the imported file at `blueprints/automation/<host>/<id>.yaml`, using the host from that `/local/` address.
 
 ## Quirks
 
 Record `repository`, `file`, the full 40-character `commit`, either `pr` or `branch`, and a SemVer `version` in the device file's `quirks` mapping. Set `id` only when the Quirk id is not `<device-id>-quirk`. The upstream script must explicitly register the ZHA manufacturer and model for every referenced device, including when several models share one Quirk.
 
-Hub packaging copies `version` and `quirks/<id>/quirk.py` into the catalog. Packaging downloads the pinned script into the ZIP. Record the upstream change when updating a source.
+Hub packaging copies `version` and `quirks/<id>/quirk.py` into the catalog. Packaging downloads the pinned script into the ZIP. Hub installs that packaged script and does not fetch the upstream file at runtime. Record the upstream change when updating a source.
 
 Hub reads the installed version from the module filename in the ZHA quirks directory: `sonoff_hub_<id>_<major>_<minor>_<patch>.py`. Hyphens in the id are underscores, and a dot is two underscores. When several modules for one Quirk are present, the installed version is the highest filename SemVer. ZHA inserts each registration at the front of that manufacturer and model list, and a restore or rejoin keeps the first entry whose filter also passes. These scripts set no filter and no firmware bounds, so the highest version is the one the device uses.
 
@@ -81,7 +81,7 @@ python -B -m unittest discover -s tools/catalog/tests
 
 Local packaging reads the working tree and writes an extensions ZIP with relative paths. This command does not publish a Hub catalog. Hub packaging stores the same archive at `bundled/extensions.zip` inside the Hub ZIP.
 
-Hub releases are the catalog publication channel. Startup and refresh read that archive.
+Hub releases are the catalog publication channel. Startup and a bundled refresh read that archive. A Local ZIP refresh does not replace the active ZIP; upload a new ZIP from Catalog source.
 
 Developer Local ZIP uses the same archive format as the bundled package.
 
@@ -139,7 +139,7 @@ Leave the body empty when the subject already states the outcome. Otherwise leav
 
 - Use fictional models and resource IDs in shared unit, browser and isolated HA tests. Keep sample files under `tests/fixtures/`. Pass device capabilities to shared checks explicitly.
 - When checking real resources, derive the expected IDs, bindings, platforms and files from the source manifests and directories. Check for missing, extra and duplicate entries. Fixed counts are appropriate for controlled fixtures and protocol rules only.
-- For acceptance tests that need real assets, select a compatible resource from the source catalog or package. Report the missing prerequisite if none qualifies.
+- For acceptance tests that need real assets, select a compatible resource from the working-tree catalog or package. Report the missing prerequisite if none qualifies.
 - Keep real model names, resource IDs and expected device behavior in dedicated device, Blueprint or Dashboard tests. Adding a resource should not require edits to shared assertions.
 - Name tests, fixtures, and runners by behavior. Examples: `test_quirk_config.py`, `test_blueprint_import.py`. A Blueprint test stem matches its YAML stem. A Dashboard test stem matches its official module stem. A reader should be able to tell what a test covers from its name and source.
 - When moving tests, keep feature and regression coverage. Update imports, fixture paths, and discovery together. Remove a check only after confirming its behavior was retired or is covered elsewhere.
