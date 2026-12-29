@@ -19,6 +19,10 @@ npm --prefix frontend run build
 
 前端入口是 [`frontend/src/panel.ts`](../../frontend/src/panel.ts)。Hub 页面使用 `/sonoff-device-hub`，查询参数为 `device`、`model` 或 `view=supported|source|cards` 之一。历史记录在 `history.state.sonoffDeviceHub` 中保存列表筛选和滚动位置。Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。修改 TypeScript 后重新构建，再运行浏览器测试或打包。 [Vite 配置](../../frontend/vite.config.ts)
 
+面板通过 HA 主题变量设置排版、颜色、圆角和阴影。模块加载时选用已注册的 `ha-icon-button`、`ha-input` 和 `ha-button`，缺失时使用 HTML 按钮和搜索框。详情摘要使用 `ha-card`。更多操作菜单使用 `ha-dropdown` 和 `ha-dropdown-item`。鼠标和键盘操作统一通过 `wa-select` 处理一次。任一组件缺失时，菜单使用浏览器的 HTML 弹出层。顶栏在已注册时使用 `ha-icon-button-arrow-prev` 作为返回按钮，使用 `ha-menu-button` 作为侧栏开关。否则回退到 `ha-icon-button` 或 HTML 按钮，并使用相同的 Material Design 图标。
+
+我的设备使用 `ha-input` 和 `ha-select`，通过 `selected` 事件读取所选集成。任一组件缺失时，两者都使用 HTML 控件。状态筛选使用 `ha-tab-group` 和 `ha-tab-group-tab`，显示数量并用下划线标识当前选项。通过 `wa-tab-show` 事件切换筛选项，缺少任一组件时使用 HTML 按钮。窄屏下，清除筛选使用带无障碍名称的图标按钮，详情页操作放在说明下方。扩展类型和状态标识使用 `ha-icon`。文字操作通常使用 plain 样式的 `ha-button`。型号列表的展开按钮使用 HTML 按钮，让可聚焦元素直接提供 `aria-expanded` 状态。工具栏为三位数的统计值预留空间。筛选标签译文较长时，搜索框和集成选择框一起移到单独一行。预览、重启提醒和错误提示使用 `ha-alert`。加载和重连保留简短的状态文字。目录来源使用两个带图标的等宽 HA 标签页，缺少组件时回退到 HTML 单选按钮。切换标签会丢弃待确认的 ZIP 预览，不会自动保存。保留 HTML 文件选择器，显示警告并由用户明确提交后才激活。支持设备中，扩展数量旁的圆形向上箭头表示有可用更新。除独立浏览器测试外，还应在隔离 HA 中验证直达和刷新。ZHA 和 Zigbee2MQTT 圆点颜色不随主题变化。支持设备网格在容器宽度不超过 41rem 时隐藏圆点，详情始终显示。
+
 面板和配置流程支持 18 种语言。面板跟随当前 Home Assistant 用户语言，未匹配时使用英语。请在 [`frontend/src/locales/`](../../frontend/src/locales/) 中为每种语言维护一个 JSON 文件，保持键名和占位符一致。配置流翻译在 [`translations/`](../../custom_components/sonoff_device_hub/translations)。蓝图名称、卡片标题、型号和设备名保持原文。`runtime/extension_notifications.py` 中的实例级通知应与面板支持相同的语言，仅在汇总内容变化、需要生成通知时读取实例语言。
 
 在 `frontend/src/strings.ts` 注册语言，并在 `tools/package/package_marketplace.py` 的打包清单中加入对应的配置流 JSON。数量文案必须保留 `{count}`，提供 `one` 和 `other`，波兰语、俄语和捷克语还需提供 `few`。面板按语言的整数复数规则选择词形，其他类别使用 `other`。

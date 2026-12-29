@@ -1,4 +1,5 @@
-import { LitElement, css, html, type PropertyValues } from "lit";
+import { LitElement, css, html, nothing, type PropertyValues } from "lit";
+import { html as staticHtml, literal } from "lit/static-html.js";
 
 import {
   call, errorCode, haBlueprintsPath, haDevicePath, isBlueprint, isBlueprintLifecycle, isBlueprintPlan, isBlueprintResult,
@@ -13,6 +14,32 @@ import {
   sameHubPage, writeHubHistory, type HubPage, type HubRecord,
 } from "./hub-route";
 import { countLabel, formatLabel, labelsFor, type Label } from "./strings";
+
+// Pick registered elements once so late HA imports cannot replace a focused control.
+const nativeTabs = Boolean(customElements.get("ha-tab-group") && customElements.get("ha-tab-group-tab"));
+const action = customElements.get("ha-button") ? literal`ha-button` : literal`button`;
+const icon = customElements.get("ha-icon-button") ? literal`ha-icon-button` : literal`button`;
+const nativeMenu = Boolean(customElements.get("ha-dropdown") && customElements.get("ha-dropdown-item"));
+const search = customElements.get("ha-input") ? literal`ha-input` : literal`input`;
+
+// Use a matching pair on the device list, including on older HA versions.
+const nativeFields = Boolean(customElements.get("ha-input") && customElements.get("ha-select"));
+const deviceSearch = nativeFields ? search : literal`input`;
+
+const entryChevron = html`
+  <svg class="entry-chevron" viewBox="0 0 12 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+    <path d="m4 5 5 5-5 5"/>
+  </svg>`;
+
+// Official HA toolbar icons. Fall back to these paths when the wrapper elements are missing.
+const mdiArrowLeft = "M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z";
+const mdiArrowRight = "M4,11V13H16L10.5,18.5L11.92,19.92L19.84,12L11.92,4.08L10.5,5.5L16,11H4Z";
+const mdiMenu = "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z";
+const officialBack = Boolean(customElements.get("ha-icon-button-arrow-prev"));
+const officialSidebar = Boolean(customElements.get("ha-menu-button"));
+const toolbarIcon = (path: string) => customElements.get("ha-icon-button")
+  ? null
+  : html`<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d=${path}/></svg>`;
 
 type Page = "list" | "detail" | "cards" | "catalog" | "source";
 type SourceMode = "bundled" | "package";
@@ -52,22 +79,11 @@ class DeviceHubPanel extends LitElement {
     detailLoading: { state: true },
     cards: { state: true }, cardEntity: { state: true }, cardBusy: { state: true },
     packagePreview: { state: true },
-    sourceMode: { state: true }, sourceUrl: { state: true }, sourceText: { state: true },
-    sourceInstall: { state: true }, sourceBusy: { state: true }, sourceSaving: { state: true },
-    sourceSavedUrl: { state: true }, sourceSavedText: { state: true },
-    sourceSavedInstall: { state: true }, sourceFakeIp: { state: true }, sourceSavedFakeIp: { state: true },
+    sourceMode: { state: true }, sourceBusy: { state: true }, sourceSaving: { state: true },
   };
 
   declare private packagePreview?: PackagePreview;
   declare private sourceMode: SourceMode;
-  declare private sourceUrl: string;
-  declare private sourceSavedUrl: string;
-  declare private sourceText: string;
-  declare private sourceSavedText: string;
-  declare private sourceInstall: boolean;
-  declare private sourceSavedInstall: boolean;
-  declare private sourceFakeIp: boolean;
-  declare private sourceSavedFakeIp: boolean;
   declare private sourceBusy: boolean;
   declare private sourceSaving: boolean;
 
@@ -88,7 +104,12 @@ class DeviceHubPanel extends LitElement {
       height: calc(100dvh - var(--hub-insets));
       color: var(--hub-ink);
       background: var(--primary-background-color);
-      line-height: 1.5;
+      font-family: var(--ha-font-family-body, inherit);
+      font-size: var(--ha-font-size-m, 0.875rem);
+      font-weight: var(--ha-font-weight-normal, 400);
+      line-height: var(--ha-line-height-normal, 1.6);
+      --hub-radius: var(--ha-card-border-radius, var(--ha-border-radius-lg, 12px));
+      --hub-control-radius: var(--ha-border-radius-md, 8px);
     }
 
     /* Scroll below the app bar with the same thin scrollbar as HA pages. */
@@ -109,9 +130,16 @@ class DeviceHubPanel extends LitElement {
       padding: 0 clamp(0.85rem, 3vw, 2.5rem) clamp(0.85rem, 2vw, 2rem);
     }
     h1, h2, h3, p { margin: 0; }
-    h1 { font-size: var(--ha-font-size-xl, 20px); line-height: var(--header-height, 56px); font-weight: var(--ha-font-weight-normal, 400); }
-    h2 { font-size: clamp(1.05rem, 0.4vw + 1rem, 1.25rem); font-weight: 600; }
-    h3 { font-size: clamp(1.1rem, 0.35vw + 1.05rem, 1.25rem); font-weight: 600; margin: 1.35rem 0 0.55rem; }
+    h1, h2, h3 { line-height: var(--ha-line-height-condensed, 1.2); }
+    h1, h2 { font-size: var(--ha-font-size-xl, 1.25rem); }
+    h1, .detail-groups small { font-weight: var(--ha-font-weight-normal, 400); }
+    h2, h3, b, strong, .new-count, .new-badge,
+    .supported-owned, .variant-count, .update { font-weight: var(--ha-font-weight-medium, 500); }
+    h3, .card b, .supported-product b, .preview-notice strong { font-size: var(--ha-font-size-l, 1rem); }
+    h3 { margin: 1.35rem 0 0.55rem; }
+    .catalog-foot, .new-badge, .fixture, .supported-owned,
+    .variant-count, .detail-groups small { font-size: var(--ha-font-size-s, 0.75rem); }
+    .device-filters, .variant-count { font-variant-numeric: tabular-nums; }
     /* Follow the HA app bar, including themes that color it. */
     header {
       box-sizing: border-box;
@@ -133,25 +161,24 @@ class DeviceHubPanel extends LitElement {
       border-bottom: var(--app-header-border-bottom, 1px solid var(--hub-edge));
     }
     header.scrolled { box-shadow: var(--hub-strip), var(--ha-box-shadow-s, 0 2px 4px #0003); }
-    header:has(.sidebar-toggle, .back-button) { padding-inline-start: 4px; }
-    .actions { display: flex; flex-wrap: wrap; gap: 0.55rem 1rem; }
-    header h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .actions { align-items: center; }
-    .muted, .summary { color: var(--hub-secondary); }
-    .summary { margin-top: 0.35rem; font-size: 0.95rem; }
-    .sr-only {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      margin: -1px;
-      overflow: hidden;
-      clip: rect(0, 0, 0, 0);
-      white-space: nowrap;
-      border: 0;
+    header:has(.sidebar-toggle, .back-button) {
+      padding-inline-start: 12px;
+      gap: var(--ha-space-2, 8px);
     }
-    .menu { position: relative; margin-inline-start: auto; }
-    .menu-toggle, .sidebar-toggle, .back-button {
+    header ha-menu-button, header ha-icon-button-arrow-prev {
+      display: flex;
+      align-items: center;
+      color: var(--sidebar-icon-color, var(--app-header-text-color, var(--hub-ink)));
+    }
+    .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.55rem 1rem; }
+    header h1 { flex: 1; min-width: 0; }
+    header h1, .entry-body .muted, .supported-product b {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .muted, .summary, .catalog-foot, .fixture, .detail-groups h3 small { color: var(--hub-secondary); }
+    header button:is(.menu-toggle, .sidebar-toggle, .back-button) {
       flex: none;
       width: 48px;
       height: 48px;
@@ -162,36 +189,27 @@ class DeviceHubPanel extends LitElement {
       border-radius: 50%;
       background: transparent;
     }
-    :is(.menu-toggle, .sidebar-toggle, .back-button) svg { width: 24px; height: 24px; }
-    :is(.menu-toggle, .sidebar-toggle, .back-button):hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
-    .menu-panel {
-      position: absolute;
-      inset-inline-end: 0;
-      top: calc(100% + 0.25rem);
-      z-index: 2;
-      min-width: 12.5rem;
-      padding: 0.35rem;
+    header svg { display: block; width: 24px; height: 24px; }
+    button:is(.menu-toggle, .sidebar-toggle, .back-button):hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
+    /* Older HA builds can use the browser's light-dismiss popover. */
+    #more-actions {
+      inset: calc(var(--safe-area-inset-top, 0px) + var(--header-height, 56px)) auto auto;
+      inset-inline-end: 12px;
+      margin: 0;
+      max-width: calc(100cqi - 2rem);
       border: 1px solid var(--hub-edge);
-      border-radius: 0.55rem;
+      border-radius: var(--hub-control-radius);
       color: var(--hub-ink);
       background: var(--hub-surface);
-      box-shadow: 0 0.35rem 1rem #0002;
-      display: grid;
-      gap: 0.15rem;
+      box-shadow: var(--ha-box-shadow-m, 0 0.35rem 1rem #0002);
     }
-    .menu-panel button {
-      width: 100%;
-      border: 0;
-      background: transparent;
-      min-height: 2.5rem;
-    }
-    .menu-panel button:hover:not(:disabled) { background: var(--primary-background-color, #0001); }
-
-    button, input, .device-tools select {
+    #more-actions button { display: block; width: 100%; border: 0; }
+    #more-actions button:hover { background: var(--primary-background-color, #0001); }
+    :where(button, input, select) {
       font: inherit;
       color: inherit;
       box-sizing: border-box;
-      border-radius: 0.45rem;
+      border-radius: var(--hub-control-radius);
     }
     button {
       min-height: 2.75rem;
@@ -203,19 +221,7 @@ class DeviceHubPanel extends LitElement {
     }
     button:hover:not(:disabled) { border-color: var(--hub-accent); }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
-    button.primary:disabled {
-      background: var(--hub-surface);
-      color: var(--hub-secondary);
-      border-color: var(--hub-edge);
-    }
-    button.primary.is-saving:disabled {
-      opacity: 1;
-      cursor: progress;
-      background: var(--hub-accent);
-      color: var(--text-primary-color, #fff);
-      border-color: var(--hub-accent);
-    }
-    button:focus-visible, input:focus-visible, .device-tools select:focus-visible {
+    :is(button, input, select, a):focus-visible {
       outline: 2px solid var(--hub-accent);
       outline-offset: 2px;
     }
@@ -224,195 +230,154 @@ class DeviceHubPanel extends LitElement {
       color: var(--text-primary-color, #fff);
       border-color: var(--hub-accent);
     }
-    button.link {
-      border: 0;
-      background: transparent;
-      color: var(--hub-accent);
-      font-size: clamp(1.05rem, 0.3vw + 1rem, 1.15rem);
-      font-weight: 550;
-      min-height: 2.5rem;
-      padding-inline: 0;
-    }
-
+    button[appearance="plain"]:not(.remove-action) { border: 0; background: transparent; color: var(--hub-accent); padding-inline: 0; }
+    ha-alert { display: block; overflow-wrap: anywhere; }
+    ha-alert:not(:defined) { padding: 0.75rem; background: var(--hub-surface); }
+    ha-alert[alert-type="error"]:not(:defined) { color: var(--error-color, var(--hub-ink)); }
     .catalog-foot {
       margin-top: 1.75rem;
       padding-top: 0.85rem;
       border-top: 1px solid var(--hub-edge);
-      font-size: 0.9rem;
-      color: var(--hub-secondary);
-      text-align: start;
     }
     .notice { min-height: 1.6rem; margin-block: 0.35rem; }
-
     .catalog-source {
       display: grid;
       gap: 1.25rem;
       width: min(100%, 44rem);
       margin-top: 0.35rem;
-      container-type: inline-size;
+      overflow-wrap: anywhere;
     }
+    .catalog-source fieldset, .catalog-source > label { min-width: 0; }
     .catalog-source fieldset { margin: 0; padding: 0; border: 0; }
     .catalog-source legend { padding: 0; margin-bottom: 0.45rem; color: var(--hub-secondary); }
-    .source-choices {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      border: 1px solid var(--hub-edge);
-      border-radius: 0.45rem;
-      overflow: hidden;
-      background: var(--hub-surface);
-    }
-    .source-choices label {
+    .catalog-source ha-tab-group { min-width: 0; }
+    .catalog-source ha-tab-group-tab { flex: 1 1 0; min-width: 0; }
+    .catalog-source ha-tab-group-tab::part(base) {
       display: flex;
-      align-items: center;
       justify-content: center;
-      gap: 0.45rem;
-      min-height: 2.75rem;
-      margin: 0;
-      padding: 0.35rem 0.75rem;
-      border: 0;
-      border-radius: 0;
-      background: transparent;
-      cursor: pointer;
+      gap: var(--ha-space-2, 8px);
+      padding-inline: 0.5rem;
+      white-space: normal;
       text-align: center;
     }
-    .source-choices label + label { box-shadow: inset 1px 0 0 var(--hub-edge); }
-    .source-choices input { margin: 0; border-radius: 50%; accent-color: var(--hub-accent); }
-    .source-choices label:has(input:checked) {
-      background: var(--hub-accent);
-      color: var(--text-primary-color, #fff);
-    }
-    .source-choices label:has(input:checked) input { accent-color: var(--text-primary-color, #fff); }
-    .source-choices label:has(input:focus-visible) {
-      outline: 2px solid var(--hub-accent);
-      outline-offset: -2px;
-    }
+    .catalog-source ha-icon { flex: none; --mdc-icon-size: 20px; }
+    .source-choices { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+    .source-choices input { accent-color: var(--hub-accent); }
     .catalog-source > label { display: grid; gap: 0.45rem; }
     .catalog-source input[type="file"] { width: 100%; min-height: 2.75rem; }
-    .catalog-source > label:has(input[type="checkbox"]) {
-      display: flex;
-      align-items: flex-start;
-      gap: 0.65rem;
-    }
-    .catalog-source input[type="url"],
-    .catalog-source textarea {
-      width: 100%;
-      font: inherit;
-      color: inherit;
-      box-sizing: border-box;
-      border: 1px solid var(--hub-edge);
-      border-radius: 0.45rem;
-      background: var(--hub-surface);
-      padding: 0.6rem 0.75rem;
-    }
-    .catalog-source input[type="url"] { min-height: 2.75rem; }
-    .catalog-source textarea { min-height: 16rem; resize: vertical; line-height: 1.45; }
-    .catalog-source textarea:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
     .package-current { display: grid; gap: 0.2rem; }
-
-    .search { margin-block: 1rem; }
-    .search input, .device-tools select {
-      width: 100%;
+    input.search, .device-tools select {
+      max-width: 100%;
       min-height: 2.65rem;
       border: 1px solid var(--hub-edge);
       background: var(--hub-surface);
       padding: 0.4rem 0.75rem;
     }
+    /* Filtering can remove the vertical scrollbar on desktop. */
+    .content:has(.device-tools) { scrollbar-gutter: stable; }
     main:has(.device-tools) { container-type: inline-size; }
-    .device-tools, .device-filters, .device-fields {
+    .device-tools, .device-filters, .device-fields, .device-nav, .supported-tools {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 0.65rem;
-      flex-wrap: wrap;
     }
-    .device-tools { justify-content: space-between; margin-block: 0 1rem; }
-    .device-fields { flex: 1 1 21rem; max-width: 28rem; }
-    .device-fields .search { flex: 1 1 10rem; min-width: 0; margin: 0; }
-    .integration-select { position: relative; max-width: 100%; }
-    .integration-select select { appearance: none; padding-inline-end: 2.25rem; cursor: pointer; }
-    .integration-select::after {
-      content: "";
-      position: absolute;
-      inset-inline-end: 0.9rem;
-      top: 50%;
-      width: 0.38rem;
-      height: 0.38rem;
-      border: solid currentColor;
-      border-width: 0 2px 2px 0;
-      transform: translateY(-70%) rotate(45deg);
-      pointer-events: none;
-    }
-    .device-filters { gap: 0.3rem; }
-    .device-filters button {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.45rem;
-      font-size: 0.95rem;
-      font-weight: 550;
-      color: var(--hub-secondary);
+    .device-tools, .device-nav, .supported-tools { justify-content: space-between; margin-bottom: 1rem; }
+    /* Let long translations move the fields together to a full-width row. */
+    .device-tools { align-items: flex-end; }
+    .device-fields { align-items: flex-start; min-width: 0; flex: 1 1 22rem; }
+    .device-fields ha-select { max-width: 100%; }
+    .device-fields .search { flex: 1 1 8rem; min-width: 0; }
+    .device-filters { gap: 0.3rem; min-width: 0; }
+    .device-filters:has(ha-tab-group) { flex-wrap: nowrap; }
+    .device-filters ha-tab-group-tab::part(base) { padding-inline: 0.75em; }
+    .clear-filters { flex: none; }
+    .clear-filters ha-icon { display: none; }
+    /* Reserve the localized reset action's space without making it focusable. */
+    .device-filters [inert] { visibility: hidden; }
+    .device-filters ha-tab-group { min-width: 0; max-width: 100%; }
+    .device-filters button[aria-pressed] {
+      border: 0;
+      border-radius: 0;
+      padding-inline: 0.6rem;
       background: transparent;
-      border-color: transparent;
+      color: var(--hub-secondary);
     }
     .device-filters button[aria-pressed="true"] {
-      color: color-mix(in srgb, var(--hub-accent) 63%, var(--hub-ink));
-      background: color-mix(in srgb, var(--hub-accent) 12%, var(--hub-surface));
+      color: var(--hub-accent);
+      box-shadow: inset 0 -2px currentColor;
     }
-    .device-filters span {
-      padding-inline: 0.4rem;
-      border-radius: 1rem;
+    .device-filters .variant-count {
+      /* Reserve three tabular digits so filtering cannot change the wrap point. */
+      display: inline-block;
+      margin-inline-start: 0.35rem;
+      min-inline-size: 3.1ch;
+      padding: 0 0.25rem;
+      text-align: center;
       background: color-mix(in srgb, currentColor 10%, transparent);
-      font-size: 0.85rem;
-      font-variant-numeric: tabular-nums;
     }
-    .device-filters .link { margin-inline-start: 0.4rem; color: var(--hub-accent); }
-    .device-filters .link:hover { text-decoration: underline; }
+    @container (width > 48rem) {
+      /* Use the select's visible height, excluding the input's empty helper area. */
+      .device-fields:has(ha-select) { flex-wrap: nowrap; }
+      .device-fields ha-input { contain: size; align-self: stretch; }
+      .device-fields ha-select { max-width: 60%; }
+    }
     @container (max-width: 48rem) {
-      .device-tools { flex-direction: column-reverse; align-items: stretch; gap: 0.45rem; }
-      .device-fields { flex: auto; max-width: none; }
-      .device-filters button { padding-inline: 0.55rem; }
-      .device-filters .link { margin-inline-start: auto; }
+      .device-tools { flex-flow: column-reverse nowrap; align-items: stretch; gap: 0.45rem; }
+      .device-fields { flex: auto; }
+      .device-filters ha-tab-group-tab { flex: 1 0 auto; }
+      .device-filters ha-tab-group-tab::part(base) { display: flex; justify-content: center; padding-inline: 0.5em; }
+      .device-filters .variant-count { margin-inline-start: 0.25rem; }
+      .clear-filters { margin-inline-start: auto; }
+      .clear-filters:has(ha-icon:defined) span { display: none; }
+      .clear-filters ha-icon:defined { display: inline-flex; --mdc-icon-size: 1.35rem; }
+    }
+    @container (max-width: 28rem) {
+      .device-filters ha-tab-group-tab::part(base) {
+        font-size: var(--ha-font-size-s, 0.75rem);
+        padding-inline: 0.25em;
+      }
     }
     @container (max-width: 27rem) {
-      .device-filters button { gap: 0.3rem; padding-inline: 0.45rem; }
-      .device-filters .link { padding-inline: 0; }
+      .supported-count, .entry-chevron { font-size: var(--ha-font-size-s, 0.75rem); }
+    }
+    /* When the fields stack, keep all three tabs visible below the reset action. */
+    @container (max-width: 25rem) {
+      .device-tools:has(ha-tab-group) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+      }
+      .device-tools:has(ha-tab-group) :is(.device-fields, .device-filters) { display: contents; }
+      .device-tools ha-tab-group { grid-area: 3 / 1 / 4 / -1; }
+      .device-tools:has(ha-tab-group) .search { grid-area: 1 / 1 / 2 / -1; }
+      .device-tools:has(ha-tab-group) .clear-filters { grid-area: 2 / 2; }
     }
     @container (max-width: 22rem) {
-      .integration-select { width: 100%; }
+      .device-fields :is(select, ha-select) { width: 100%; }
     }
     .entries { list-style: none; margin: 0; padding: 0; }
-    .entries li { margin-block: 0 0.55rem; }
-    .entry, .card {
+    main > .entries li + li, main > section > .card + .card { margin-top: 0.55rem; }
+    .card {
       width: 100%;
       display: flex;
       gap: 0.75rem 1rem;
       justify-content: space-between;
-      align-items: center;
       box-sizing: border-box;
-    }
-    .entry { flex-wrap: nowrap; }
-    .card {
       flex-wrap: wrap;
       align-items: flex-start;
       padding: clamp(0.8rem, 1.5vw, 1.05rem) clamp(0.85rem, 1.8vw, 1.15rem);
       border: 1px solid var(--hub-edge);
-      border-radius: 0.6rem;
+      border-radius: var(--hub-radius);
       background: var(--hub-surface);
     }
-    /* Stacked dashboard/quirk/blueprint cards need a gap so borders do not touch. */
-    section > .card + .card { margin-top: 0.55rem; }
-    .card > div:first-child { flex: 1 1 12rem; min-width: 0; }
-    .entry-body { flex: 1 1 auto; min-width: 0; }
-    .entry-body b, .card b { display: block; }
-    .entry-body .muted {
-      display: block;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
+    .card > div:first-child { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+    .entry-body { overflow-wrap: anywhere; flex: 1 1 auto; min-width: 0; }
+    .card b { display: block; }
+    .entry-body .muted { display: block; }
     .card-description {
       margin: 0.35rem 0 0;
       color: var(--hub-secondary);
-      white-space: normal;
-      overflow-wrap: anywhere;
     }
     .card-meta {
       display: flex;
@@ -427,46 +392,41 @@ class DeviceHubPanel extends LitElement {
       white-space: nowrap;
     }
     a.upstream:hover { text-decoration: underline; }
-    a.upstream:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
-    .entry-chevron { flex: 0 0 auto; color: var(--hub-secondary); line-height: 1; }
-    .card > div:first-child, dd { min-width: 0; overflow-wrap: break-word; }
+    .entry-chevron { flex: none; width: 0.75em; height: 1.25em; color: var(--hub-secondary); }
+    .entry-chevron:dir(rtl) { transform: scaleX(-1); }
     .card pre {
       display: block;
       width: 100%;
-      max-width: 100%;
       margin: 0.55rem 0 0;
       padding: 0.55rem 0.7rem;
       box-sizing: border-box;
       overflow-x: auto;
       white-space: pre;
-      border-radius: 0.4rem;
+      border-radius: var(--hub-control-radius);
       background: var(--primary-background-color, #0002);
-      font: 0.85rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font: var(--ha-font-size-s, 0.75rem)/var(--ha-line-height-normal, 1.6) monospace;
     }
     .update { color: var(--hub-accent); font-style: normal; }
     .new-count, .new-badge {
       color: color-mix(in srgb, var(--success-color, #159673) 60%, var(--hub-ink));
-      font-weight: 600;
       white-space: nowrap;
     }
     .new-badge {
       display: inline-block;
       margin-inline-start: 0.5rem;
       padding: 0.08rem 0.4rem;
-      border-radius: 0.35rem;
+      border-radius: var(--hub-control-radius);
       background: color-mix(in srgb, var(--success-color, #159673) 13%, var(--hub-surface));
       vertical-align: middle;
-      font-size: 0.75rem;
-      letter-spacing: 0.03em;
     }
-    .fixture { font-size: 0.85rem; color: var(--hub-secondary); margin-top: 0.25rem; }
+    .fixture { margin-top: 0.25rem; }
     .card .actions {
       margin-top: 0.65rem;
       width: 100%;
       justify-content: flex-end;
       flex: 1 1 auto;
     }
-    .card .actions button { white-space: nowrap; flex: 0 0 auto; }
+    .actions > * { max-width: 100%; overflow-wrap: anywhere; }
     .product-image {
       display: block;
       flex: none;
@@ -480,8 +440,7 @@ class DeviceHubPanel extends LitElement {
       flex-wrap: nowrap;
       column-gap: clamp(0.55rem, 2.5vw, 1rem);
     }
-    .entry-body { overflow-wrap: anywhere; }
-    .entry-body .device-counts { display: flex; flex-wrap: wrap; column-gap: 0.8rem; }
+    .entry-body .device-counts { white-space: normal; display: flex; flex-wrap: wrap; column-gap: 0.8rem; }
     .device-counts > span { position: relative; }
     /* The row clips the separator at the start of each wrapped line. */
     .device-counts > span + span::before {
@@ -491,25 +450,17 @@ class DeviceHubPanel extends LitElement {
       width: 0.8rem;
       text-align: center;
       color: var(--hub-secondary);
-      font-weight: 400;
     }
-
     /* Size the grid and both detail views to the room left by the HA sidebar. */
     main:has(.supported-tools, .detail-layout) {
       max-width: 70rem;
       padding-inline: clamp(0.85rem, 3%, 2.5rem);
       container-type: inline-size;
     }
-    .supported-tools {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 0.75rem;
-      margin-block: 0 1rem;
-    }
-    .supported-tools .summary, .supported-tools .search { margin: 0; }
+    .supported-tools { gap: 0.75rem; }
     .supported-tools .search { width: min(100%, 20rem); }
+    /* Exclude the empty HA hint row when centering the model summary. */
+    .supported-tools ha-input { margin-block-end: calc(-1 * var(--ha-space-2, 8px)); }
     .supported-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
@@ -524,12 +475,9 @@ class DeviceHubPanel extends LitElement {
       width: 100%;
       height: 100%;
       padding: 1rem;
-      border-radius: 0.9rem;
+      border-radius: var(--hub-radius);
       overflow-wrap: anywhere;
       gap: 0.35rem;
-    }
-    .supported-product:hover, .supported-product:focus-visible {
-      box-shadow: 0 3px 12px color-mix(in srgb, var(--hub-accent) 12%, transparent);
     }
     .supported-art {
       display: grid;
@@ -545,8 +493,6 @@ class DeviceHubPanel extends LitElement {
     }
     .supported-owned {
       justify-self: start;
-      font-size: 0.8rem;
-      font-weight: 600;
       color: color-mix(in srgb, var(--success-color, #28a584) 70%, var(--hub-ink));
     }
     .supported-title {
@@ -555,28 +501,19 @@ class DeviceHubPanel extends LitElement {
       gap: 0.45rem;
       min-width: 0;
     }
-    .supported-product b {
-      font-size: 1.05rem;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    /* Center the visible cap height without shifting the HA button or its hit area. */
+    ha-button > span, .variant-count { text-box: trim-both cap alphabetic; }
+    ha-button > span { display: block; }
     .variant-count {
       flex: none;
+      min-block-size: 1lh;
+      align-content: center;
       padding: 0.1rem 0.4rem;
       border-radius: 1rem;
       background: color-mix(in srgb, var(--hub-ink) 9%, transparent);
-      font-size: 0.78rem;
-      font-weight: 500;
     }
-    .supported-integrations, .supported-count {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 0.25rem 0.8rem;
-      font-size: 0.85rem;
-    }
-    .supported-integrations { margin-bottom: 0.5rem; }
+    .supported-integrations, .supported-count { display: flex; align-items: center; }
+    .supported-integrations { flex-wrap: wrap; gap: 0.25rem 0.8rem; margin-bottom: 0.5rem; }
     .supported-integrations span::before {
       content: "";
       display: inline-block;
@@ -589,12 +526,13 @@ class DeviceHubPanel extends LitElement {
     .supported-integrations .zha::before { background: #ec0444; }
     .supported-integrations .mqtt::before { background: #ffc038; }
     .supported-count {
+      gap: 0.35em;
       margin-top: auto;
       padding-top: 0.65rem;
       border-top: 1px solid var(--hub-edge);
-      justify-content: space-between;
     }
-    .supported-count .update { font-weight: 600; }
+    .supported-count .update { flex: none; --mdc-icon-size: 1.25em; }
+    .supported-count .entry-chevron { margin-inline-start: auto; }
     @container (max-width: 41rem) {
       .supported-tools .search { width: 100%; }
       .supported-grid {
@@ -602,33 +540,17 @@ class DeviceHubPanel extends LitElement {
         gap: 0.65rem;
       }
       .supported-product { padding: 0.75rem; }
-      .supported-product b { font-size: 0.95rem; }
       .supported-art { min-height: 6rem; }
       .supported-art .product-image { width: 4.5rem; }
-      .supported-integrations, .supported-count { font-size: 0.8rem; column-gap: 0.55rem; }
+      .supported-integrations { column-gap: 0.55rem; }
       .supported-integrations span::before { display: none; }
     }
     @container (max-width: 18rem) {
       .supported-grid { grid-template-columns: minmax(0, 1fr); }
     }
-    .device-nav {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 0.5rem;
-      margin-bottom: 0.75rem;
-    }
-    .device-nav button.link {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font-size: 14px;
-      font-weight: 500;
-      min-height: 44px;
-    }
+    .device-nav { gap: 0.5rem; margin-bottom: 0.75rem; }
+    .device-nav button { display: inline-flex; align-items: center; gap: 4px; }
     .device-nav svg { width: 18px; height: 18px; }
-
     @media (min-width: 48rem) {
       .card {
         flex-wrap: nowrap;
@@ -638,15 +560,8 @@ class DeviceHubPanel extends LitElement {
         margin-top: 0;
         width: auto;
         flex: 0 0 auto;
-        justify-content: flex-end;
       }
-      .entries {
-        display: grid;
-        gap: 0.55rem;
-      }
-      .entries li { margin: 0; }
     }
-
     /* Lists start with the notice row, which keeps its height so messages do not move them. */
     main:has(.device-tools, .supported-tools) > .notice { margin-block: 0; }
     /* Keep the grouped rows local to details. Installed cards share the same markup. */
@@ -668,97 +583,65 @@ class DeviceHubPanel extends LitElement {
       align-items: center;
       gap: 1rem;
       padding: 0.9rem;
+    }
+    .device-hero:not(:defined) {
       border: 1px solid var(--hub-edge);
-      border-radius: 0.9rem;
+      border-radius: var(--hub-radius);
       background: var(--hub-surface);
     }
     .device-hero .product-image { width: 100%; }
     .device-hero p { margin-top: 0.25rem; }
-    .device-hero .supported-title { margin: 0; }
     .device-hero h2 { min-width: 0; overflow-wrap: anywhere; }
-    .device-hero .model-toggle {
-      display: inline-block;
-      margin-top: 0.15rem;
-      min-height: 2rem;
-      font-size: 0.86rem;
-      font-weight: 500;
-    }
     .device-hero .model-aliases { margin-top: 0.15rem; }
     .device-hero .supported-integrations { margin: 0.45rem 0 0; }
     .device-hero .supported-integrations span::before { display: inline-block; }
     .device-hero .supported-owned { display: block; margin-top: 0.55rem; }
-    .device-hero .detail-link { display: inline-block; padding-block: 0.45rem; font-size: 0.9rem; }
+    .device-hero .detail-link { display: inline-block; padding-block: 0.45rem; }
     .detail-groups h3 {
       display: flex;
       align-items: baseline;
       flex-wrap: wrap;
       gap: 0.1rem 0.55rem;
       margin: 0 0 0.65rem;
-      font-size: 1.125rem;
     }
-    .detail-groups h3 small { color: var(--hub-secondary); font-size: 0.8rem; font-weight: 400; }
-    .detail-groups .entries { gap: 0; }
-    .preview-notice {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 0.25rem 1rem;
-      padding: 0.75rem 1rem;
-      background: var(--detail-tint);
-      border-radius: 0.85rem;
-      font-size: 0.9rem;
-      line-height: 1.45;
-    }
-    .preview-notice strong { display: block; color: var(--detail-accent); font-size: 1rem; }
-    .preview-notice button.link { font-size: inherit; color: var(--detail-accent); }
-    .preview-notice button.link:hover { text-decoration: underline; }
+    .preview-notice strong { display: block; }
     .status-unavailable { color: color-mix(in srgb, var(--warning-color, #f90) 48%, var(--hub-ink)); }
-    .blueprint-guide { margin: -0.35rem 0 0.75rem; font-size: 0.9rem; color: var(--hub-secondary); }
+    .blueprint-guide { margin: -0.35rem 0 0.75rem; color: var(--hub-secondary); }
     .detail-link {
       color: var(--detail-accent);
       text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
       text-underline-offset: 0.18em;
     }
     .detail-link:hover { text-decoration-color: currentColor; }
-    .detail-link:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
-    .remove-action { margin-inline-start: auto; color: var(--hub-secondary); font-weight: 550; }
-    .remove-action:is(:hover, :focus):not(:disabled) {
-      color: color-mix(in srgb, var(--error-color, #db3636) 82%, var(--hub-ink));
-      border-color: currentColor;
-      outline-color: currentColor;
-      background: color-mix(in srgb, currentColor 8%, transparent);
-    }
+    .remove-action { margin-inline-start: auto; }
+    button.remove-action { color: var(--error-color, var(--hub-ink)); }
     .detail-groups .card {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
       align-items: start;
       gap: 0.7rem;
-      margin: 0;
       padding: 1rem;
       border-radius: 0;
     }
-    .detail-groups .card:first-of-type { border-radius: 0.85rem 0.85rem 0 0; }
-    .detail-groups .card:last-of-type { border-end-start-radius: 0.85rem; border-end-end-radius: 0.85rem; }
-    .detail-groups .card + .card { margin-top: 0; border-top: 0; }
-    .detail-groups .card b { font-size: 1rem; font-weight: 600; line-height: 1.35; text-wrap: balance; }
-    .detail-groups .card-meta { color: var(--hub-secondary); font-size: 0.85rem; gap: 0.25rem 0.65rem; }
+    .detail-groups .card:first-of-type { border-radius: var(--hub-radius) var(--hub-radius) 0 0; }
+    .detail-groups .card:last-of-type { border-end-start-radius: var(--hub-radius); border-end-end-radius: var(--hub-radius); }
+    .detail-groups .card + .card { border-top: 0; }
+    .detail-groups .card b { text-wrap: balance; }
+    .detail-groups .card-meta { color: var(--hub-secondary); gap: 0.25rem 0.65rem; }
     .detail-groups .card p { margin-top: 0.45rem; }
     .detail-groups .card a { white-space: normal; }
-    .detail-groups .problem { color: var(--error-color, var(--hub-ink)); }
+    .detail-groups .card ha-alert { margin-top: 0.45rem; }
     .detail-groups .installed { color: color-mix(in srgb, var(--success-color, #28a584) 58%, var(--hub-ink)); }
-    .detail-groups .update { color: var(--detail-accent); font-weight: 600; }
+    .detail-groups .update { color: var(--detail-accent); }
     .detail-icon {
-      width: 1.3rem;
-      height: 1.3rem;
+      --mdc-icon-size: 1.3rem;
       padding: 0.55rem;
-      border-radius: 0.65rem;
+      border-radius: var(--hub-control-radius);
       color: var(--hub-accent);
       background: var(--detail-tint);
-      stroke: currentColor;
-      fill: none;
-      stroke-width: 1.8;
-      stroke-linejoin: round;
-      stroke-linecap: round;
+    }
+    .supported-owned ha-icon, .card-meta ha-icon, .detail-link ha-icon, .preview-notice ha-icon {
+      --mdc-icon-size: 1.15em;
     }
     .detail-groups .card .actions {
       grid-column: 2;
@@ -766,32 +649,7 @@ class DeviceHubPanel extends LitElement {
       gap: 0.5rem;
       margin: 0;
     }
-    .detail-groups .actions:not(:has(button)) { display: none; }
-    .detail-groups .card .actions button { white-space: normal; max-width: 100%; font-weight: 550; }
-    .detail-groups .card:not(:has(.restart-notice)) .actions:has(> .remove-action:only-child) {
-      grid-column: 3;
-      grid-row: 1;
-      align-self: center;
-      width: auto;
-    }
-    .detail-groups button.primary:not(:disabled) {
-      color: var(--detail-accent);
-      background: var(--detail-tint);
-      border-color: transparent;
-    }
-    .detail-groups .card:has(.update) button.primary:not(:disabled) {
-      color: var(--hub-surface);
-      background: var(--detail-accent);
-    }
-    .detail-groups .card button.primary:hover:not(:disabled) { border-color: var(--hub-accent); }
-    .restart-notice {
-      display: flex;
-      gap: 0.4rem;
-      color: var(--detail-accent);
-      font-size: 0.875rem;
-      line-height: 1.45;
-    }
-    .restart-notice svg { flex: none; width: 1.15em; height: 1.15em; margin-top: 0.15em; }
+    .detail-groups .actions:not(:has(> *)) { display: none; }
     @container (min-width: 34rem) {
       .detail-groups .card {
         grid-template-columns: auto minmax(0, 1fr) auto;
@@ -805,12 +663,7 @@ class DeviceHubPanel extends LitElement {
       .device-hero { grid-template-columns: minmax(0, 1fr); padding: 1.25rem; gap: 1.25rem; }
       .device-hero .product-image { height: 12rem; aspect-ratio: auto; }
     }
-
-    @media (max-width: 30rem) {
-      .catalog-foot { font-size: 0.85rem; }
-    }
-
-    @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+    @media (prefers-reduced-motion: reduce) { header { transition: none; } }
   `;
 
   declare hass?: HomeAssistant;
@@ -877,9 +730,7 @@ class DeviceHubPanel extends LitElement {
     this.blueprintStatuses = {};
     this.menuOpen = false;
     this.sourceMode = "bundled";
-    this.sourceFakeIp = this.sourceSavedFakeIp = false;
-    this.sourceUrl = this.sourceSavedUrl = this.sourceText = this.sourceSavedText = "";
-    this.sourceInstall = this.sourceSavedInstall = this.sourceBusy = this.sourceSaving = false;
+    this.sourceBusy = this.sourceSaving = false;
     this.blueprintBusy = false;
     this.quirkWorking = false;
     this.quirkRestart = false;
@@ -910,25 +761,9 @@ class DeviceHubPanel extends LitElement {
     this.queueRouteSync();
   };
 
-  /** Close the menu on a press anywhere outside it, including the HA sidebar. */
-  private readonly onOutsidePress = (event: PointerEvent) => {
-    const menu = this.menuOpen && this.renderRoot.querySelector(".menu");
-    if (menu && !event.composedPath().includes(menu)) this.menuOpen = false;
-  };
-
-  /** Close the menu with Escape and return focus to its button. */
-  private readonly onMenuKey = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || !this.menuOpen) return;
-    this.menuOpen = false;
-    this.renderRoot.querySelector<HTMLButtonElement>(".menu-toggle")?.focus();
-  };
-
   /** Resume listening when HA reattaches the panel. */
   connectedCallback() {
     super.connectedCallback();
-    // Capture the press before another element can stop it.
-    window.addEventListener("pointerdown", this.onOutsidePress, true);
-    window.addEventListener("keydown", this.onMenuKey);
     this.hubRouteShown = hubRouteShown();
     window.addEventListener("location-changed", this.onLocation);
     window.addEventListener("popstate", this.onPopState);
@@ -938,8 +773,6 @@ class DeviceHubPanel extends LitElement {
 
   /** Remove HA listeners and invalidate outstanding work. */
   disconnectedCallback() {
-    window.removeEventListener("pointerdown", this.onOutsidePress, true);
-    window.removeEventListener("keydown", this.onMenuKey);
     window.removeEventListener("location-changed", this.onLocation);
     window.removeEventListener("popstate", this.onPopState);
     document.removeEventListener("visibilitychange", this.observeNewBadges);
@@ -975,6 +808,10 @@ class DeviceHubPanel extends LitElement {
   /** Reuse loaded images across both lists and their detail pages. */
   protected updated(changes: PropertyValues) {
     if (changes.has("hass")) this.syncConnection();
+    // Navigation and downloads also dismiss the fallback without an outside click.
+    if (!nativeMenu && changes.has("menuOpen") && !this.menuOpen) {
+      this.renderRoot.querySelector<HTMLElement>("#more-actions:popover-open")?.hidePopover();
+    }
     // New pages start at the top. History restore waits until this render finishes.
     if (["page", "homeSegment"].some(key => changes.has(key) && changes.get(key) !== this[key as "page" | "homeSegment"])) {
       const content = this.renderRoot.querySelector(".content");
@@ -1235,7 +1072,6 @@ class DeviceHubPanel extends LitElement {
     if (this.backPending || this.show !== "ready") return;
     if (sameHubPage(this.currentHubPage(), target)) return;
     this.menuOpen = false;
-    if (this.page === "source") this.discardPreview();
     if (this.hubHistoryAvailable()) {
       this.persistCurrentRecord();
       const source = this.ensureHubRecord();
@@ -1422,7 +1258,7 @@ class DeviceHubPanel extends LitElement {
     const selection = ++this.selection;
     try {
       const source = await this.hass.callWS<{
-        mode: SourceMode; developer?: boolean; allow_install: boolean;
+        mode: SourceMode; developer?: boolean;
       }>({
         type: "sonoff_device_hub/get_catalog_source",
       });
@@ -1433,7 +1269,6 @@ class DeviceHubPanel extends LitElement {
         return;
       }
       this.sourceMode = source.mode === "package" ? "package" : "bundled";
-      this.sourceInstall = this.sourceSavedInstall = source.allow_install;
       this.announcement = undefined;
       this.homeSegment = "devices";
       this.page = "source";
@@ -1455,7 +1290,7 @@ class DeviceHubPanel extends LitElement {
     const file = input.files?.[0];
     if (!file || !this.hass || this.sourceBusy) return;
     this.discardPreview();
-    const generation = ++this.previewGeneration;
+    const generation = this.previewGeneration;
     this.sourceBusy = true;
     this.announcement = undefined;
     try {
@@ -1503,7 +1338,6 @@ class DeviceHubPanel extends LitElement {
           ? this.packagePreview ? { token: this.packagePreview.token } : { digest: this.catalog?.package_digest }
           : {}),
       });
-      this.sourceSavedInstall = this.sourceInstall;
       this.announcement = undefined;
       await this.load();
       this.packagePreview = undefined;
@@ -1514,26 +1348,11 @@ class DeviceHubPanel extends LitElement {
           : errorCode(error) === "package_expired" ? "packageExpired"
           : errorCode(error) === "use_zip" ? "packageUseZip" : "sourceSaveError";
       }
-      this.discardPreview();
     } finally {
       this.sourceSaving = false;
       this.sourceBusy = false;
     }
   };
-
-  /** Restore the saved source. Leaving the page is the back link, not Cancel. */
-  private cancelSourceEdits() {
-    this.announcement = undefined;
-    this.discardPreview();
-    const saved = this.catalog?.source_mode;
-    if (saved === "bundled" || saved === "package") {
-      this.sourceMode = saved;
-    }
-    this.sourceUrl = this.sourceSavedUrl;
-    this.sourceFakeIp = this.sourceSavedFakeIp;
-    this.sourceText = this.sourceSavedText;
-    this.sourceInstall = this.sourceSavedInstall;
-  }
 
   /** Render mutually exclusive source choices and only the active input. */
   private renderCatalogSource() {
@@ -1544,31 +1363,43 @@ class DeviceHubPanel extends LitElement {
     const utc = (value?: string | null) => value ? value.replace("T", " ").replace("Z", " UTC") : t.packageUnknown;
     const sameSource = this.sourceMode === catalog?.source_mode;
     const packageActive = sameSource && this.sourceMode === "package";
-    const savedMode = catalog?.source_mode;
-    const sourceDirty = !!preview || !sameSource;
-    const reusePackage = this.sourceMode === "package" && !preview && !packageActive && !!catalog?.package_digest;
+    const canSave = this.sourceSaving || !!preview ||
+      (!sameSource && (this.sourceMode === "bundled" || !!catalog?.package_digest));
     const saveLabel = this.sourceMode === "package" ? (preview ? t.packageConfirm : t.sourceUsePackage)
       : t.sourceUseBundled;
+    const modes = [["bundled", t.sourceBundled], ["package", t.sourcePackage]] as const;
+    // HA announces the initial tab too. Only a real change cancels the pending preview.
+    const selectSource = (mode: SourceMode) => {
+      if (this.sourceBusy || mode === this.sourceMode) return;
+      this.discardPreview();
+      this.sourceMode = mode;
+      this.announcement = undefined;
+    };
     return html`
-      <form class="catalog-source" @submit=${this.saveCatalogSource}>
-        <fieldset ?disabled=${this.sourceBusy}>
-          <legend>${t.catalogSource}</legend>
-          <div class="source-choices">
-            ${(["bundled", "package"] as const).map((mode) => html`
-              <label><input type="radio" name="catalog-source" .value=${mode}
-                .checked=${this.sourceMode === mode} @change=${() => {
-                  this.discardPreview();
-                  this.sourceMode = mode;
-                  this.announcement = undefined;
-                }}>${{ bundled: t.sourceBundled, package: t.sourcePackage }[mode]}</label>
-            `)}
-          </div>
-        </fieldset>
+      <form class="catalog-source" aria-label=${t.catalogSource} @submit=${this.saveCatalogSource}>
+        ${nativeTabs ? html`
+          <ha-tab-group tab-only .active=${this.sourceMode} aria-label=${t.catalogSource}
+            @wa-tab-show=${(event: CustomEvent<{ name: SourceMode }>) => selectSource(event.detail.name)}>
+            ${modes.map(([mode, label]) => html`
+              <ha-tab-group-tab slot="nav" panel=${mode} ?disabled=${this.sourceBusy}>
+                <ha-icon icon=${mode === "bundled" ? "mdi:package-variant-closed" : "mdi:folder-zip-outline"}
+                  aria-hidden="true"></ha-icon>
+                <span>${label}</span>
+              </ha-tab-group-tab>`)}
+          </ha-tab-group>` : html`
+          <fieldset ?disabled=${this.sourceBusy}>
+            <legend>${t.catalogSource}</legend>
+            <div class="source-choices">
+              ${modes.map(([mode, label]) => html`
+                <label><input type="radio" name="catalog-source" .value=${mode}
+                  .checked=${this.sourceMode === mode} @change=${() => selectSource(mode)}>${label}</label>`)}
+            </div>
+          </fieldset>`}
         ${this.sourceMode === "package" && (catalog?.package_digest || catalog?.imported_at) ? html`
           <div class="package-current">
             <div class="muted">${t.packageBuilt} · ${utc(catalog?.package_built_at ?? (catalog?.source_mode === "package" ? catalog?.built_at : null))}</div>
             <div class="muted">${t.packageImported} · ${utc(catalog?.imported_at)}${catalog?.package_digest ? html` · ${catalog.package_digest.slice(0, 12)}` : ""}</div>
-            ${packageActive && !catalog?.package_digest ? html`<p role="alert">${t.packageMissing}</p>` : null}
+            ${packageActive && !catalog?.package_digest ? html`<ha-alert alert-type="warning">${t.packageMissing}</ha-alert>` : null}
           </div>` : sameSource ? html`
           <div class="muted">${t.packageBuilt} · ${utc(catalog?.built_at)}</div>` : null}
         ${this.sourceMode === "package" ? html`
@@ -1577,11 +1408,13 @@ class DeviceHubPanel extends LitElement {
           ${preview ? html`<div>
             <b>${t.packageBuilt} · ${utc(preview.built_at)} · ${preview.digest.slice(0, 12)}</b>
             <p>${formatLabel(t.packagePreviewCounts, preview)}</p>
-            <p>${t.packageWarning}</p>
+            <ha-alert alert-type="warning">${t.packageWarning}</ha-alert>
           </div>` : null}` : null}
-        ${(sourceDirty || this.sourceSaving) && (this.sourceMode !== "package" || preview || reusePackage || this.sourceSaving || savedMode === "package") ? html`
+        ${canSave ? staticHtml`
           <div class="actions">
-            <button type="submit" class="primary ${this.sourceSaving ? "is-saving" : ""}" ?disabled=${this.sourceBusy}>${this.sourceSaving ? t.sourceSaving : saveLabel}</button>
+            <${action} type="submit" class="primary" ?disabled=${this.sourceBusy}>
+              <span>${this.sourceSaving ? t.sourceSaving : saveLabel}</span>
+            </${action}>
           </div>` : null}
       </form>`;
   }
@@ -1925,17 +1758,14 @@ class DeviceHubPanel extends LitElement {
         );
         return html`<article class="card">
         ${detail ? html`
-          <svg class="detail-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="3" width="18" height="18" rx="2"/>
-            <path d="M3 9h18M10 9v12"/>
-          </svg>` : null}
+          <ha-icon class="detail-icon" icon="mdi:view-dashboard-outline" aria-hidden="true"></ha-icon>` : null}
         <div>
           <b>${card.title}${card.installable === false ? null : this.renderNewBadge("dashboard_card", card.id)}</b>
           ${card.description ? html`<p class="card-description">${card.description}</p>` : null}
           <div class="card-meta">
-            ${detail && card.state === "installed" ? html`<span class="installed">✓ ${t.quirkInstalled}</span>` : null}
+            ${detail && card.state === "installed" ? html`<span class="installed"><ha-icon icon="mdi:check" aria-hidden="true"></ha-icon> ${t.quirkInstalled}</span>` : null}
             ${detail && card.state === "available" && card.installable === false ? html`<span>${t.notAvailable}</span>` : null}
-            ${detail && card.update_available ? html`<span class="update">↑ ${t.updateAvailable}</span>` : null}
+            ${detail && card.update_available ? html`<span class="update"><ha-icon icon="mdi:arrow-up-circle" aria-hidden="true"></ha-icon> ${t.updateAvailable}</span>` : null}
             ${integrations?.length ? html`
               <span class="muted">${integrations.map((item) => item === "mqtt" ? "Zigbee2MQTT" : "ZHA").join(" · ")}</span>
             ` : null}
@@ -1956,23 +1786,23 @@ class DeviceHubPanel extends LitElement {
           ` : null}
         </div>
         <div class="actions">
-          ${card.state === "yaml_pending" ? html`
-            <button @click=${() => this.loadDashboardCards()}>
-              ${t.retry}
-            </button>` : null}
+          ${card.state === "yaml_pending" ? staticHtml`
+            <${action} appearance="outlined" @click=${() => this.loadDashboardCards()}>
+              <span>${t.retry}</span>
+            </${action}>` : null}
           ${detail && card.state === "available"
-            && card.installable !== false && !this.catalog?.local_preview ? html`
-            <button class="primary" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
-              ${t.quirkInstall}
-            </button>` : null}
-          ${detail && this.canUpdateCard(card) && card.installable !== false && !this.catalog?.local_preview ? html`
-            <button class="primary" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
-              ${t.quirkUpdate}
-            </button>` : null}
-          ${card.owned && card.state !== "yaml_pending" ? html`
-            <button type="button" class="remove-action" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, true)}>
-              ${t.quirkRemove}
-            </button>` : null}
+            && card.installable !== false && !this.catalog?.local_preview ? staticHtml`
+            <${action} class="primary" appearance="filled" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
+              <span>${t.quirkInstall}</span>
+            </${action}>` : null}
+          ${detail && this.canUpdateCard(card) && card.installable !== false && !this.catalog?.local_preview ? staticHtml`
+            <${action} class="primary" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, false)}>
+              <span>${t.quirkUpdate}</span>
+            </${action}>` : null}
+          ${card.owned && card.state !== "yaml_pending" ? staticHtml`
+            <${action} type="button" class="remove-action" variant="danger" appearance="plain" ?disabled=${this.cardBusy} @click=${() => this.changeDashboardCard(card, true)}>
+              <span>${t.quirkRemove}</span>
+            </${action}>` : null}
         </div>
       </article>`;
       })}
@@ -2156,42 +1986,34 @@ class DeviceHubPanel extends LitElement {
             status.installed_version, status.available_version, status.update_available,
           ) : null;
           return html`<li class="card">
-            <svg class="detail-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 8V4 M4 15v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1
-                       h2v3h-2v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2H2v-3Z"/>
-              <g fill="currentColor" stroke="none">
-                <circle cx="12" cy="4" r="2"/>
-                <circle cx="8.5" cy="15.5" r="2"/>
-                <circle cx="15.5" cy="15.5" r="2"/>
-              </g>
-            </svg>
+            <ha-icon class="detail-icon" icon="mdi:robot-outline" aria-hidden="true"></ha-icon>
             <div>
               <b>${link && !this.blueprintBusy ? html`
-                <a class="detail-link" href=${link} @click=${this.followDetailLink}>${item.name}<span aria-hidden="true">&nbsp;↗</span></a>` : item.name}${status ? this.renderNewBadge("blueprint", item.id) : null}</b>
+                <a class="detail-link" href=${link} @click=${this.followDetailLink}>${item.name}&nbsp;<ha-icon icon="mdi:arrow-top-right" aria-hidden="true"></ha-icon></a>` : item.name}${status ? this.renderNewBadge("blueprint", item.id) : null}</b>
               <div class="card-meta">
                 ${platforms?.length ? html`<span class="muted">${platforms.map((p) => p === "mqtt" ? "Z2M" : "ZHA").join(" · ")}</span>` : null}
                 ${missing ? html`<span role="status" class=${status === null ? "" : "status-unavailable"}>
                   ${status === null ? t.blueprintChecking : t.blueprintUnavailable}
-                </span>` : imported ? html`<span class="installed">✓ ${t.installed}</span>` : t.blueprintNotImported}
+                </span>` : imported ? html`<span class="installed"><ha-icon icon="mdi:check" aria-hidden="true"></ha-icon> ${t.installed}</span>` : t.blueprintNotImported}
                 ${link && !status?.path?.trim() ? html`<span>${t.blueprintSearch} ${item.id}.yaml</span>` : null}
-                ${status?.update_available ? html`<span class="update">↑ ${t.updateAvailable}</span>` : null}
+                ${status?.update_available ? html`<span class="update"><ha-icon icon="mdi:arrow-up-circle" aria-hidden="true"></ha-icon> ${t.updateAvailable}</span>` : null}
                 ${versions ? html`<span>${versions}</span>` : null}
               </div>
               ${item.test_only ? html`<div class="fixture">${t.synthetic}</div>` : null}
             </div>
             <div class="actions">
-              ${missing ? html`
-                <button type="button" ?disabled=${status === null}
-                  @click=${() => this.loadBlueprintStatuses([item])}>${t.retry}</button>` : null}
-              ${!imported && canOpenOfficial ? html`
-                <button class="primary" ?disabled=${this.blueprintBusy}
-                  @click=${() => this.openOfficialImport(item.id)}>${t.import}</button>` : null}
-              ${imported && status?.update_available && canOpenOfficial ? html`
-                <button class="primary" ?disabled=${this.blueprintBusy}
-                  @click=${() => this.openOfficialImport(item.id)}>${t.blueprintReimport}</button>` : null}
-              ${imported && !item.test_only ? html`
-                <button type="button" class="remove-action" ?disabled=${this.blueprintBusy}
-                  @click=${() => this.deleteBlueprint(item)}>${t.blueprintRemove}</button>` : null}
+              ${missing ? staticHtml`
+                <${action} appearance="outlined" type="button" ?disabled=${status === null}
+                  @click=${() => this.loadBlueprintStatuses([item])}><span>${t.retry}</span></${action}>` : null}
+              ${!imported && canOpenOfficial ? staticHtml`
+                <${action} class="primary" appearance="filled" ?disabled=${this.blueprintBusy}
+                  @click=${() => this.openOfficialImport(item.id)}><span>${t.import}</span></${action}>` : null}
+              ${imported && status?.update_available && canOpenOfficial ? staticHtml`
+                <${action} class="primary" ?disabled=${this.blueprintBusy}
+                  @click=${() => this.openOfficialImport(item.id)}><span>${t.blueprintReimport}</span></${action}>` : null}
+              ${imported && !item.test_only ? staticHtml`
+                <${action} type="button" class="remove-action" variant="danger" appearance="plain" ?disabled=${this.blueprintBusy}
+                  @click=${() => this.deleteBlueprint(item)}><span>${t.blueprintRemove}</span></${action}>` : null}
             </div>
           </li>`;
         })}</ul>
@@ -2218,39 +2040,30 @@ class DeviceHubPanel extends LitElement {
       <section aria-label=${t.quirks}>
         <h3>${t.quirks} <small>${t.quirkKind}</small></h3>
         <div class="card">
-          <svg class="detail-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 7a1 1 0 0 1 1-1h4v-.5a2.5 2.5 0 0 1 5 0V6h4
-                     a1 1 0 0 1 1 1v4h.5a2.5 2.5 0 0 1 0 5H18v4
-                     a1 1 0 0 1-1 1h-3a3.5 3.5 0 0 0-7 0H4
-                     a1 1 0 0 1-1-1v-3a3.5 3.5 0 0 0 0-7Z"/>
-          </svg>
+          <ha-icon class="detail-icon" icon="mdi:puzzle-outline" aria-hidden="true"></ha-icon>
           <div>
             <b>${this.device?.model ?? this.catalogLabel() ?? item.device_model}${this.renderNewBadge("zha_quirk", item.extension_id)}</b>
             <div class="card-meta">
-              ${present ? html`<span class="installed">✓ ${t.quirkInstalled}</span>` : t.quirkNotInstalled}
-              ${item.update_available ? html`<span class="update">↑ ${t.updateAvailable}</span>` : null}
+              ${present ? html`<span class="installed"><ha-icon icon="mdi:check" aria-hidden="true"></ha-icon> ${t.quirkInstalled}</span>` : t.quirkNotInstalled}
+              ${item.update_available ? html`<span class="update"><ha-icon icon="mdi:arrow-up-circle" aria-hidden="true"></ha-icon> ${t.updateAvailable}</span>` : null}
               ${versions ? html`<span>${versions}</span>` : null}
             </div>
             ${!item.zha_configured ? html`<p role="status" class="notice">${t.quirkRequiresZha}</p>` : null}
-            ${message ? html`<p role="status" class=${this.quirkError ? "notice problem" : "notice"}>${message}</p>` : null}
+            ${this.quirkError ? html`<ha-alert alert-type="error">${message}</ha-alert>`
+              : message ? html`<p role="status" class="notice">${message}</p>` : null}
             ${this.quirkRestart ? html`
-              <p class="restart-notice" role="status">
-                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 11v5M12 7.5v.1"/>
-                </svg>
-                ${t.quirkApplyRestart}
-              </p>` : null}
+              <ha-alert class="restart-notice" alert-type="info">${t.quirkApplyRestart}</ha-alert>` : null}
           </div>
           <div class="actions">
             ${canStage && !present && !this.catalog?.local_preview ?
-              html`<button class="primary" ?disabled=${writeDisabled}
-                @click=${() => this.changeQuirk("install")}>${t.quirkInstall}</button>` : null}
+              staticHtml`<${action} class="primary" appearance="filled" ?disabled=${writeDisabled}
+                @click=${() => this.changeQuirk("install")}><span>${t.quirkInstall}</span></${action}>` : null}
             ${canStage && present && item.update_available && !this.catalog?.local_preview ?
-              html`<button class="primary" ?disabled=${writeDisabled}
-                @click=${() => this.changeQuirk("update")}>${t.quirkUpdate}</button>` : null}
+              staticHtml`<${action} class="primary" ?disabled=${writeDisabled}
+                @click=${() => this.changeQuirk("update")}><span>${t.quirkUpdate}</span></${action}>` : null}
             ${canStage && present ?
-              html`<button type="button" class="remove-action" ?disabled=${this.quirkWorking}
-                @click=${() => this.changeQuirk("remove")}>${t.quirkRemove}</button>` : null}
+              staticHtml`<${action} type="button" class="remove-action" variant="danger" appearance="plain" ?disabled=${this.quirkWorking}
+                @click=${() => this.changeQuirk("remove")}><span>${t.quirkRemove}</span></${action}>` : null}
           </div>
         </div>
       </section>
@@ -2295,7 +2108,7 @@ class DeviceHubPanel extends LitElement {
     const empty = !this.deviceMatches.length && !this.quirk && !this.cards.length;
     return html`
       <div class="detail-layout">
-        <aside class="device-hero">
+        <ha-card class="device-hero" role="complementary">
           ${this.renderProductImage(imageId)}
           <div>
             ${device ? html`<h2>${title}</h2>` : html`
@@ -2304,8 +2117,8 @@ class DeviceHubPanel extends LitElement {
                 ${models && models.length > 1 ? html`<span class="variant-count muted">+${models.length - 1}</span>` : null}
               </div>
               ${models && models.length > 1 ? html`
-                <button type="button" class="link model-toggle"
-                  aria-expanded=${this.catalogModelsOpen ? "true" : "false"}
+                <!-- Keep aria-expanded on the focusable button. HA does not forward it. -->
+                <button type="button" appearance="plain" aria-expanded=${this.catalogModelsOpen}
                   @click=${() => { this.catalogModelsOpen = !this.catalogModelsOpen; }}>
                   ${this.catalogModelsOpen ? t.hideModels : t.showModels}
                 </button>
@@ -2317,20 +2130,20 @@ class DeviceHubPanel extends LitElement {
                 <span class=${integration}>${integration === "mqtt" ? "Zigbee2MQTT" : "ZHA"}</span>`)}
             </div>
             ${devicePath ? html`
-              <a class="detail-link" href=${devicePath} @click=${this.followDetailLink}>${t.viewInHomeAssistant}<span aria-hidden="true">&nbsp;↗</span></a>
+              <a class="detail-link" href=${devicePath} @click=${this.followDetailLink}>${t.viewInHomeAssistant}&nbsp;<ha-icon icon="mdi:arrow-top-right" aria-hidden="true"></ha-icon></a>
             ` : device ? html`<p class="muted">${t.deviceUnavailable}</p>` : null}
-            ${row?.matched_count ? html`<span class="supported-owned">✓ ${t.inHome}: ${row.matched_count}</span>` : null}
+            ${row?.matched_count ? html`<span class="supported-owned"><ha-icon icon="mdi:check" aria-hidden="true"></ha-icon> ${t.inHome}: ${row.matched_count}</span>` : null}
           </div>
-        </aside>
+        </ha-card>
         <div class="detail-groups">
           ${this.catalog?.local_preview ? html`
-            <div class="preview-notice">
-              <div><strong>${t.previewMode}</strong><span>${t.previewDisabled}</span></div>
-              ${this.catalog.developer ? html`
-                <button type="button" class="link" @click=${this.openCatalogSource}>
-                  ${t.catalogSource}<span aria-hidden="true">&nbsp;↗</span>
-                </button>` : null}
-            </div>` : null}
+            <ha-alert class="preview-notice" alert-type="info">
+              <strong>${t.previewMode}</strong><span>${t.previewDisabled}</span>
+              ${this.catalog.developer ? staticHtml`
+                <${action} type="button" appearance="plain" @click=${this.openCatalogSource}>
+                  <span>${t.catalogSource}&nbsp;<ha-icon icon="mdi:arrow-top-right" aria-hidden="true"></ha-icon></span>
+                </${action}>` : null}
+            </ha-alert>` : null}
           ${this.detailLoading ? html`<p class="muted">${t.loading}</p>` : html`
             ${this.renderQuirkSection()}
             ${this.renderBlueprints()}
@@ -2347,6 +2160,11 @@ class DeviceHubPanel extends LitElement {
   private renderDeviceList() {
     const t = this.text;
     const filters = this.deviceFilters;
+    const integrations = [
+      { value: "all", label: t.allIntegrations },
+      { value: "zha", label: "ZHA" },
+      { value: "mqtt", label: "Zigbee2MQTT" },
+    ];
     const term = filters.query.trim().toLowerCase();
     const matches = this.devices.filter((item) =>
       (filters.integration === "all" || item.integration === filters.integration) &&
@@ -2356,54 +2174,70 @@ class DeviceHubPanel extends LitElement {
     const added = matches.filter((item) => item.new_extensions?.length);
     const rows = filters.status === "updates" ? updates : filters.status === "new" ? added : matches;
     const filtered = filters.query !== "" || filters.integration !== "all" || filters.status !== "all";
-    return html`
+    const choices = [
+      ["all", t.all, matches.length],
+      ["updates", t.updates, updates.length],
+      ["new", t.newFilter, added.length],
+    ] as const;
+    return staticHtml`
       <div class="device-nav">
         <h2>${t.devices}</h2>
-        <button type="button" class="link" @click=${() => this.navigateTo({ page: "supported" })}>
-          ${t.supportedDevices}
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <${action} type="button" appearance="plain" @click=${() => this.navigateTo({ page: "supported" })}>
+          <span>${t.supportedDevices}</span>
+          <svg slot="end" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M8.6 16.6 13.2 12 8.6 7.4 10 6l6 6-6 6z"/>
           </svg>
-        </button>
+        </${action}>
       </div>
       <div class="device-tools">
         <div class="device-filters" role="group" aria-label=${t.deviceFilters}>
-          <button type="button" aria-pressed=${filters.status === "all"}
-            @click=${() => { this.deviceFilters = { ...filters, status: "all" }; }}>
-            ${t.all} <span>${matches.length}</span>
-          </button>
-          <button type="button" aria-pressed=${filters.status === "updates"}
-            @click=${() => { this.deviceFilters = { ...filters, status: "updates" }; }}>
-            ${t.updates} <span>${updates.length}</span>
-          </button>
-          <button type="button" aria-pressed=${filters.status === "new"}
-            @click=${() => { this.deviceFilters = { ...filters, status: "new" }; }}>
-            ${t.newFilter} <span>${added.length}</span>
-          </button>
-          ${filtered ? html`<button type="button" class="link" @click=${() => {
-            this.deviceFilters = DEFAULT_DEVICE_FILTERS;
-            // The clear button disappears. Keep focus in the group without opening a mobile keyboard.
-            this.renderRoot.querySelector<HTMLButtonElement>(".device-filters button")?.focus();
-          }}>${t.clearFilters}</button>` : null}
+          ${nativeTabs ? html`
+            <ha-tab-group tab-only .active=${filters.status}
+              @wa-tab-show=${(event: CustomEvent<{ name: DeviceFilters["status"] }>) => {
+                // HA also announces the active tab on initial render.
+                const status = event.detail.name;
+                if (status !== this.deviceFilters.status) this.deviceFilters = { ...this.deviceFilters, status };
+              }}>
+              ${choices.map(([status, label, count]) => html`
+                <ha-tab-group-tab slot="nav" panel=${status}>
+                  ${label} <small class="variant-count">${count}</small>
+                </ha-tab-group-tab>`)}
+            </ha-tab-group>
+          ` : choices.map(([status, label, count]) => html`
+            <button type="button" aria-pressed=${filters.status === status}
+              @click=${() => { this.deviceFilters = { ...filters, status }; }}>
+              ${label} <small class="variant-count">${count}</small>
+            </button>`)}
+          <${action} class="clear-filters" type="button" size="s" appearance="plain"
+            accessible-label=${t.clearFilters} aria-label=${t.clearFilters} title=${t.clearFilters} ?inert=${!filtered} @click=${() => {
+              this.deviceFilters = DEFAULT_DEVICE_FILTERS;
+              // Clear disappears, so move focus to All without opening a mobile keyboard.
+              this.renderRoot.querySelector<HTMLElement>(".device-filters :is(ha-tab-group-tab, button):first-child")?.focus();
+            }}>
+            <ha-icon icon="mdi:filter-remove-outline" aria-hidden="true"></ha-icon><span>${t.clearFilters}</span>
+          </${action}>
         </div>
         <div class="device-fields">
-          <div class="search">
-            <label class="sr-only" for="query">${t.deviceSearch}</label>
-            <input id="query" type="search" .value=${filters.query} placeholder=${t.deviceSearch}
+          ${staticHtml`
+            <${deviceSearch} class="search" type="search" with-clear
+              accessible-label=${t.deviceSearch} aria-label=${t.deviceSearch}
+              .value=${filters.query} placeholder=${t.deviceSearch}
               @input=${(event: InputEvent) => {
-                this.deviceFilters = { ...filters, query: (event.target as HTMLInputElement).value };
-              }}>
-          </div>
-          <div class="integration-select">
-            <select aria-label=${t.integration} .value=${filters.integration} @change=${(event: Event) => {
-              const integration = (event.target as HTMLSelectElement).value as DeviceFilters["integration"];
+                this.deviceFilters = { ...filters, query: (event.currentTarget as HTMLInputElement).value };
+              }}></${deviceSearch}>`}
+          ${nativeFields ? html`
+            <ha-select aria-label=${t.integration} .options=${integrations} .value=${filters.integration}
+              @selected=${(event: CustomEvent<{ value: DeviceFilters["integration"] }>) => {
+                // HA reports the choice before the controlled value changes.
+                this.deviceFilters = { ...filters, integration: event.detail.value };
+              }}></ha-select>` : html`
+            <select aria-label=${t.integration} @change=${(event: Event) => {
+              const integration = (event.currentTarget as HTMLSelectElement).value as DeviceFilters["integration"];
               this.deviceFilters = { ...filters, integration };
             }}>
-              <option value="all">${t.allIntegrations}</option>
-              <option value="zha">ZHA</option>
-              <option value="mqtt">Zigbee2MQTT</option>
-            </select>
-          </div>
+              ${integrations.map(({ value, label }) => html`
+                <option .value=${value} .selected=${filters.integration === value}>${label}</option>`)}
+            </select>`}
         </div>
       </div>
       ${rows.length ? html`<ul class="entries">${rows.map((item) => html`
@@ -2418,7 +2252,7 @@ class DeviceHubPanel extends LitElement {
               ${item.update_available ? html`<span class="update">${t.updateAvailable}</span>` : null}
             </span>
           </span>
-          <span class="entry-chevron" aria-hidden="true">›</span>
+          ${entryChevron}
         </button></li>`)}</ul>` : html`<p role="status">${!this.devices.length ? t.noDevices :
           !matches.length ? t.noFilterMatches : filters.status === "new" ? t.noNew : t.noUpdates}</p>`}
     `;
@@ -2437,16 +2271,16 @@ class DeviceHubPanel extends LitElement {
         <div class="supported-tools">
           <p class="summary">${countLabel(t, "supportedSummary", supportedRows.length)}${updates ?
             html` · <span class="update">${countLabel(t, "updatesSummary", updates)}</span>` : null}</p>
-          <div class="search">
-            <label class="sr-only" for="query">${t.modelSearch}</label>
-            <input id="query" type="search" .value=${this.supportedQuery} placeholder=${t.modelSearch}
-              @input=${(event: InputEvent) => { this.supportedQuery = (event.target as HTMLInputElement).value; }}>
-          </div>
+          ${staticHtml`
+            <${search} class="search" type="search" with-clear
+              accessible-label=${t.modelSearch} aria-label=${t.modelSearch}
+              .value=${this.supportedQuery} placeholder=${t.modelSearch}
+              @input=${(event: InputEvent) => { this.supportedQuery = (event.currentTarget as HTMLInputElement).value; }}></${search}>`}
         </div>
         ${supportedRows.length ? html`<ul class="supported-grid">${supportedRows.map((item) => html`
           <li><button type="button" class="supported-product" @click=${() => this.navigateTo({ page: "model", id: item.id }, undefined, item)}>
             <span class="supported-art">
-              ${item.matched_count ? html`<span class="supported-owned">✓ ${t.inHome}: ${item.matched_count}</span>` : null}
+              ${item.matched_count ? html`<span class="supported-owned"><ha-icon icon="mdi:check" aria-hidden="true"></ha-icon> ${t.inHome}: ${item.matched_count}</span>` : null}
               ${this.renderProductImage(item.image_id)}
             </span>
             <span class="supported-title" title=${item.model.join(" / ")}>
@@ -2459,8 +2293,11 @@ class DeviceHubPanel extends LitElement {
             </span>
             <span class="supported-count muted">
               <span>${countLabel(t, "extensionCount", item.extension_count)}</span>
-              ${item.update_available ? html`<span class="update">↑ ${t.updateAvailable}</span>` :
-                html`<span class="entry-chevron" aria-hidden="true">›</span>`}
+              ${item.update_available ? html`
+                <span class="update" role="img" aria-label=${t.updateAvailable} title=${t.updateAvailable}>
+                  <ha-icon icon="mdi:arrow-up-circle" aria-hidden="true">↑</ha-icon>
+                </span>` : null}
+              ${entryChevron}
             </span>
           </button></li>`)}</ul>` : html`<p>${term ? t.noSearch : t.noSupported}</p>`}
       ` : this.renderDeviceList()}
@@ -2479,6 +2316,44 @@ class DeviceHubPanel extends LitElement {
     this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
   };
 
+  /** Let HA handle focus and dismissal while the Hub tracks badge visibility. */
+  private renderMenu() {
+    const t = this.text;
+    const items = [
+      ...(this.catalog?.developer ? [{ id: "source", label: t.catalogSource, run: this.openCatalogSource }] : []),
+      { id: "download", label: t.download, run: this.download },
+      { id: "cards", label: t.installedCards, run: () => this.navigateTo({ page: "cards" }) },
+    ];
+    const dots = html`
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <circle cx="12" cy="6" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="18" r="2"/>
+      </svg>`;
+    if (!nativeMenu) return html`
+      <button type="button" class="menu-toggle" aria-label=${t.moreActions} aria-haspopup="menu"
+        popovertarget="more-actions">${dots}</button>
+      <div id="more-actions" popover="auto" role="menu"
+        @toggle=${(event: ToggleEvent) => { this.menuOpen = event.newState === "open"; }}
+        @keydown=${(event: KeyboardEvent) => {
+          // The browser closes the popover but can drop focus inside a shadow root.
+          if (event.key === "Escape") this.renderRoot.querySelector<HTMLElement>(".menu-toggle")?.focus();
+        }}>
+        ${items.map(item => html`<button role="menuitem" type="button" @click=${item.run}>${item.label}</button>`)}
+      </div>`;
+
+    // Both keyboard and pointer activation emit wa-select. Do not also handle item clicks.
+    return staticHtml`
+      <ha-dropdown placement="bottom-end" .open=${this.menuOpen}
+        @wa-show=${() => { this.menuOpen = true; }}
+        @wa-hide=${() => { this.menuOpen = false; }}
+        @wa-select=${(event: CustomEvent<{ item: { value: string } }>) => {
+          void items.find(item => item.id === event.detail.item.value)?.run();
+        }}>
+        <${icon} slot="trigger" class="menu-toggle" type="button" aria-haspopup="menu"
+          label=${t.moreActions} aria-label=${t.moreActions}>${dots}</${icon}>
+        ${items.map(item => html`<ha-dropdown-item value=${item.id}>${item.label}</ha-dropdown-item>`)}
+      </ha-dropdown>`;
+  }
+
   /** Render product views in the single Hub route. */
   render() {
     const t = this.text;
@@ -2492,53 +2367,37 @@ class DeviceHubPanel extends LitElement {
       this.page === "catalog" ? this.catalogLabel() :
       this.page === "source" ? t.catalogSource :
       this.page === "cards" ? t.installedCards : t.supportedDevices;
+    const backLabel = parent.page === "supported" ? t.backToSupported :
+      parent.page === "home" ? t.backToDevices : t.backToPrevious;
     const heading = title ?? t.title;
+    const issue = this.show === "error" ? "error" : this.show === "ready" ? this.announcement : undefined;
+    const warning = issue === "detailIncomplete" || issue === "deviceUnavailable" ||
+      issue === "modelUnavailable" || issue === "blueprintInUse";
     const headingTitle = this.page === "catalog" ? this.catalogModels()?.join(" / ") ?? heading : heading;
     return html`
       <header class=${this.scrolled ? "scrolled" : ""}>
-        ${back ? html`
-          <button class="back-button" type="button" ?disabled=${this.sourceBusy || this.backPending}
-            aria-label=${parent.page === "supported" ? t.backToSupported :
-              parent.page === "home" ? t.backToDevices : t.backToPrevious}
-            @click=${this.goBack}>
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.42-1.41L7.83 13H20z"/>
-            </svg>
-          </button>` : this.showSidebarToggle ? html`
-          <button class="sidebar-toggle" type="button" aria-label=${t.sidebarToggle} @click=${this.toggleSidebar}>
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/>
-            </svg>
-          </button>` : null}
+        ${back ? (officialBack ? html`
+          <ha-icon-button-arrow-prev class="back-button" .disabled=${this.sourceBusy || this.backPending}
+            .label=${backLabel} @click=${this.goBack}></ha-icon-button-arrow-prev>` : staticHtml`
+          <${icon} class="back-button" type="button" ?disabled=${this.sourceBusy || this.backPending}
+            label=${backLabel} aria-label=${backLabel} .path=${document.dir === "rtl" ? mdiArrowRight : mdiArrowLeft}
+            @click=${this.goBack}>${toolbarIcon(document.dir === "rtl" ? mdiArrowRight : mdiArrowLeft)}</${icon}>`)
+        : this.showSidebarToggle ? (officialSidebar ? html`
+          <ha-menu-button class="sidebar-toggle"></ha-menu-button>` : staticHtml`
+          <${icon} class="sidebar-toggle" type="button" label=${t.sidebarToggle} aria-label=${t.sidebarToggle}
+            .path=${mdiMenu} @click=${this.toggleSidebar}>${toolbarIcon(mdiMenu)}</${icon}>`) : null}
         <h1 title=${headingTitle}>${heading}</h1>
-        ${this.show === "ready" ? html`
-          <div class="menu">
-            <button class="menu-toggle" type="button" aria-haspopup="menu"
-              aria-expanded=${this.menuOpen ? "true" : "false"}
-              aria-label=${t.moreActions}
-              @click=${() => { this.menuOpen = !this.menuOpen; }}>
-              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <circle cx="12" cy="6" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="18" r="2"/>
-              </svg>
-            </button>
-            ${this.menuOpen ? html`
-              <div class="menu-panel" role="menu">
-                ${this.catalog?.developer ? html`<button role="menuitem" type="button" @click=${this.openCatalogSource}>${t.catalogSource}</button>` : null}
-                <button role="menuitem" type="button" @click=${this.download}>${t.download}</button>
-                <button role="menuitem" type="button" @click=${() => this.navigateTo({ page: "cards" })}>${t.installedCards}</button>
-              </div>
-            ` : null}
-          </div>
-        ` : null}
+        ${this.show === "ready" ? this.renderMenu() : null}
       </header>
       <div class="content" @scroll=${(event: Event) => {
         this.scrolled = (event.currentTarget as HTMLElement).scrollTop > 0;
         this.queueScrollWrite();
       }}><main>
-        <div role="status" class="notice">
-          ${this.show !== "ready" ? t[this.show] : this.announcement ? t[this.announcement] : ""}
+        <div class="notice" role=${issue && customElements.get("ha-alert") ? nothing : "status"}>
+          ${issue ? html`<ha-alert alert-type=${warning ? "warning" : "error"}>${t[issue]}</ha-alert>`
+            : this.show !== "ready" ? t[this.show] : ""}
         </div>
-        ${this.show === "error" ? html`<button @click=${this.load}>${t.retry}</button>` : null}
+        ${this.show === "error" ? staticHtml`<${action} appearance="outlined" @click=${this.load}><span>${t.retry}</span></${action}>` : null}
         ${this.show === "ready" && catalog ? html`
           ${this.page === "source" ? this.renderCatalogSource() : this.page === "cards" ? html`
             ${this.renderDashboardCards() ?? html`<p>${t.noCards}</p>`}
