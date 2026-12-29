@@ -23,7 +23,7 @@ npm --prefix frontend run lint
 npm --prefix frontend run build
 ```
 
-前端入口是 [`frontend/src/panel.ts`](../../frontend/src/panel.ts)。Hub 页面使用 `/sonoff-device-hub`，查询参数为 `device`、`model` 或 `view=supported|source|cards` 之一。历史记录在 `history.state.sonoffDeviceHub` 中保存列表筛选和滚动位置。Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。修改 TypeScript 后重新构建，再运行浏览器测试或打包。 [Vite 配置](../../frontend/vite.config.ts)
+前端入口是 [`frontend/src/panel.ts`](../../frontend/src/panel.ts)。Home Assistant 仍然只注册 `sonoff-device-hub`。内部页面组件在 [`frontend/src/hub-app-bar.ts`](../../frontend/src/hub-app-bar.ts)、[`frontend/src/hub-device-list.ts`](../../frontend/src/hub-device-list.ts)、[`frontend/src/hub-device-detail.ts`](../../frontend/src/hub-device-detail.ts)、[`frontend/src/hub-installed-cards.ts`](../../frontend/src/hub-installed-cards.ts) 和 [`frontend/src/hub-catalog-source.ts`](../../frontend/src/hub-catalog-source.ts)。共用控件回退在 [`frontend/src/panel-controls.ts`](../../frontend/src/panel-controls.ts)。共用 Dashboard 卡片标记在 [`frontend/src/hub-cards.ts`](../../frontend/src/hub-cards.ts)。面板样式在 [`frontend/src/panel-styles.ts`](../../frontend/src/panel-styles.ts)。Hub 页面使用 `/sonoff-device-hub`，查询参数为 `device`、`model` 或 `view=supported|source|cards` 之一。历史记录在 `history.state.sonoffDeviceHub` 中保存列表筛选和滚动位置。Vite 把 `panel.js` 和 `THIRD_PARTY_LICENSES.md` 写到 `custom_components/sonoff_device_hub/frontend/`。修改 TypeScript 后重新构建，再运行浏览器测试或打包。 [Vite 配置](../../frontend/vite.config.ts)
 
 面板通过 HA 主题变量设置排版、颜色、圆角和阴影。模块加载时选用已注册的 `ha-icon-button`、`ha-input` 和 `ha-button`，缺失时使用 HTML 按钮和搜索框。详情摘要使用 `ha-card`。更多操作菜单使用 `ha-dropdown` 和 `ha-dropdown-item`。鼠标和键盘操作统一通过 `wa-select` 处理一次。任一组件缺失时，菜单使用浏览器的 HTML 弹出层。顶栏在已注册时使用 `ha-icon-button-arrow-prev` 作为返回按钮，使用 `ha-menu-button` 作为侧栏开关。否则回退到 `ha-icon-button` 或 HTML 按钮，并使用相同的 Material Design 图标。
 
@@ -81,7 +81,7 @@ Hub 打包把每张被引用的图片放在 extensions ZIP 的 `devices/images/<
 | 测试 | 运行方式和覆盖范围 |
 | --- | --- |
 | 前端静态检查 | `npm --prefix frontend run typecheck` 和 `npm --prefix frontend run lint`，分别检查类型和 lint。 |
-| 面板浏览器测试 | 构建后运行 `npm --prefix frontend test`。通过 Playwright Chromium 和模拟 HA 响应验证设备列表、目录来源、面板操作、Hub 地址和浏览器历史。 |
+| 面板浏览器测试 | 构建后运行 `npm --prefix frontend test`。该命令发现 `tests/browser/**/*.test.mjs`。共用启动辅助函数在 `tests/browser/common/`。通过 Playwright Chromium 和模拟 HA 响应验证设备列表、目录来源、面板操作、Hub 地址和浏览器历史。 |
 | Python 单元测试 | 在有 HA 和 ZHA 依赖的环境中运行 `python -B -m unittest discover -s tests`。覆盖目录载入、设备匹配、Blueprint、Quirk、Dashboard 卡片和诊断。 |
 | Quirk 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-quirk-restart.ps1`。脚本使用本机回环端口 `18130`，验证权限、操作确认以及安装、更新和卸载后每次重启时 ZHA 原生集群的变化。设备为模拟设备，无需无线硬件。 |
 | Dashboard 隔离 HA 验收 | 运行 `pwsh -File tests/ha/run-dashboard-cards.ps1 -Mode storage`，再用 `-Mode yaml` 运行。两者分别使用本机回环端口 `18155` 和 `18156`，从工作区或可信的 `-ExtensionsZip <path>` 中选择一个已关联兼容设备的 SONOFF 自有模块，使用两台模拟设备验证 Hub 资源管理。两种模式都会传入损坏的模块内容，确认原资源仍可用后重新尝试更新。storage 模式另在目录变化后重新加载当前打开的支持的设备型号页，YAML 模式重新加载引用的资源文件。测试不操作卡片内部控件。 |

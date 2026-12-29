@@ -93,7 +93,7 @@ Hub pages stay on `/sonoff-device-hub`. Use `?device=<HA device registry ID>`, `
 
 The panel and config flow support 18 languages. The panel follows the Home Assistant user language and falls back to English. Keep one JSON file per language with matching keys and placeholders in `frontend/src/locales/`. Config flow translations live in `custom_components/sonoff_device_hub/translations/`. Blueprint names, card titles, model names and device names stay in their original language.
 
-The panel uses Node.js 24. After TypeScript changes, rebuild before browser tests or packaging.
+The panel uses Node.js 24. After TypeScript changes, rebuild before browser tests or packaging. `npm --prefix frontend test` discovers `tests/browser/**/*.test.mjs`.
 
 ```sh
 npm --prefix frontend ci

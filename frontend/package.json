@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings src vite.config.ts",
-    "test": "node --test ../tests/browser/hub-device-list.test.mjs",
+    "test": "node --test \"../tests/browser/**/*.test.mjs\"",
     "build": "vite build"
   },
   "dependencies": {

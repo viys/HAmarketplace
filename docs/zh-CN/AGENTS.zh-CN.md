@@ -93,7 +93,7 @@ Hub 页面都停在 `/sonoff-device-hub`。使用 `?device=<HA 设备注册表 I
 
 面板和配置流程支持 18 种语言。面板跟随当前 Home Assistant 用户语言，未匹配时使用英语。请在 `frontend/src/locales/` 中为每种语言维护一个 JSON 文件，保持键名和占位符一致。配置流翻译在 `custom_components/sonoff_device_hub/translations/`。蓝图名称、卡片标题、型号和设备名保持原文。
 
-面板使用 Node.js 24。修改 TypeScript 后，先重新构建，再跑浏览器测试或打包。
+面板使用 Node.js 24。修改 TypeScript 后，先重新构建，再跑浏览器测试或打包。`npm --prefix frontend test` 会发现 `tests/browser/**/*.test.mjs`。
 
 ```sh
 npm --prefix frontend ci
