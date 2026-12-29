@@ -1,4 +1,4 @@
-"""Exercise C2 managed paths and no-clobber file writes on a disposable filesystem."""
+"""Exercise managed Blueprint paths and no-clobber file writes on a disposable filesystem."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -9,7 +9,7 @@ from custom_components.sonoff_device_hub.blueprints.blueprint_target import Blue
 
 
 class BlueprintTargetTests(unittest.TestCase):
-    """Keep foreign files and paths outside the C2 transaction."""
+    """Keep foreign files and paths outside the Blueprint transaction."""
 
     def test_round_trip(self) -> None:
         """Install, compare, update and remove the same fixed target."""

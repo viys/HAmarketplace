@@ -1,4 +1,4 @@
-"""Inspect native ZHA evidence on the pinned C3 baseline without device commands."""
+"""Inspect native ZHA evidence without sending device commands."""
 
 import ast
 from dataclasses import dataclass

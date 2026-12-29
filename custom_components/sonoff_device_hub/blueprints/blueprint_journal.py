@@ -1,4 +1,4 @@
-"""Persist C2 ownership, previous bytes and one in-flight operation through HA."""
+"""Persist Blueprint ownership, previous bytes and one in-flight operation through HA."""
 
 from copy import deepcopy
 import re

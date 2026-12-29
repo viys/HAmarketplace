@@ -1,4 +1,4 @@
-"""Verify a reviewed C3 quirk and require exact ZHA device evidence."""
+"""Verify a reviewed Quirk and require exact ZHA device evidence."""
 
 import ast
 from dataclasses import dataclass

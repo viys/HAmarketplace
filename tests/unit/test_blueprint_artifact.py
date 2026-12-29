@@ -1,4 +1,4 @@
-"""Check the C2 parser and pinned Home Assistant blueprint schema together."""
+"""Check the Blueprint parser and pinned Home Assistant blueprint schema together."""
 
 from hashlib import sha256
 from pathlib import Path

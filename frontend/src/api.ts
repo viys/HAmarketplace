@@ -1,4 +1,4 @@
-/** HA connection and runtime-validated C1 response types. */
+/** HA connection and runtime-validated Hub response types. */
 
 export interface Connection {
   connected: boolean;

@@ -1,4 +1,4 @@
-"""Set up the read-only Device Hub panel and its entry-owned state."""
+"""Set up the Device Hub panel and its entry-owned state."""
 
 import logging
 
