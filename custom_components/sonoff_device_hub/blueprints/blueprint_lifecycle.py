@@ -25,7 +25,7 @@ _PLAN_LIMIT = 100
 
 
 class LifecycleError(ValueError):
-    """A stable C2 error returned without user content or local paths."""
+    """A stable Blueprint lifecycle error returned without user content or local paths."""
 
 
 @dataclass(frozen=True)
@@ -317,10 +317,6 @@ class BlueprintLifecycle:
         self._closed = True
         if self._jobs:
             await asyncio.wait(self._jobs)
-
-    async def async_recover(self, *, owner: str, operation_id: str) -> dict:
-        del owner, operation_id
-        raise LifecycleError("not_found")
 
     async def _async_apply(self, owner: str, plan_id: str, key: str) -> dict:
         async with self._lock:

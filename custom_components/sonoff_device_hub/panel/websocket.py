@@ -1,4 +1,4 @@
-"""Strict, authenticated and read-only C1 WebSocket operations."""
+"""Strict, authenticated WebSocket operations for the Hub panel."""
 
 import asyncio
 from hashlib import sha256
@@ -384,7 +384,7 @@ async def _handle(
             runtime.events.record("blueprint_failure", error=code)
             connection.send_error(message_id, code, "Blueprint operation could not be completed")
             return
-        if suffix in {"approve_blueprint", "recover_blueprint"} and reply.get("state") in {"succeeded", "rolled_back"}:
+        if suffix == "approve_blueprint" and reply.get("state") in {"succeeded", "rolled_back"}:
             await runtime.async_refresh_extension_updates()
     else:
         current = runtime.registry.catalog
@@ -425,10 +425,9 @@ async def _blueprint(runtime: Runtime, connection: websocket_api.ActiveConnectio
         plan = await lifecycle.async_plan(owner=owner, extension_id=msg["extension_id"], action=msg["action"])
         runtime.events.record("blueprint_preflight", correlation=UUID(plan["plan_id"]))
         return plan
-    if suffix == "approve_blueprint":
-        result = await lifecycle.async_approve(owner=owner, plan_id=msg["plan_id"], key=msg["idempotency_key"])
-    else:
-        result = await lifecycle.async_recover(owner=owner, operation_id=msg["operation_id"])
+    if suffix != "approve_blueprint":
+        raise LifecycleError("not_found")
+    result = await lifecycle.async_approve(owner=owner, plan_id=msg["plan_id"], key=msg["idempotency_key"])
     runtime.events.record(
         "blueprint_result" if result["state"] in {"succeeded", "rolled_back"} else "blueprint_failure",
         correlation=UUID(result["operation_id"]), error=result["error"],
@@ -564,7 +563,6 @@ def register_commands(hass: HomeAssistant) -> None:
         "list_blueprint_installations": {},
         "prepare_blueprint": {"extension_id": _EXTENSION, "action": _BLUEPRINT_ACTION},
         "approve_blueprint": {"plan_id": _OPERATION, "idempotency_key": _OPERATION},
-        "recover_blueprint": {"operation_id": _OPERATION},
     }
     schemas = {
         f"{DOMAIN}/{suffix}": probatio.Schema({"type": f"{DOMAIN}/{suffix}", "id": int, **fields}, required=True)
