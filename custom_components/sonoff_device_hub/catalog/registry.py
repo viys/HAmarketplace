@@ -8,20 +8,15 @@ from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 
-from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 from homeassistant.core import HomeAssistant
 
-from .catalog_contract import validate_public_url
 from ..runtime.const import CONF_CATALOG_MODE, DOMAIN
 from ..runtime.events import EventLog
-from .public_urls import public_connector
-from .registry_schema import CatalogError, MAX_BODY, SHA256, validate_catalog_bundle
+from .registry_schema import CatalogError, SHA256, validate_catalog_bundle
 from .local_package import (
     MAX_UPLOAD, PUBLIC, Package, async_ensure_local, atomic_file, check_static, parse_package, publish,
 )
 
-HTTP_TIMEOUT = 20
-_USER_AGENT = "SONOFF-Device-Hub"
 _BUNDLED_SOURCE = "bundled"
 
 
@@ -36,15 +31,6 @@ def read_bundled_package() -> Package:
     if not path.is_file():
         raise CatalogError("package_invalid")
     return parse_package(path.read_bytes())
-
-
-@dataclass(frozen=True)
-class Response:
-    """The only HTTP metadata retained by the catalog client."""
-
-    status: int
-    etag: str | None = None
-    body: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -63,42 +49,6 @@ class CachedCatalog:
         return sha256(self.raw).hexdigest()
 
 
-async def _fetch_bytes(
-    url: str, *, etag: str | None = None, accept: str = "application/json",
-    allow_fake_ip: bool = False, official: bool = False,
-) -> Response:
-    """GET one body without credentials, redirects or compression."""
-    headers = {
-        "Accept": accept,
-        "Accept-Encoding": "identity",
-        "User-Agent": _USER_AGENT,
-        "Cache-Control": "no-cache",
-    }
-    if etag is not None:
-        headers["If-None-Match"] = etag
-    try:
-        validate_public_url(url)
-    except ValueError as error:
-        raise CatalogError("invalid_source_path") from error
-    async with ClientSession(
-        timeout=ClientTimeout(total=HTTP_TIMEOUT), trust_env=False,
-        cookie_jar=DummyCookieJar(), auto_decompress=False,
-        connector=public_connector(url, official=official, allow_fake_ip=allow_fake_ip),
-    ) as session, session.get(url, headers=headers, allow_redirects=False) as response:
-        if response.status != 200:
-            return Response(response.status, response.headers.get("ETag"))
-        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-            raise CatalogError("unexpected_encoding")
-        if response.content_length is not None and response.content_length > MAX_BODY:
-            raise CatalogError("too_large")
-        body = bytearray()
-        async for chunk in response.content.iter_chunked(64 * 1024):
-            if len(body) + len(chunk) > MAX_BODY:
-                raise CatalogError("too_large")
-            body.extend(chunk)
-        return Response(response.status, response.headers.get("ETag"), bytes(body))
-
-
 class Registry:
     """Own the active packaged catalog for one HA config entry."""
 
@@ -111,7 +61,6 @@ class Registry:
         self.events = events
         self.base_path = cache_path
         self.mode = mode or "bundled"
-        self.allow_fake_ip = False
         self.developer = False
         self.allow_install = self.mode in {"bundled", "package"} or allow_install
         self.source_key = f"package:{self.mode}" if self.mode == "package" else _BUNDLED_SOURCE
@@ -224,7 +173,6 @@ class Registry:
             self._note_package(package, self.imported_at)
         self.mode = mode
         self.allow_install = True
-        self.allow_fake_ip = False
         self.source_key = f"{mode}:{package.digest}"
         self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
         self.outcome = "updated"
@@ -314,7 +262,7 @@ class Registry:
             self.package = package
             self._note_package(package, self.imported_at)
             self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
-            self.mode, self.allow_install, self.allow_fake_ip = "package", True, False
+            self.mode, self.allow_install = "package", True
             self.source_key = "package:" + package.digest
             self.source_generation += 1
             self.outcome, self.error = "updated", None
@@ -350,7 +298,7 @@ class Registry:
             self.package = package
             self._note_package(package, imported)
             self.catalog = CachedCatalog(package.wire, package.data, None, checked, {})
-            self.mode, self.allow_install, self.allow_fake_ip = "package", True, False
+            self.mode, self.allow_install = "package", True
             self.source_key = "package:" + package.digest
             self.source_generation += 1
             self.preview = None

@@ -29,7 +29,6 @@ RUNTIME_FILES = (
     "catalog/card_header.py",
     "catalog/device_images.py",
     "catalog/local_package.py",
-    "catalog/public_urls.py",
     "catalog/registry.py",
     "catalog/registry_schema.py",
     "config_flow.py",

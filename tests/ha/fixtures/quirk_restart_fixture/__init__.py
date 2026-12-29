@@ -17,7 +17,6 @@ from zigpy.types import EUI64, NWK
 from zigpy.zcl.clusters.general import Ota
 
 from custom_components.sonoff_device_hub.catalog import registry
-from custom_components.sonoff_device_hub.runtime import runtime
 
 _EXTENSION = "fixture-c3"
 _MODEL = "HUB-C3-RESTART-FIXTURE"
@@ -84,12 +83,6 @@ async def async_setup(hass, config):
             archive.writestr(ZipInfo(path), quirk_bytes(current_revision()))
         return parse_package(output.getvalue())
 
-    async def offline_quirk(extension_id, entry, **kwargs):
-        """Use inert local bytes while exercising the Hub's real registration checks and journal."""
-        assert extension_id == _EXTENSION
-        version = int(entry["version"].split(".")[0])
-        return extension_id, quirk_bytes(version)
-
     async def reload_fixture_catalog():
         """Publish the current fixture revision into a Hub entry that already restored."""
         from custom_components.sonoff_device_hub.runtime.runtime import active_runtime
@@ -131,7 +124,6 @@ async def async_setup(hass, config):
 
     registry.Registry.async_load_bundled = load_fixture_catalog
     registry.Registry.async_restore_source = restore_fixture
-    runtime.fetch_published_quirk = offline_quirk
     websocket_api.async_register_command(hass, fixture_status)
     # A restart can restore the Hub entry before this fixture patches the registry.
     await reload_fixture_catalog()

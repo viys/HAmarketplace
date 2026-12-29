@@ -130,10 +130,8 @@ class PackageTests(IsolatedAsyncioTestCase):
         package = parse_package(blob)
         self.registry.preview = ("admin", "token", self.registry.source_generation, monotonic()+900, package, blob)
         await self.registry.async_activate("admin", "token")
-        with patch("custom_components.sonoff_device_hub.catalog.device_images._fetch_bytes") as fetch:
-            key = image_id(self.registry.source_key, path)
-            self.assertEqual(await DeviceImages(self.registry).async_read(key), raw)
-            fetch.assert_not_called()
+        key = image_id(self.registry.source_key, path)
+        self.assertEqual(await DeviceImages(self.registry).async_read(key), raw)
         self.assertFalse(list((self.root / "www").rglob("*.png")))
 
     async def test_non_admin_upload_is_rejected(self):

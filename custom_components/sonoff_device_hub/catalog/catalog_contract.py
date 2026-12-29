@@ -2,11 +2,9 @@
 
 import json
 from datetime import datetime
-from ipaddress import ip_address
 from pathlib import Path
 import re
 from struct import unpack_from
-from urllib.parse import unquote, urlsplit
 from zlib import crc32
 
 from jsonschema import Draft202012Validator
@@ -46,29 +44,6 @@ def unique_json_object(pairs: list[tuple[str, object]]) -> dict:
     if len(result) != len(pairs):
         raise ValueError("duplicate JSON key")
     return result
-
-
-def validate_public_url(url: str) -> str:
-    """Validate the public HTTPS URL syntax before any network resolution."""
-    if any(char.isspace() or ord(char) < 32 for char in url) or "\\" in url:
-        raise ValueError("invalid public HTTPS URL")
-    parsed = urlsplit(url)
-    host = parsed.hostname
-    if (parsed.scheme != "https" or not host or parsed.username is not None or parsed.password is not None
-            or parsed.fragment or parsed.port not in (None, 443) or host.endswith(".")
-            or not parsed.path.startswith("/") or any(part in {".", ".."} for part in unquote(parsed.path).split("/"))):
-        raise ValueError("invalid public HTTPS URL")
-    try:
-        address = ip_address(host)
-    except ValueError:
-        if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*", host):
-            raise ValueError("invalid public hostname") from None
-        if host.endswith((".local", ".localhost", ".internal")):
-            raise ValueError("invalid public hostname") from None
-    else:
-        if not address.is_global or address.is_multicast:
-            raise ValueError("non-public address")
-    return url
 
 
 def validate_package_catalog(document: dict, *, ignore_unknown: bool = False) -> dict:

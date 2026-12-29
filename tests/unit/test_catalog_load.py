@@ -12,7 +12,6 @@ from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, b
 from custom_components.sonoff_device_hub.runtime.events import EventLog
 from custom_components.sonoff_device_hub.catalog.registry import Registry
 from custom_components.sonoff_device_hub.catalog.registry_schema import CatalogError
-from custom_components.sonoff_device_hub.catalog.public_urls import PublicResolver
 from support.bundled_package import write_bundled_package
 
 
@@ -137,22 +136,6 @@ class CatalogLoadTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(developer_enabled(config={"sonoff_device_hub": {"developer": True}}))
         with patch.dict("os.environ", {"SONOFF_DEVICE_HUB_DEVELOPER": "1"}):
             self.assertTrue(developer_enabled(config={}))
-
-    async def test_public_resolver_rejects_private_results(self):
-        """Reject a private result, and allow the fake-IP range used by local proxies."""
-        resolver = PublicResolver()
-        with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "192.168.1.1"}]):
-            with self.assertRaisesRegex(OSError, "non-public address"):
-                await resolver.resolve("example.com")
-        with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "198.18.0.164"}]):
-            with self.assertRaisesRegex(OSError, "non-public address"):
-                await resolver.resolve("catalog.example")
-            proxy = PublicResolver(allow_fake_ip=True)
-            self.assertEqual((await proxy.resolve("catalog.example"))[0]["host"], "198.18.0.164")
-        for address in ("127.0.0.1", "10.0.0.1", "169.254.1.2", "::1", "224.0.0.1"):
-            with patch("aiohttp.resolver.ThreadedResolver.resolve", return_value=[{"host": "198.19.1.1"}, {"host": address}]):
-                with self.assertRaises(OSError):
-                    await proxy.resolve("example.com")
 
     async def test_catalog_links_project_updates_by_id(self):
         """Render device bindings and update flags by stable id."""

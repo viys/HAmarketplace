@@ -1,4 +1,4 @@
-"""Catalog-only quirk display; artifact download only on ensure/prepare."""
+"""Catalog-only quirk display; artifact reads only on ensure/prepare."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from custom_components.sonoff_device_hub.catalog.local_package import Package
 from custom_components.sonoff_device_hub.panel.websocket import _quirk
 from custom_components.sonoff_device_hub.quirks.quirk_file import installed_quirk_versions
 from custom_components.sonoff_device_hub.quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, QuirkLifecycle
 from custom_components.sonoff_device_hub.quirks.quirk_preflight import QuirkPreflightError
-from custom_components.sonoff_device_hub.quirks.quirk_source import QuirkSourceError, fetch_published_quirk
 from custom_components.sonoff_device_hub.runtime.discovery import LocalDevice, build_view
 from custom_components.sonoff_device_hub.runtime.runtime import Runtime
 from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
@@ -20,6 +20,13 @@ from support.catalog_sample import sample_catalog_bytes
 
 
 _QUIRK = b'from zhaquirks.const import QuirkBuilder\nQuirkBuilder("SONOFF", "TEST-PANEL")\n'
+_QUIRK_PATH = "quirks/test-panel-quirk/quirk.py"
+
+
+def packaged_quirk(raw: bytes = _QUIRK) -> Package:
+    """Hold one catalog Quirk member for Hub bind checks."""
+    digest = sha256(raw).hexdigest()
+    return Package(digest, b"", {}, {_QUIRK_PATH: raw}, {_QUIRK_PATH: digest})
 
 
 class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
@@ -28,7 +35,7 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
         runtime = self._runtime()
         entries = runtime.hass.config_entries.async_has_entries
         entries.return_value = False
-        # Both actions must stop before fetching an artifact or preparing a directory.
+        # Both actions must stop before reading an artifact or preparing a directory.
         with patch.object(runtime, "async_ensure_quirk_binding", AsyncMock()) as fetch:
             for action in ("install", "update"):
                 with self.assertRaisesRegex(QuirkPreflightError, "zha_not_configured"):
@@ -70,24 +77,6 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(QuirkPreflightError, "quirk_unavailable"):
                     await _quirk(runtime, "admin", "prepare_quirk", {**scope, "action": "install"})
 
-    async def test_published_quirk_requires_a_download_url(self) -> None:
-        """A catalog quirk without a download URL is not fetched."""
-        with patch("custom_components.sonoff_device_hub.quirks.quirk_source._fetch_raw", new_callable=AsyncMock) as fetch:
-            fetch.return_value = _QUIRK
-            entry = {"version": "1.0.0"}
-            with self.assertRaisesRegex(QuirkSourceError, "invalid_source_path"):
-                await fetch_published_quirk("test-panel-quirk", entry)
-            fetch.assert_not_called()
-
-    async def test_v3_quirk_fetch_uses_the_announced_location(self) -> None:
-        """Download the catalog URL verbatim."""
-        url = "https://example.com/version/panel.py"
-        entry = {"version": "1.0.0", "download_url": url}
-        with patch("custom_components.sonoff_device_hub.quirks.quirk_source._fetch_raw", new_callable=AsyncMock) as fetch:
-            fetch.return_value = _QUIRK
-            self.assertEqual(await fetch_published_quirk("test-panel-quirk", entry), ("test-panel-quirk", _QUIRK))
-            self.assertEqual(fetch.await_args.args, (url,))
-
     def _runtime(self) -> Runtime:
         hass = MagicMock()
         hass.config.path = MagicMock(side_effect=lambda *parts: str(Path("/tmp") / Path(*parts)))
@@ -96,17 +85,19 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
         runtime.quirks.async_settle_after_restart = AsyncMock(return_value=False)
         runtime.quirks.installed_record = MagicMock(return_value=None)
         runtime.registry.catalog = MagicMock()
+        runtime.registry.package = packaged_quirk()
         runtime.registry.catalog.data = {
             "devices": [
                 {"id": "test-panel", "model": ["TEST-PANEL"], "manufacturer": "SONOFF",
-                 "quirks": ["test-panel-quirk"]},
+                 "quirks": ["test-panel-quirk"],
+                 "match_rules": [{"integration": "zha", "predicates": {"manufacturer": "SONOFF", "model": "TEST-PANEL"}}]},
                 {"id": "test-valve", "model": ["TEST-VALVE"], "manufacturer": "SONOFF",
                  "quirks": ["test-valve-quirk"]},
             ],
             "quirks": {
                 "test-panel-quirk": {
                     "version": "1.0.0",
-                    "download_url": "https://example.com/quirks/test-panel-quirk/1.0.0/quirk.py",
+                    "download_url": _QUIRK_PATH,
                 },
             },
         }
@@ -114,12 +105,8 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_display_status_from_catalog_without_fetch(self) -> None:
         runtime = self._runtime()
-        with patch(
-            "custom_components.sonoff_device_hub.runtime.runtime.fetch_published_quirk",
-            new_callable=AsyncMock,
-        ) as fetch:
+        with patch.object(runtime.registry.package, "read", side_effect=AssertionError("package read")):
             status = await runtime.async_quirk_display_status("test-panel-quirk")
-        fetch.assert_not_called()
         self.assertIsNotNone(status)
         assert status is not None
         self.assertEqual(status["extension_id"], "test-panel-quirk")
@@ -203,31 +190,24 @@ class QuirkBindTests(unittest.IsolatedAsyncioTestCase):
             found = installed_quirk_versions([("test-panel-quirk", str(directory))])
         self.assertEqual(found, {"test-panel-quirk": "1.10.0"})
 
-    async def test_ensure_binding_fetches_one_quirk(self) -> None:
+    async def test_ensure_binding_reads_one_packaged_quirk(self) -> None:
         runtime = self._runtime()
-
-        async def fake_fetch(extension_id: str, entry: dict, *, official: bool = False, allow_fake_ip: bool = False):
-            """Observe source-specific DNS flags without network traffic."""
-            # This fixture has no explicit proxy approval.
-            self.assertFalse(allow_fake_ip)
-            self.assertEqual(extension_id, "test-panel-quirk")
-            self.assertTrue(entry["download_url"].endswith("/quirk.py"))
-            self.assertFalse(official)
-            return extension_id, _QUIRK
-
-        with (
-            patch(
-                "custom_components.sonoff_device_hub.runtime.runtime.fetch_published_quirk",
-                side_effect=fake_fetch,
-            ),
-            patch.object(runtime, "async_init_quirks", AsyncMock()),
-        ):
+        with patch.object(runtime, "async_init_quirks", AsyncMock()):
             binding = await runtime.async_ensure_quirk_binding("test-panel-quirk")
 
         self.assertEqual(binding.candidate.extension_id, "test-panel-quirk")
+        self.assertEqual(binding.candidate.artifact, _QUIRK)
         self.assertEqual(binding.device_id, GLOBAL_DEVICE_ID)
         self.assertIs(runtime.binding_for(extension_id="test-panel-quirk"), binding)
         self.assertIsNone(runtime.binding_for(extension_id="test-valve-quirk"))
+
+    async def test_ensure_binding_requires_the_active_package(self) -> None:
+        """A catalog without a loaded package cannot supply Quirk bytes."""
+        runtime = self._runtime()
+        runtime.registry.package = None
+        with patch.object(runtime, "async_init_quirks", AsyncMock()):
+            with self.assertRaisesRegex(QuirkPreflightError, "quirk_unavailable"):
+                await runtime.async_ensure_quirk_binding("test-panel-quirk")
 
     async def test_ensure_binding_missing_catalog_raises(self) -> None:
         runtime = self._runtime()

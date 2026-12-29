@@ -1,6 +1,7 @@
-"""Check Supported artwork in an isolated config directory without network access."""
+"""Check packaged Supported artwork without network access."""
 
 import asyncio
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -10,33 +11,39 @@ from unittest.mock import patch
 from homeassistant.exceptions import Unauthorized
 
 from custom_components.sonoff_device_hub.catalog.device_images import DeviceImages, image_id
-from custom_components.sonoff_device_hub.catalog.registry import Registry, Response
+from custom_components.sonoff_device_hub.catalog.local_package import Package
+from custom_components.sonoff_device_hub.catalog.registry import Registry
 from custom_components.sonoff_device_hub.panel.websocket import DeviceImageView
 from custom_components.sonoff_device_hub.runtime.events import EventLog
 from custom_components.sonoff_device_hub.runtime.runtime import Runtime
 
-IMAGES = "custom_components.sonoff_device_hub.catalog.device_images."
+
+def packaged_image(path: str, raw: bytes) -> Package:
+    """Hold one catalog image member for private Hub reads."""
+    digest = sha256(raw).hexdigest()
+    return Package(digest, b"", {}, {path: raw}, {path: digest})
 
 
 class DeviceImageTests(IsolatedAsyncioTestCase):
-    """Count origin requests across concurrent reads, restarts and source changes."""
+    """Read shared packaged artwork and reject IDs outside the active catalog."""
 
     def setUp(self):
-        """Two models share one real, transparent PNG."""
+        """Two models share one packaged PNG."""
         root = Path(self.enterContext(TemporaryDirectory()))
         self.hass = SimpleNamespace(async_add_executor_job=asyncio.to_thread)
         self.registry = Registry(self.hass, root / "hub.catalog", EventLog(), mode="bundled")
         self.cache = DeviceImages(self.registry)
-        self.url = "https://example.org/images/valve.png"
-        self.key = image_id(self.registry.source_key, self.url)
+        self.path = "devices/images/valve.png"
         self.raw = Path("tests/fixtures/device.png").read_bytes()
-        self.fetch = self.enterContext(patch(IMAGES + "_fetch_bytes", return_value=Response(200, body=self.raw)))
+        self.registry.package = packaged_image(self.path, self.raw)
+        self.registry.source_key = "bundled:" + self.registry.package.digest
+        self.key = image_id(self.registry.source_key, self.path)
         self.registry.catalog = SimpleNamespace(data={"devices": [
-            {"id": "one", "image": self.url}, {"id": "two", "image": self.url}, {"id": "none"},
+            {"id": "one", "image": self.path}, {"id": "two", "image": self.path}, {"id": "none"},
         ]})
 
-    async def test_shared_url_is_downloaded_once_and_survives_restart(self):
-        """Verify the Supported mapping, local file and cold read after reloading HA."""
+    async def test_shared_path_is_read_from_the_active_package(self):
+        """Verify the Supported mapping and concurrent reads of one packaged PNG."""
         runtime = SimpleNamespace(registry=self.registry, hass=self.hass, _extension_updates=set())
         with patch("custom_components.sonoff_device_hub.runtime.runtime.read_inventory", return_value=([], 0)), \
                 patch("custom_components.sonoff_device_hub.runtime.runtime.build_supported_devices",
@@ -45,68 +52,27 @@ class DeviceImageTests(IsolatedAsyncioTestCase):
         self.assertEqual([row.get("image_id") for row in rows], [self.key, self.key, None])
         reads = await asyncio.gather(*(self.cache.async_read(self.key) for _ in range(10)))
         self.assertEqual(reads, [self.raw] * 10)
-        self.assertEqual(len(list(self.cache.directory.glob("*.png"))), 1)
-        restarted = Registry(self.hass, self.registry.base_path, EventLog(), mode="bundled")
-        restarted.catalog = self.registry.catalog
-        self.assertEqual(await DeviceImages(restarted).async_read(self.key), self.raw)
-        self.fetch.assert_awaited_once()
 
-    async def test_source_switch_replacement_and_corruption(self):
-        """Separate origins, reuse on return and repair corrupt cache files."""
+    async def test_source_switch_and_missing_package(self):
+        """Keep image IDs scoped to the active source and require a loaded package."""
         self.assertEqual(await self.cache.async_read(self.key), self.raw)
         old_source = self.registry.source_key
-        self.registry.source_key = "remote:https://example.org/custom.json"
+        self.registry.source_key = "package:" + ("a" * 64)
         self.assertIsNone(await self.cache.async_read(self.key))
-        self.assertEqual(await self.cache.async_read(image_id(self.registry.source_key, self.url)), self.raw)
+        self.assertEqual(await self.cache.async_read(image_id(self.registry.source_key, self.path)), self.raw)
         self.registry.source_key = old_source
         self.assertEqual(await self.cache.async_read(self.key), self.raw)
-        self.assertEqual(self.fetch.await_count, 2)
-        (self.cache.directory / f"{self.key}.png").write_bytes(self.raw[:-4])
-        self.assertEqual(await self.cache.async_read(self.key), self.raw)
-        new = self.url.replace("valve", "valve-v2")
-        self.registry.catalog = SimpleNamespace(data={"devices": [{"image": new}]})
+        self.registry.package = None
         self.assertIsNone(await self.cache.async_read(self.key))
-        self.assertEqual(await self.cache.async_read(image_id(old_source, new)), self.raw)
-        self.assertEqual(self.fetch.await_count, 4)
 
-    async def test_failed_images_do_not_retry_on_every_request(self):
-        """Reject malformed content, network errors and IDs outside the catalog."""
+    async def test_unknown_or_damaged_images_are_rejected(self):
+        """Reject IDs outside the catalog and package members that fail the hash check."""
         self.assertIsNone(await self.cache.async_read("../private"))
-        self.fetch.assert_not_called()
-        for result in (Response(404), Response(200, body=b"<html>"), TimeoutError()):
-            cache = DeviceImages(self.registry)
-            self.fetch.reset_mock()
-            self.fetch.side_effect = [result]
-            self.assertIsNone(await cache.async_read(self.key))
-            self.assertIsNone(await cache.async_read(self.key))
-            self.fetch.assert_awaited_once()
-            self.assertFalse(cache.directory.exists())
-
-    async def test_source_change_discards_inflight_image(self):
-        """No stale image reaches the caller or the cache after a source change."""
-        async def change_source(*args, **kwargs):
-            """Switch the active catalog while the first download is pending."""
-            self.registry.source_generation += 1
-            return Response(200, body=self.raw)
-
-        self.fetch.side_effect = change_source
+        damaged = packaged_image(self.path, self.raw)
+        self.registry.package = Package(
+            damaged.digest, damaged.wire, damaged.data, {self.path: b"not-a-png"}, damaged.hashes,
+        )
         self.assertIsNone(await self.cache.async_read(self.key))
-        self.assertFalse(self.cache.directory.exists())
-
-    async def test_eviction_keeps_user_files_and_live_images(self):
-        """Reclaim space from former catalogs before any currently referenced URL."""
-        directory = self.cache.directory
-        directory.mkdir()
-        stale = directory / ("a" * 32 + ".png")
-        active = directory / ("b" * 32 + ".png")
-        other = directory / "unmanaged.png"
-        for path in (active, stale, other):
-            path.write_bytes(self.raw)
-        with patch(IMAGES + "MAX_CACHE_BYTES", 2 * len(self.raw)):
-            self.cache._save(directory / f"{self.key}.png", self.raw, {self.key, active.stem})
-        self.assertFalse(stale.exists())
-        self.assertEqual(active.read_bytes(), self.raw)
-        self.assertEqual(other.read_bytes(), self.raw)
 
     async def test_only_admins_can_read_images(self):
         """The image endpoint must enforce the same admin boundary as Supported."""

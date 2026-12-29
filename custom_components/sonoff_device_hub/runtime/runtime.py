@@ -1,4 +1,4 @@
-"""Entry-owned C1 state shared by the panel API and diagnostic providers."""
+"""Entry-owned Hub state shared by the panel API and diagnostic providers."""
 
 import asyncio
 from dataclasses import dataclass
@@ -31,9 +31,9 @@ from ..quirks.quirk_file import installed_quirk_version, installed_quirk_version
 from ..quirks.quirk_lifecycle import GLOBAL_DEVICE_ID, QuirkLifecycle, ReviewedQuirk, ReviewedQuirkBinding
 from ..quirks.quirk_preflight import QuirkPreflightError, catalog_quirk_target
 from ..quirks.quirk_source import (
-    QuirkSourceError, fetch_published_quirk, quirk_dirs_in_catalog, quirk_extension_id,
+    QuirkSourceError, quirk_dirs_in_catalog, quirk_extension_id,
 )
-from ..catalog.registry_schema import catalog_quirk_version, semver_update_available
+from ..catalog.registry_schema import CatalogError, catalog_quirk_version, semver_update_available
 from ..catalog.registry import Registry
 from ..catalog.device_images import DeviceImages, image_id
 
@@ -172,7 +172,7 @@ class Runtime:
         return None
 
     async def async_ensure_quirk_binding(self, extension_id: str) -> ReviewedQuirkBinding:
-        """Download one catalog quirk.py and bind it for prepare/approve."""
+        """Read one packaged quirk.py and bind it for prepare/approve."""
         if not self.registry.allow_install:
             raise QuirkPreflightError("local_preview")
         await self.async_init_quirks()
@@ -182,22 +182,13 @@ class Runtime:
         catalog_data = current.data if current else None
         entry = (catalog_data or {}).get("quirks", {}).get(extension_id)
         artifact_version = catalog_quirk_version(catalog_data, extension_id)
-        existing = self.reviewed_quirks.get(extension_id)
-        if existing is not None and (
-            entry and self.registry.package is None and not existing.candidate.package_digest
-            and existing.candidate.commit == artifact_version
-        ):
-            return existing
         if self.quirk_dir_for(extension_id) is None or artifact_version is None or not isinstance(entry, dict):
             raise QuirkPreflightError("quirk_unavailable")
+        package = self.registry.package
+        if package is None:
+            raise QuirkPreflightError("quirk_unavailable")
         try:
-            package = self.registry.package
-            if package:
-                bound_id, artifact = extension_id, package.read(entry["download_url"])
-            else:
-                bound_id, artifact = await fetch_published_quirk(
-                    extension_id, entry, official=self.registry.mode == "official", allow_fake_ip=self.registry.allow_fake_ip,
-                )
+            artifact = package.read(entry["download_url"])
             if self.registry.catalog is not current:
                 raise QuirkPreflightError("target_changed")
             digest = sha256(artifact).hexdigest()
@@ -207,15 +198,16 @@ class Runtime:
                 for rule in device.get("match_rules", []) if rule["integration"] == "zha"
             }
             target = catalog_quirk_target(artifact, expected or None)
-        except (QuirkSourceError, QuirkPreflightError) as error:
+        except (CatalogError, KeyError, TypeError) as error:
+            self.events.record("quirk_failure", error="quirk_unavailable")
+            raise QuirkPreflightError("quirk_unavailable") from error
+        except QuirkPreflightError as error:
             code = str(error) or "artifact_unavailable"
             self.events.record("quirk_failure", error=code)
             raise QuirkPreflightError(code) from error
-        if bound_id != extension_id:
-            raise QuirkPreflightError("quirk_unavailable")
         candidate = ReviewedQuirk(
             extension_id, artifact_version, 1, digest, digest, len(artifact), artifact, target,
-            package_digest=package.digest if package else None,
+            package_digest=package.digest,
         )
         binding = ReviewedQuirkBinding(self.quirks, GLOBAL_DEVICE_ID, candidate)
         self.attach_reviewed_quirk(binding, replace=True)
@@ -399,7 +391,7 @@ class Runtime:
             # Resolve authoring defaults into operation metadata after catalog validation.
             cards = [
                 {**card, **({"package": self.registry.package} if self.registry.package else {}),
-                 "allow_fake_ip": False, "official_origin": False, "source": "extensions"}
+                 "source": "extensions"}
                 for card in current.data["dashboard"]
             ]
             if device_id is None:
