@@ -1,5 +1,7 @@
 """Supported catalog list and model detail projection."""
 
+import asyncio
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,6 +16,7 @@ from custom_components.sonoff_device_hub.runtime.discovery import (
 )
 from custom_components.sonoff_device_hub.catalog.registry_schema import validate_catalog_bundle
 from custom_components.sonoff_device_hub.runtime.runtime import Runtime
+from custom_components.sonoff_device_hub.panel.websocket import _handle
 from support.catalog_sample import sample_catalog_bytes
 from support.local_import import HOST, bind_local_blueprints
 
@@ -122,6 +125,113 @@ class SupportedDevicesTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(detail["quirks"])
         card = next(item for item in detail["dashboard"] if item["id"] == "test-valve-card")
         self.assertEqual(card["integrations"], ["mqtt"])
+
+    async def test_overview_shares_inventory_and_rejects_stale_pages(self):
+        """Bind both projections to one inventory and one update generation."""
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        runtime = Runtime(HomeAssistant(str(folder)), "0.3.2")
+        runtime.registry.catalog = SimpleNamespace(data=self.data, digest="a" * 64, checked=datetime.now(UTC))
+        inventory = ([
+            LocalDevice("a", "First", "SONOFF", "TEST-PANEL", None, "zha"),
+            LocalDevice("b", "Second", "SONOFF", "Valve", "TEST-VALVE", "mqtt"),
+        ], 0)
+        connection = Mock()
+        msg = {"id": 1, "type": "sonoff_device_hub/get_overview", "limit": 100}
+        with patch("custom_components.sonoff_device_hub.panel.websocket.active_runtime", return_value=runtime), \
+                patch("custom_components.sonoff_device_hub.runtime.runtime.read_inventory", return_value=inventory) as read:
+            await _handle(runtime.hass, connection, msg)
+            read.assert_called_once()
+            reply = connection.send_result.call_args.args[1]
+            self.assertEqual(reply["catalog"]["freshness"], "fresh")
+            self.assertEqual(reply["update_revision"], 0)
+            # Compare both projections with the original individual endpoints.
+            expected = build_view(inventory, self.data, "0.3.2").devices
+            for row in expected:
+                row.pop("applicable_extensions")
+            self.assertEqual(reply["items"], expected + await runtime.async_supported_devices())
+            # Pages cross the My Devices / Supported boundary without another scan.
+            read.reset_mock()
+            collected = []
+            cursor = None
+            while True:
+                await _handle(runtime.hass, connection, dict(msg, limit=1, cursor=cursor))
+                page = connection.send_result.call_args.args[1]
+                collected.extend(page["items"])
+                cursor = page["next_cursor"]
+                if not cursor:
+                    break
+                # A second administrator cannot consume this cursor.
+                other = Mock()
+                await _handle(runtime.hass, other, dict(msg, limit=1, cursor=cursor))
+                self.assertEqual(other.send_error.call_args.args[1], "stale_cursor")
+            self.assertEqual(collected, reply["items"])
+            self.assertFalse(runtime.overview_pages)
+            read.assert_called_once()
+            # A fresh first page always takes another snapshot.
+            await _handle(runtime.hass, connection, dict(msg, limit=1))
+            cursor = connection.send_result.call_args.args[1]["next_cursor"]
+            self.assertTrue(cursor)
+            runtime.update_revision += 1
+            await _handle(runtime.hass, connection, dict(msg, limit=1, cursor=cursor))
+            self.assertEqual(connection.send_error.call_args.args[1], "stale_cursor")
+
+    async def test_catalog_switch_during_comparison_refreshes_unchanged_badges(self):
+        """Report a different revision even when both sources have no updates."""
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        runtime = Runtime(HomeAssistant(str(folder)), "0.3.2")
+        connection = Mock()
+        old = runtime.update_revision
+        # Hold the source lock while another administrator's comparison finishes.
+        with patch.object(runtime, "async_refresh_extension_updates", AsyncMock()) as compare, \
+                patch.object(runtime.discovery, "async_catalog_changed", AsyncMock()), \
+                patch("custom_components.sonoff_device_hub.panel.websocket.active_runtime", return_value=runtime):
+            async with runtime.registry.mutation_lock:
+                pending = asyncio.create_task(_handle(runtime.hass, connection, {
+                    "id": 1, "type": "sonoff_device_hub/compare_extension_updates",
+                }))
+                await asyncio.sleep(0)
+                compare.assert_awaited_once()
+                connection.send_result.assert_not_called()
+                runtime.registry.source_generation += 1
+                await runtime.async_catalog_changed()
+            await asyncio.wait_for(pending, 1)
+        self.assertGreater(connection.send_result.call_args.args[1]["update_revision"], old)
+
+    async def test_overview_cursor_lifetime_and_invalidation(self):
+        """Expire idle snapshots and reject pages after a rename or source change."""
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        runtime = Runtime(HomeAssistant(str(folder)), "0.3.2")
+        runtime.registry.catalog = SimpleNamespace(data=self.data, digest="a" * 64, checked=datetime.now(UTC))
+        connection = Mock()
+        msg = {"id": 1, "type": "sonoff_device_hub/get_overview", "limit": 1}
+        with patch("custom_components.sonoff_device_hub.panel.websocket.active_runtime", return_value=runtime), \
+                patch("custom_components.sonoff_device_hub.runtime.runtime.read_inventory", return_value=([], 0)), \
+                patch("custom_components.sonoff_device_hub.panel.websocket.MAX_OVERVIEW_SNAPSHOTS", 2):
+            # Independent tabs do not overwrite each other even with identical inventory.
+            cursors = []
+            for _ in range(3):
+                await _handle(runtime.hass, connection, msg)
+                cursors.append(connection.send_result.call_args.args[1]["next_cursor"])
+            self.assertEqual(len(set(cursors)), 3)
+            self.assertEqual(len(runtime.overview_pages), 2)
+            await _handle(runtime.hass, connection, dict(msg, cursor=cursors[0]))
+            runtime.notifications.started = True
+            runtime.notifications._device_changed(SimpleNamespace(data={"action": "update", "changes": {"name": "old"}}))
+            await _handle(runtime.hass, connection, dict(msg, cursor=cursors[1]))
+            await _handle(runtime.hass, connection, msg)
+            cursor = connection.send_result.call_args.args[1]["next_cursor"]
+            runtime.registry.source_generation += 1
+            await _handle(runtime.hass, connection, dict(msg, cursor=cursor))
+            self.assertEqual(connection.send_error.call_count, 3)
+            # Let the loop retire abandoned snapshots without waiting for the normal TTL.
+            with patch("custom_components.sonoff_device_hub.panel.websocket.OVERVIEW_IDLE_SECONDS", 0):
+                await _handle(runtime.hass, connection, msg)
+                expired = connection.send_result.call_args.args[1]["next_cursor"]
+                await _handle(runtime.hass, connection, msg)
+                await asyncio.sleep(0.01)
+            self.assertFalse(runtime.overview_pages)
+            await _handle(runtime.hass, connection, dict(msg, cursor=expired))
+            self.assertEqual(connection.send_error.call_args.args[1], "stale_cursor")
 
     async def test_device_lists_aggregate_local_extension_updates(self):
         """Mark compatible models using installed versions and one published snapshot."""

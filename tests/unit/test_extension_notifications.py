@@ -467,7 +467,7 @@ class ExtensionNotificationTests(unittest.IsolatedAsyncioTestCase):
         await self.activate(self.initial)
         self.cards[0]["state"] = "yaml_pending"
         status = {"imported": False, "installed_version": None, "source_url": "test", "recovery_required": True}
-        with patch.object(self.runtime.blueprints, "async_status", AsyncMock(return_value=status)):
+        with patch.object(self.runtime.blueprints, "async_statuses", AsyncMock(return_value=dict.fromkeys(self.full["blueprints"], status))):
             await self.activate(self.full)
         self.assertFalse(self.events)
         # Recovery may finish without another catalog download.

@@ -101,6 +101,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HubEntry) -> bool:
     if hasattr(entry, "runtime_data"):
         runtime = entry.runtime_data
         del entry.runtime_data
+        runtime.clear_overview_pages()
         await runtime.notifications.async_close()
         frontend.async_remove_panel(hass, PANEL_PATH, warn_if_unknown=False)
         await runtime.cards.async_close()

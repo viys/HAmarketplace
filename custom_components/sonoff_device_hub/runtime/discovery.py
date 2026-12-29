@@ -133,6 +133,7 @@ class DiscoveryView:
     card_models: dict[tuple[str, str], str]
     counts: dict[str, int]
     inventory_revision: str
+    supported: list[dict] | None = None
 
     def blueprints(self, device_id: str | None) -> list[dict] | None:
         """Return the catalog or the compatible subset for an eligible device."""
@@ -182,6 +183,7 @@ def build_view(
     updates: set[tuple[str, str]] | None = None,
     *,
     unique_matches: bool = False,
+    overview: bool = False,
 ) -> DiscoveryView:
     """Build bounded DTOs and apply updates to compatible extension bindings."""
     del version
@@ -251,6 +253,7 @@ def build_view(
         })
 
     devices = []
+    matched: dict[str, list[str]] = defaultdict(list)
     model_for_device = {}
     card_models = {}
     reasons = Counter()
@@ -268,6 +271,15 @@ def build_view(
             card_id for card_id, candidates_for_card in candidates.items()
             if card_id in cards and _match(device, candidates_for_card)[0] is not None
         }
+        if overview:
+            # Include card-only models even if the rule-based match was absent.
+            if model:
+                matched[model].append(device.id)
+            sku = device.model_id if device.integration == "mqtt" else device.model
+            for card_id in card_matches:
+                identity = card_identities[device.integration, device.manufacturer, sku, card_id]
+                if not matched[identity] or matched[identity][-1] != device.id:
+                    matched[identity].append(device.id)
         # Keep device counts, Updates and New tied to the same compatible extensions.
         applicable = []
         for item in typed:
@@ -322,6 +334,7 @@ def build_view(
          "unknown_count": sum(device["state"] == "unknown" for device in devices),
          "excluded_count": excluded, "reason_counts": dict(reasons)},
         revision,
+        _supported_rows(catalog_devices, cards, matched, update_ids) if overview else None,
     )
 
 
@@ -367,6 +380,12 @@ def build_supported_devices(
                     if device.id not in matched[catalog_id]:
                         matched[catalog_id].append(device.id)
 
+    return _supported_rows(catalog_devices, cards, matched, update_ids)
+
+
+def _supported_rows(catalog_devices: dict, cards: dict, matched: dict, update_ids: set) -> list[dict]:
+    """Project Supported from the same matches as My Devices on overview requests."""
+    # Preserve catalog order and include models with no local devices.
     rows = []
     for device_id, item in sorted(catalog_devices.items(), key=lambda pair: pair[0]):
         blueprint_ids = [blueprint_id(path) for path in item.get("blueprints") or []]

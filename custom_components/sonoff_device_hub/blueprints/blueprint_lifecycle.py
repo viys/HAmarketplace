@@ -125,41 +125,36 @@ class BlueprintLifecycle:
     def _available_version(self, extension_id: str) -> str | None:
         return catalog_blueprint_version(self._catalog_data(), extension_id)
 
-    def _local_present(self, extension_id: str) -> bool:
-        try:
-            return any(candidate.is_file() for candidate in self._automation_files(extension_id))
-        except OSError:
-            return False
-
-    def _read_local_version(self, extension_id: str) -> str | None:
-        for candidate in self._automation_files(extension_id):
-            try:
-                if candidate.is_file():
-                    return blueprint_hub_version(candidate.read_bytes())
-            except OSError:
-                continue
-        return None
-
-    def _installed_version(self, extension_id: str, record: dict | None) -> str | None:
-        if record is not None:
-            version = record.get("version")
-            if isinstance(version, str) and is_semver(version):
-                return version
-        if self._local_present(extension_id):
-            return self._read_local_version(extension_id)
-        return None
-
     async def async_status(self, owner: str, extension_id: str) -> dict:
         del owner
+        return (await self.async_statuses([extension_id]))[extension_id]
+
+    async def async_statuses(self, extension_ids: list[str]) -> dict[str, dict]:
+        """Read all requested native imports in one executor job."""
+        if not extension_ids:
+            return {}
         await self._ensure_journal()
         state = self.journal.state
-        path = self._native_path(extension_id)
-        journal_id = self._journal_id(extension_id, path) if path else extension_id
-        record = state["installed"].get(journal_id)
-        # Filesystem SemVer reads must leave the event loop (HA blocks sync open).
-        present, installed = await self.hass.async_add_executor_job(
-            self._status_versions, extension_id, record,
+        records = {}
+        # Resolve the HA paths and journal bindings before scheduling file reads.
+        for extension_id in extension_ids:
+            path = self._native_path(extension_id)
+            journal_id = self._journal_id(extension_id, path) if path else extension_id
+            records[extension_id] = (path, journal_id, state["installed"].get(journal_id))
+        versions = await self.hass.async_add_executor_job(
+            lambda: {key: self._status_versions(key, row[2]) for key, row in records.items()}
         )
+        return {
+            key: self._status(key, *row, *versions[key], state["pending"])
+            for key, row in records.items()
+        }
+
+    def _status(
+        self, extension_id: str, path: str | None, journal_id: str, record: dict | None,
+        present: bool, installed: str | None, pending: dict | None,
+    ) -> dict:
+        """Combine the local file result with the captured journal entry."""
+        # Native HA imports may exist without a journal record.
         imported = present or record is not None
         available = self._available_version(extension_id)
         try:
@@ -167,7 +162,6 @@ class BlueprintLifecycle:
         except LifecycleError:
             source_url = None
         path = path if imported else None
-        pending = state["pending"]
         return {
             "imported": imported,
             "path": path,
@@ -187,7 +181,18 @@ class BlueprintLifecycle:
         self, extension_id: str, record: dict | None,
     ) -> tuple[bool, str | None]:
         """Return local presence and installed SemVer without touching the event loop."""
-        return self._local_present(extension_id), self._installed_version(extension_id, record)
+        # Preserve journal precedence and check each native candidate only once.
+        version = record.get("version") if record is not None else None
+        saved = version if isinstance(version, str) and is_semver(version) else None
+        present = False
+        for candidate in self._automation_files(extension_id):
+            try:
+                if candidate.is_file():
+                    present = True
+                    return True, saved or blueprint_hub_version(candidate.read_bytes())
+            except OSError:
+                continue
+        return present, saved
 
     async def async_list_installed(self, owner: str) -> dict:
         await self._ensure_journal()
@@ -232,13 +237,16 @@ class BlueprintLifecycle:
                 raise LifecycleError("not_found")
             journal_id = self._journal_id(extension_id, path)
             previous = state["installed"].get(journal_id)
-            installed = self._installed_version(extension_id, previous)
+            current = self.registry.catalog
+            present, installed = await self.hass.async_add_executor_job(self._status_versions, extension_id, previous)
             available = self._available_version(extension_id)
-            present = self._local_present(extension_id)
             # Remove/update consult references even when only the journal owns the stem.
             check_refs = present or action in {"remove", "update"}
             references = len(await self.ha.async_references(path)) if check_refs else 0
             active = len(self.ha.active_references(path)) if check_refs else 0
+            # A package switch during file or reference checks invalidates the target.
+            if current is not self.registry.catalog:
+                raise LifecycleError("stale_catalog")
             if action == "install":
                 if previous is not None or present:
                     raise LifecycleError("ownership_conflict")

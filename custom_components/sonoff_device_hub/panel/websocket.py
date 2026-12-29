@@ -29,9 +29,11 @@ from ..quirks.quirk_config import zha_configured
 from ..quirks.quirk_lifecycle import GLOBAL_DEVICE_ID
 from ..quirks.quirk_preflight import QuirkPreflightError
 from ..catalog.registry_schema import CatalogError
-from ..runtime.runtime import API_VERSION, CAPABILITIES, Runtime, active_runtime
+from ..runtime.runtime import API_VERSION, CAPABILITIES, OverviewSnapshot, Runtime, active_runtime
 
 DEFAULT_LIMIT = 50
+MAX_OVERVIEW_SNAPSHOTS = 8
+OVERVIEW_IDLE_SECONDS = 30
 _CURSOR = probatio.All(str, probatio.Match(r"^[1-9][0-9]{0,8}\.[a-f0-9]{64}\Z"))
 _DEVICE = probatio.All(str, probatio.Match(r"^[a-zA-Z0-9_-]{1,64}\Z"))
 _CATALOG_DEVICE = probatio.All(str, probatio.Match(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z"))
@@ -68,12 +70,17 @@ class CursorError(ValueError):
     """A stale, invalid or forged page token."""
 
 
-def _page(runtime: Runtime, items: list[dict], msg: dict, inventory: str, catalog: int | None) -> dict:
+def _page(
+    runtime: Runtime, items: list[dict], msg: dict, inventory: str, catalog: str | int | None,
+    *, nonce: str = "",
+) -> dict:
     """Bind paged results to the view, active runtime, filter and request size."""
     limit = msg.get("limit", DEFAULT_LIMIT)
     binding = json.dumps([msg["type"], inventory, catalog, msg.get("device_id"), limit])
-    if msg["type"] == f"{DOMAIN}/list_devices":
+    if msg["type"] in {f"{DOMAIN}/list_devices", f"{DOMAIN}/get_overview"}:
         binding += f":{runtime.discovery.revision}"
+    if msg["type"] == f"{DOMAIN}/get_overview":
+        binding += f":{runtime.update_revision}:{runtime.inventory_revision}:{runtime.registry.source_generation}:{nonce}"
     offset = 0
     if cursor := msg.get("cursor"):
         requested, signature = cursor.split(".")
@@ -92,6 +99,62 @@ def _page(runtime: Runtime, items: list[dict], msg: dict, inventory: str, catalo
         "items": items[offset:end], "next_cursor": cursor,
         "inventory_revision": inventory, "catalog_revision": catalog,
     }
+
+
+async def _overview(runtime: Runtime, owner: str, msg: dict) -> dict:
+    """Build the first page once and consume the same private snapshot on subsequent pages."""
+    pages = runtime.overview_pages
+    generation = runtime.update_revision
+    if cursor := msg.get("cursor"):
+        snapshot = pages.get((owner, cursor))
+        if snapshot is None:
+            raise CursorError
+    else:
+        current = runtime.registry.catalog
+        inventory = runtime.inventory_revision
+        view, revision = await runtime.async_view(include_updates=True, overview=True)
+        if current is not runtime.registry.catalog or generation != runtime.update_revision:
+            raise CursorError
+        runtime.discovery.annotate(view, owner)
+        # Discard internal match details before retaining a multi-page projection.
+        for row in view.devices:
+            row.pop("applicable_extensions", None)
+        items = view.devices + view.supported
+        if len(items) > msg.get("limit", DEFAULT_LIMIT) and inventory != runtime.inventory_revision:
+            raise CursorError
+        snapshot = OverviewSnapshot(items, view.inventory_revision, revision, uuid4().hex)
+
+    # Validate before consuming, so an invalid request cannot retire another page.
+    reply = _page(runtime, snapshot.items, msg, snapshot.inventory, snapshot.catalog, nonce=snapshot.nonce)
+    if cursor:
+        # Idle expiry or eviction may already have dropped this key.
+        pages.pop((owner, cursor), None)
+        if snapshot.expiry is not None:
+            snapshot.expiry.cancel()
+            snapshot.expiry = None
+    if following := reply["next_cursor"]:
+        # Bound abandoned loads by count and idle time. The last page retains nothing.
+        if (owner, following) not in pages and len(pages) >= MAX_OVERVIEW_SNAPSHOTS:
+            evicted = pages.pop(next(iter(pages)))
+            if evicted.expiry is not None:
+                evicted.expiry.cancel()
+                evicted.expiry = None
+        key = (owner, following)
+        pages[key] = snapshot
+        snapshot.expiry = runtime.hass.loop.call_later(
+            OVERVIEW_IDLE_SECONDS, _expire_overview_page, pages, key, snapshot,
+        )
+    reply.update(catalog=runtime.registry.status(), update_revision=generation)
+    return reply
+
+
+def _expire_overview_page(
+    pages: dict[tuple[str, str], OverviewSnapshot], key: tuple[str, str], snapshot: OverviewSnapshot,
+) -> None:
+    """Drop one idle snapshot only while that cursor still owns it."""
+    if pages.get(key) is snapshot:
+        pages.pop(key, None)
+        snapshot.expiry = None
 
 
 class DeviceImageView(http.HomeAssistantView):
@@ -234,7 +297,9 @@ async def _handle(
         # The panel asks for this each time it is shown. Re-read installed files
         # against the catalog already in memory. Do not fetch the catalog again.
         await runtime.async_refresh_extension_updates()
-        reply = {"compared": True}
+        # Finish any concurrent source activation before reporting the list revision.
+        async with runtime.registry.mutation_lock:
+            reply = {"compared": True, "update_revision": runtime.update_revision}
     elif suffix in {"list_dashboard_cards", "install_dashboard_card", "remove_dashboard_card"}:
         device_id = msg.get("device_id")
         catalog_device_id = msg.get("catalog_device_id")
@@ -276,6 +341,12 @@ async def _handle(
         except (CardError, HomeAssistantError, OSError) as error:
             code = str(error) if isinstance(error, CardError) else "card_operation_failed"
             connection.send_error(message_id, code, "Dashboard card operation could not be completed")
+            return
+    elif suffix == "get_overview":
+        try:
+            reply = await _overview(runtime, connection.user.id, msg)
+        except CursorError:
+            connection.send_error(message_id, "stale_cursor", "Restart the overview")
             return
     elif suffix == "list_supported_devices":
         items = await runtime.async_supported_devices()
@@ -483,6 +554,7 @@ def register_commands(hass: HomeAssistant) -> None:
             probatio.Optional("device_id"): _DEVICE,
             probatio.Optional("catalog_device_id"): _CATALOG_DEVICE,
         },
+        "get_overview": page,
         "list_devices": page,
         "list_supported_devices": page,
         "get_catalog_device": {"catalog_device_id": _CATALOG_DEVICE},

@@ -174,6 +174,22 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.hub.ha = FakeHAAdapter()
         await self.hub.journal.async_load()
 
+    async def test_batch_status_reads_share_one_executor_job(self):
+        """Preserve per-import results while batching the local file checks."""
+        # One installed native file and one absent file must remain distinguishable.
+        self.registry.catalog.data["blueprints"]["second"] = {
+            "import_url": local_import_url("second"), "version": "1.0.0",
+        }
+        path = self.hub._automation_files(EXTENSION)[0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("blueprint:\n  description: |\n    version: 0.9.0\n")
+        await self.hub._ensure_journal()
+        with patch.object(self.hass, "async_add_executor_job", wraps=self.hass.async_add_executor_job) as jobs:
+            rows = await self.hub.async_statuses([EXTENSION, "second"])
+            jobs.assert_awaited_once()
+        self.assertTrue(rows[EXTENSION]["update_available"])
+        self.assertFalse(rows["second"]["imported"])
+
     async def test_import_plan_and_approve(self):
         plan = await self.hub.async_plan(owner=OWNER, extension_id=EXTENSION, action="install")
         self.assertEqual(plan["action"], "install")

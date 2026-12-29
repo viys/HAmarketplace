@@ -106,11 +106,11 @@ test("More actions closes on an outside press or Escape", async () => {
         connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: async ({ type }) => {
           switch (type.split("/")[1]) {
-            case "get_status": return { api_version: 1, app_version: "0.1.0", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-            case "get_catalog_status": return { revision: 1, freshness: "fresh", outcome: "updated",
-              last_checked_at: null, generated_at: null, safe_error: null };
-            case "compare_extension_updates": return { compared: true };
+            case "get_overview": return {
+              catalog: { revision: 1, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null },
+              update_revision: 0, items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            };
+            case "compare_extension_updates": return { compared: true, update_revision: 0 };
             default: return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
           }
         },
@@ -244,12 +244,12 @@ test("catalog source stays hidden until developer mode is enabled", async () => 
       document.querySelector("sonoff-device-hub").hass = {
         connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: async (msg) => {
-          if (msg.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
+          if (msg.type === "sonoff_device_hub/compare_extension_updates") return { compared: true, update_revision: 0 };
           switch (msg.type) {
-            case "sonoff_device_hub/get_status": return { api_version: 1, app_version: "0.4.0", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-            case "sonoff_device_hub/get_catalog_status": return { revision: 3, freshness: "fresh", last_checked_at: null,
-              generated_at: null, outcome: "updated", safe_error: null, source_mode: "bundled", developer: false };
+            case "sonoff_device_hub/get_overview": return {
+              catalog: { revision: 3, freshness: "fresh", last_checked_at: null, generated_at: null, outcome: "updated", safe_error: null, source_mode: "bundled", developer: false },
+              update_revision: 0, items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            };
             default: return { items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
           }
         },
@@ -284,27 +284,19 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
         connection,
         language: "en",
         callWS: (message) => {
-          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
-          if (message.type === "sonoff_device_hub/get_status") {
-            return new Promise((resolve, reject) => requests.push({ message, resolve, reject }));
-          }
-          if (message.type === "sonoff_device_hub/get_catalog_status") {
-            if (state.missing) return Promise.resolve({
-              revision: null, freshness: "missing", outcome: "error",
-              last_checked_at: null, generated_at: null, safe_error: "offline",
-            });
-            return Promise.resolve({
-              revision: 1, freshness: "fresh", outcome: "updated",
-              last_checked_at: null, generated_at: null, safe_error: null,
-            });
-          }
-          return Promise.resolve({ items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 });
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true, update_revision: 0 };
+          // Let each connection resolve its own overview after the test advances.
+          return new Promise((resolve, reject) => requests.push({ message, resolve, reject })).then(() => ({
+            items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1, update_revision: 0,
+            catalog: { freshness: state.missing ? "missing" : "fresh", outcome: "updated",
+              last_checked_at: null, generated_at: null, safe_error: null },
+          }));
         },
       };
     });
     await page.waitForFunction(() => window.hubTest.requests.length === 1);
     assert.deepEqual(await page.evaluate(() => window.hubTest.requests[0].message), {
-      type: "sonoff_device_hub/get_status",
+      type: "sonoff_device_hub/get_overview", limit: 100,
     });
 
     await page.evaluate(() => window.hubTest.requests[0].reject(new Error("Test failure")));
@@ -328,10 +320,7 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
       const { connection, requests } = window.hubTest;
       connection.connected = true;
       connection.dispatchEvent(new Event("ready"));
-      requests[2].resolve({
-        api_version: 1, app_version: "0.1.0", readiness: "ready",
-        capabilities: ["status", "catalog", "discovery", "diagnostics"],
-      });
+      requests[2].resolve();
     });
     await page.getByRole("heading", { name: "My Devices", exact: true }).waitFor();
     assert.equal(await page.getByText("0.1.0").count(), 0);
@@ -348,10 +337,7 @@ test("status panel uses HA auth, allows keyboard retry, and discards stale respo
       state.connection.dispatchEvent(new Event("disconnected"));
       state.connection.connected = true;
       state.connection.dispatchEvent(new Event("ready"));
-      state.requests[3].resolve({
-        api_version: 1, app_version: "0.1.0", readiness: "ready",
-        capabilities: ["status", "catalog", "discovery", "diagnostics"],
-      });
+      state.requests[3].resolve();
     });
     await page.getByText("Unable to load Device Hub data.").waitFor();
     await page.getByRole("button", { name: "Retry" }).waitFor();
@@ -380,24 +366,16 @@ test("startup not_ready keeps loading until the entry can answer", async () => {
       panel.hass = {
         connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: (message) => {
-          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
-          if (message.type === "sonoff_device_hub/get_status") {
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true, update_revision: 0 };
+          if (message.type === "sonoff_device_hub/get_overview") {
             const code = pending.shift();
             if (code) return Promise.reject({ code, message: "starting" });
             return Promise.resolve({
-              api_version: 1, app_version: "0.4.1", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"],
+              items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: null, update_revision: 0,
+              catalog: { freshness: "fresh", outcome: "updated", safe_error: null, last_checked_at: null, generated_at: null },
             });
           }
-          if (message.type === "sonoff_device_hub/get_catalog_status") {
-            return Promise.resolve({
-              freshness: "fresh", outcome: "updated", safe_error: null,
-              last_checked_at: null, generated_at: null,
-            });
-          }
-          return Promise.resolve({
-            items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: null,
-          });
+          throw Error(message.type);
         },
       };
     });
@@ -434,16 +412,12 @@ test("My Devices combines local filters, keeps separate searches and recounts af
         callWS: async ({ type }) => {
           window.requests.push(type);
           switch (type) {
-            case "sonoff_device_hub/get_status":
-              return { api_version: 1, app_version: "0.4.8", readiness: "ready",
-                capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-            case "sonoff_device_hub/get_catalog_status":
-              return { revision: 1, freshness: "fresh", outcome: "updated",
-                last_checked_at: null, generated_at: null, safe_error: null };
-            case "sonoff_device_hub/compare_extension_updates": return { compared: true };
-            default:
-              return { items: type === "sonoff_device_hub/list_devices" ? devices : [],
-                next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+            case "sonoff_device_hub/get_overview": return {
+              catalog: { revision: 1, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null },
+              update_revision: 0, items: devices, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            };
+            case "sonoff_device_hub/compare_extension_updates": return { compared: true, update_revision: 0 };
+            default: throw Error(type);
           }
         },
       };
@@ -455,6 +429,7 @@ test("My Devices combines local filters, keeps separate searches and recounts af
     const clear = filters.getByRole("button", { name: "Clear filters" });
     await filters.getByRole("button", { name: "All 4", pressed: true }).waitFor();
     const initial = await page.evaluate(() => window.requests);
+    assert.deepEqual(initial, ["sonoff_device_hub/get_overview", "sonoff_device_hub/compare_extension_updates"]);
     // Each label should wrap as a whole, including when a sidebar narrows the panel.
     for (const width of [320, 360, 390, 414, 768, 1200, 1440]) {
       await page.setViewportSize({ width, height: 850 });
@@ -564,19 +539,15 @@ async function loadDiscoveryPanel(page, preview = false) {
       connection: Object.assign(new EventTarget(), { connected: true }),
       callWS: async (msg) => {
         switch (msg.type) {
-          case "sonoff_device_hub/get_status": return { api_version: 1, app_version: "0.4.8", readiness: "ready",
-            capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-          case "sonoff_device_hub/get_catalog_status": return { revision: 1, freshness: "fresh",
-            local_preview: state.preview, source_mode: "bundled", developer: true,
-            outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null };
+
           case "sonoff_device_hub/get_catalog_source":
             return { mode: "bundled", developer: true, allow_install: !state.preview };
           case "sonoff_device_hub/list_blueprint_installations":
             return { items: [{ extension_id: "average", imported: true }] };
-          case "sonoff_device_hub/compare_extension_updates": return { compared: true };
-          case "sonoff_device_hub/list_devices":
+          case "sonoff_device_hub/compare_extension_updates": return { compared: true, update_revision: 0 };
+          case "sonoff_device_hub/get_overview":
             state.listReads = (state.listReads ?? 0) + 1;
-            return { ...pageInfo, items: [
+            return { ...pageInfo, update_revision: 0, catalog: { revision: 1, freshness: "fresh", local_preview: state.preview, source_mode: "bundled", developer: true, outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null }, items: [
               { ...device, ...(state.unread.length && { new_extensions: state.unread, discovery_token: "a".repeat(64) }) },
               { ...device, id: "b", name: "Hall", integration: "mqtt", compatible_count: 2, update_available: false },
             ] };
@@ -850,6 +821,84 @@ test("New retries a failed receipt on re-entry and ignores missing status and ot
   }
 });
 
+test("Overview renders before comparison and refreshes changed update badges only once", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.setContent("<sonoff-device-hub></sonoff-device-hub>");
+    await page.addScriptTag({ path: panelPath, type: "module" });
+    await page.evaluate(() => {
+      // Simulate a native import while the previous comparison is still displayed.
+      window.reads = 0;
+      document.querySelector("sonoff-device-hub").hass = {
+        connection: Object.assign(new EventTarget(), { connected: true }),
+        callWS: async ({ type }) => {
+          if (type.endsWith("/compare_extension_updates")) {
+            await new Promise(resolve => { window.finishCheck = resolve; });
+            return { compared: true, update_revision: 1 };
+          }
+          if (!type.endsWith("/get_overview")) throw Error(type);
+          const updated = ++window.reads > 1;
+          return {
+            catalog: { freshness: "fresh", outcome: "updated", safe_error: null, generated_at: null, last_checked_at: null },
+            update_revision: Number(updated), next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            items: [{ id: "a", name: "Bedroom", model: "TEST", integration: "zha", state: "compatible",
+              reasons: [], compatible_count: 1, update_available: updated }],
+          };
+        },
+      };
+    });
+    await page.getByRole("button", { name: /Bedroom/ }).waitFor();
+    await page.getByRole("button", { name: "Updates …" }).waitFor();
+    assert.equal(await page.evaluate(() => window.reads), 1);
+    await page.evaluate(() => window.finishCheck());
+    await page.getByRole("button", { name: "Updates 1" }).waitFor();
+    await page.getByText("Update available", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.reads), 2);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Catalog switch during comparison refreshes the list even when update badges stay the same", async () => {
+  const browser = await launchBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.setContent("<sonoff-device-hub></sonoff-device-hub>");
+    await page.addScriptTag({ path: panelPath, type: "module" });
+    await page.evaluate(() => {
+      window.reads = 0;
+      document.querySelector("sonoff-device-hub").hass = {
+        connection: Object.assign(new EventTarget(), { connected: true }),
+        callWS: async ({ type }) => {
+          if (type.endsWith("/compare_extension_updates")) {
+            await new Promise(resolve => { window.finishCheck = resolve; });
+            // Another administrator switched catalogs, but neither source has updates.
+            return { compared: true, update_revision: 1 };
+          }
+          if (!type.endsWith("/get_overview")) throw Error(type);
+          const switched = ++window.reads > 1;
+          return {
+            catalog: { freshness: "fresh", outcome: "updated", safe_error: null, generated_at: null, last_checked_at: null },
+            update_revision: Number(switched), next_cursor: null, inventory_revision: "fixture", catalog_revision: switched ? 2 : 1,
+            items: [{ id: switched ? "b" : "a", name: switched ? "Kitchen" : "Bedroom", model: "TEST", integration: "zha",
+              state: "compatible", reasons: [], compatible_count: 1, update_available: false }],
+          };
+        },
+      };
+    });
+    await page.getByRole("button", { name: /Bedroom/ }).waitFor();
+    await page.getByRole("button", { name: "Updates …" }).waitFor();
+    assert.equal(await page.evaluate(() => window.reads), 1);
+    await page.evaluate(() => window.finishCheck());
+    await page.getByRole("button", { name: /Kitchen/ }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /Bedroom/ }).count(), 0);
+    assert.equal(await page.evaluate(() => window.reads), 2);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("New counts devices, acknowledges only rendered extensions and leaves updates independent", async () => {
   const browser = await launchBrowser();
   try {
@@ -866,6 +915,8 @@ test("New counts devices, acknowledges only rendered extensions and leaves updat
     await source.selectOption("zha");
     await entry.click();
     await page.waitForFunction(() => Boolean(window.discovery.resume));
+    // The Quirk request starts even when the Blueprint response is still paused.
+    assert.deepEqual(await page.evaluate(() => window.discovery.quirkRequests), ["a"]);
     await back.click();
     await page.evaluate(() => { window.discovery.delay = false; window.discovery.resume(); });
     assert.equal(await page.evaluate(() => window.discovery.received.length), 0);
@@ -895,7 +946,7 @@ test("New counts devices, acknowledges only rendered extensions and leaves updat
     await page.getByRole("heading", { name: "Dashboard Cards" }).waitFor();
     assert.deepEqual(await page.locator(".detail-groups h3").allTextContents(),
       ["Recommended Automations Blueprint", "Dashboard Cards"]);
-    assert.deepEqual(await page.evaluate(() => window.discovery.quirkRequests), ["a", "a"]);
+    assert.deepEqual(await page.evaluate(() => window.discovery.quirkRequests), ["a", "a", "a"]);
   } finally {
     await browser.close();
   }
@@ -946,15 +997,12 @@ test("Device views share artwork, link only to individual devices and keep Suppo
         },
         callWS: async (message) => {
           switch (message.type) {
-            case "sonoff_device_hub/get_status":
-              return { api_version: 1, app_version: "0.4.8", readiness: "ready",
-                capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-            case "sonoff_device_hub/get_catalog_status":
-              return { revision: 1, freshness: "fresh", outcome: "updated",
-                last_checked_at: null, generated_at: null, safe_error: null };
-            case "sonoff_device_hub/compare_extension_updates": return { compared: true };
-            case "sonoff_device_hub/list_devices":
-              return { items: devices, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+            case "sonoff_device_hub/get_overview": return {
+              catalog: { revision: 1, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null },
+              update_revision: 0, items: [...devices, ...models], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            };
+            case "sonoff_device_hub/compare_extension_updates": return { compared: true, update_revision: 0 };
+
             case "sonoff_device_hub/get_quirk": return { quirk: null };
             case "sonoff_device_hub/get_catalog_device":
               window.modelFixture.reads++;
@@ -963,7 +1011,7 @@ test("Device views share artwork, link only to individual devices and keep Suppo
                 blueprints: [], quirks: [], dashboard: [] };
             case "sonoff_device_hub/list_dashboard_cards": return { items: [], entity: null };
             default:
-              return { items: message.type === "sonoff_device_hub/list_supported_devices" ? models : [],
+              return { items: [],
                 next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
           }
         },
@@ -1241,17 +1289,18 @@ test("Artwork survives leaving the panel and is released only when the catalog r
         callWS: async ({ type }) => {
           const page = (items) => ({ items, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 });
           switch (type.split("/")[1]) {
-            case "get_status": return { api_version: 1, app_version: "0.4.8", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-            case "get_catalog_status": return { revision: 1, freshness: "fresh", outcome: "updated",
-              last_checked_at: null, generated_at: null, safe_error: null };
-            case "compare_extension_updates": return { compared: true };
-            case "list_devices": return page([{ id: "a", name: "Test valve", integration: "zha", model: "TEST-VALVE",
-              state: "compatible", reasons: ["supported"], compatible_count: 1, update_available: false }]);
-            case "list_supported_devices": return page([{ id: "test-valve", manufacturer: "SONOFF",
+            case "get_overview": return {
+              catalog: { revision: 1, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null },
+              update_revision: 0, items: [
+              { id: "a", name: "Test valve", integration: "zha", model: "TEST-VALVE",
+              state: "compatible", reasons: ["supported"], compatible_count: 1, update_available: false },
+              { id: "test-valve", manufacturer: "SONOFF",
               model: ["TEST-VALVE"], integrations: ["zha"], blueprint_count: 1, quirk_count: 0, card_count: 0,
               extension_count: 1, matched_count: 1, matched_device_ids: ["a"], update_available: false,
-              image_id: state.image }]);
+              image_id: state.image }], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            };
+            case "compare_extension_updates": return { compared: true, update_revision: 0 };
+
             default: return page([]);
           }
         },
@@ -1355,15 +1404,11 @@ test("Supported groups extensions in English and adapts to the space left by the
         language: "en", locale: { language: "en" }, connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: async (msg) => {
           switch (msg.type) {
-            case "sonoff_device_hub/get_status": return {
-              api_version: 1, app_version: "0.4.8", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"],
+            case "sonoff_device_hub/get_overview": return {
+              catalog: { freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null, local_preview: !!window.preview, source_mode: "bundled", },
+              update_revision: 0, items: [model], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
             };
-            case "sonoff_device_hub/get_catalog_status": return {
-              freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null,
-              local_preview: !!window.preview, source_mode: "bundled",
-            };
-            case "sonoff_device_hub/compare_extension_updates": return { compared: true };
+            case "sonoff_device_hub/compare_extension_updates": return { compared: true, update_revision: 0 };
             case "sonoff_device_hub/get_catalog_device": return {
               ...model, dashboard: [card], quirks: [{ id: "valve", quirk_path: "valve" }],
               blueprints: ["link", "schedule"].map((id) => ({
@@ -1388,7 +1433,7 @@ test("Supported groups extensions in English and adapts to the space left by the
             case "sonoff_device_hub/list_dashboard_cards":
               if (window.failCards) throw Error("Card status unavailable");
               return { items: [card], entity: null };
-            default: return { items: msg.type === "sonoff_device_hub/list_supported_devices" ? [model] : [],
+            default: return { items: [],
               next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
           }
         },
@@ -1514,25 +1559,19 @@ test("device-first home opens a managed device detail without top-level extensio
       host.hass = {
         connection,
         callWS: async (message) => {
-          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true, update_revision: 0 };
           switch (message.type) {
-            case "sonoff_device_hub/get_status":
-              return { api_version: 1, app_version: "0.1.2", readiness: "ready",
-                capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-            case "sonoff_device_hub/get_catalog_status":
-              return { revision: 3, freshness: "fresh", outcome: "updated",
-                last_checked_at: null, generated_at: null, safe_error: null };
-            case "sonoff_device_hub/list_devices":
-              return { items: [{
+            case "sonoff_device_hub/get_overview": return {
+              catalog: { revision: 3, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null },
+              update_revision: 0, items: [{
                 id: "dev-1", name: "TEST-PANEL", model: "TEST-PANEL", integration: "zha",
                 state: "compatible", reasons: ["supported"], compatible_count: 2, update_available: true,
-              }], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
-            case "sonoff_device_hub/list_supported_devices":
-              return { items: [{
+              }, {
                 id: "test-panel", manufacturer: "SONOFF", model: ["TEST-PANEL"], integrations: ["zha"],
                 blueprint_count: 1, quirk_count: 1, card_count: 0, extension_count: 2,
                 matched_count: 1, matched_device_ids: ["dev-1"], update_available: true,
-              }], next_cursor: null, inventory_revision: "fixture", catalog_revision: 3 };
+            }], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            };
             case "sonoff_device_hub/list_extensions":
               if (message.device_id === "dev-1") {
                 return { items: [{
@@ -1762,19 +1801,15 @@ test("Dashboard card lifecycle stays on the device and handles external, failed 
       panel.hass = {
         connection,
         callWS: async (message) => {
-          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true, update_revision: 0 };
           switch (message.type) {
-            case "sonoff_device_hub/get_status": return {
-              api_version: 1, app_version: "0.2.0", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"],
-            };
-            case "sonoff_device_hub/get_catalog_status": return {
-              revision: 1, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null,
-            };
-            case "sonoff_device_hub/list_devices": return pageOf([{
+            case "sonoff_device_hub/get_overview": return {
+              catalog: { revision: 1, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null, },
+              update_revision: 0, items: [{
               id: "fixture-mqtt", name: "Bedroom valve", model: "TEST-VALVE", integration: "mqtt",
               state: "compatible", reasons: [], compatible_count: 1,
-            }]);
+            }], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            };
             case "sonoff_device_hub/list_dashboard_cards": return {
               items: [{
                 id: "fixture-card", title: "Fixture schedule", element: "fixture-card",
@@ -1855,12 +1890,10 @@ test("Local ZIP keeps UTC timestamps, offers only newer versions and encodes the
             }),
           }),
           callWS: async (message) => {
-            if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
-            if (message.type === "sonoff_device_hub/get_status") return {
-              api_version: 1, app_version: "0.4.0", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"],
+            if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true, update_revision: 0 };
+            if (message.type === "sonoff_device_hub/get_overview") return {
+              catalog: snapshot(), update_revision: 0, items: [], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
             };
-            if (message.type === "sonoff_device_hub/get_catalog_status") return snapshot();
             if (message.type === "sonoff_device_hub/get_catalog_source") return {
               mode: state.mode, developer: true, allow_install: true,
             };
@@ -2057,19 +2090,15 @@ test("dashboard cards show plain-text descriptions and omit an empty line", asyn
       document.querySelector("sonoff-device-hub").hass = {
         locale: { language: "en" }, connection: Object.assign(new EventTarget(), { connected: true }),
         callWS: async (msg) => {
-          if (msg.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
+          if (msg.type === "sonoff_device_hub/compare_extension_updates") return { compared: true, update_revision: 0 };
           switch (msg.type) {
-            case "sonoff_device_hub/get_status": return {
-              api_version: 1, app_version: "0.6.2", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"],
-            };
-            case "sonoff_device_hub/get_catalog_status": return {
-              revision: 1, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null,
-            };
-            case "sonoff_device_hub/list_devices": return pageOf([{
+            case "sonoff_device_hub/get_overview": return {
+              catalog: { revision: 1, freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null, },
+              update_revision: 0, items: [{
               id: "fixture", name: "Fixture", model: "TEST-PANEL", integration: "zha",
               state: "compatible", reasons: [], compatible_count: 1,
-            }]);
+            }], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+            };
             case "sonoff_device_hub/list_dashboard_cards": return { items: cards, entity: null };
             case "sonoff_device_hub/get_quirk": return { quirk: null };
             default: return pageOf([]);
@@ -2114,19 +2143,14 @@ async function loadNavigationPanel(page, { developer = true, path = "/sonoff-dev
       connection: Object.assign(new EventTarget(), { connected: true }),
       callWS: async (msg) => {
         switch (msg.type) {
-          case "sonoff_device_hub/get_status":
-            return { api_version: 1, app_version: "0.6.2", readiness: "ready",
-              capabilities: ["status", "catalog", "discovery", "diagnostics"] };
-          case "sonoff_device_hub/get_catalog_status":
-            return { freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null,
-              safe_error: null, source_mode: "bundled", developer: state.developer };
+          case "sonoff_device_hub/get_overview": return {
+            catalog: { freshness: "fresh", outcome: "updated", last_checked_at: null, generated_at: null, safe_error: null, source_mode: "bundled", developer: state.developer },
+            update_revision: 0, items: [...(state.missingDevice ? state.devices.slice(1) : state.devices), state.model], next_cursor: null, inventory_revision: "fixture", catalog_revision: 1,
+          };
           case "sonoff_device_hub/get_catalog_source":
             return { mode: "bundled", developer: state.developer, allow_install: true };
-          case "sonoff_device_hub/compare_extension_updates": return { compared: true };
-          case "sonoff_device_hub/list_devices":
-            return { ...pageInfo, items: state.missingDevice ? state.devices.slice(1) : state.devices };
-          case "sonoff_device_hub/list_supported_devices":
-            return { ...pageInfo, items: [state.model] };
+          case "sonoff_device_hub/compare_extension_updates": return { compared: true, update_revision: 0 };
+
           case "sonoff_device_hub/get_catalog_device":
             if (state.delayDetail) await new Promise((resolve) => { state.resumeDetail = resolve; });
             return { ...state.model, blueprints: [], quirks: [], dashboard: [] };
@@ -2345,21 +2369,15 @@ test("panel labels follow the HA user language", async () => {
         language: uiLanguage,
         connection,
         callWS: async (message) => {
-          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true };
-          if (message.type === "sonoff_device_hub/get_status") return {
-            api_version: 1, app_version: "0.6.2", readiness: "ready",
-            capabilities: ["status", "catalog", "discovery", "diagnostics"],
-          };
-          if (message.type === "sonoff_device_hub/get_catalog_status") return {
-            freshness: "fresh", outcome: "updated", last_checked_at: "2026-01-01T00:00:00Z", generated_at: null, safe_error: null,
-          };
-          const items = message.type.endsWith("/list_devices") ? [1, 2].map(count => ({
+          if (message.type === "sonoff_device_hub/compare_extension_updates") return { compared: true, update_revision: 0 };
+
+          const items = message.type.endsWith("/get_overview") ? [1, 2].map(count => ({
             id: String(count), name: `Sensor ${count}`, model: "TEST-SENSOR", integration: "zha",
             discovery_token: String(count).repeat(64),
             state: "compatible", compatible_count: count, reasons: ["supported"],
             new_extensions: Array.from({ length: count }, (_, i) => ({ type: "blueprint", id: `sample-${i}` })),
           })) : [];
-          return { items, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
+          return { catalog: { freshness: "fresh", outcome: "updated", last_checked_at: "2026-01-01T00:00:00Z", generated_at: null, safe_error: null, }, update_revision: 0, items, next_cursor: null, inventory_revision: "fixture", catalog_revision: 1 };
         },
       };
     }, language);

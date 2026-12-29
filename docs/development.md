@@ -4,6 +4,12 @@ English · [简体中文](zh-CN/development.zh-CN.md)
 
 The Hub is the Home Assistant integration, management panel, device matching, catalog reader, and extension lifecycle. Device matching data, Blueprints, Quirk sources, and Dashboard cards live under `extensions/`. Verify changes in an isolated Home Assistant instance. [Contributing](../CONTRIBUTING.md)
 
+## Panel loading
+
+Each `get_overview` load scans and matches devices once for My Devices and Supported Devices, with up to 100 rows per page across both lists. Hub isolates each paged result by administrator and request. It keeps up to eight unfinished results and releases each after the last page or 30 seconds of inactivity. If catalog, inventory, update or read status changes invalidate a cursor, the panel retries once from the first page.
+
+The panel renders without waiting for `compare_extension_updates` to check local files. Each check batches Blueprint reads into one background job. A catalog switch or a change to the set of available updates triggers a list refresh. Returning from a detail also refreshes devices and user receipts.
+
 ## Local build
 
 Run these commands from the repository root. The frontend uses **Node.js 24** and npm. Local packaging uses Python. Python unit tests need an environment that can import Home Assistant and the ZHA dependencies. Browser tests use Playwright Chromium. [Frontend scripts](../frontend/package.json) · [Test index](../tests/README.md)

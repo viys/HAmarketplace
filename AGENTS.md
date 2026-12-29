@@ -87,7 +87,7 @@ Developer Local ZIP uses the same archive format as the bundled package.
 
 ## Panel
 
-Hub compares installed Blueprint, Quirk, and Dashboard versions when it loads the catalog, after it installs, updates, or removes one, each time its route is shown, and again when the device list is shown. Showing the route includes returning to it without a browser reload. That comparison reads the installed files against the catalog already in memory and does not fetch the catalog. A device page reads those files itself.
+Hub compares installed Blueprint, Quirk, and Dashboard versions when it loads the catalog, after it installs, updates, or removes one, each time its route is shown, and again when the device list is shown. Showing the route includes returning to it without a browser reload. That comparison reads the installed files against the catalog already in memory and does not fetch the catalog. A device page reads those files itself. The panel displays the device list first and refreshes update badges as needed after the background comparison. Refresh the lists if the catalog switches during comparison, even when available updates stay the same.
 
 Hub pages stay on `/sonoff-device-hub`. Use `?device=<HA device registry ID>`, `?view=supported`, `?model=<catalog entry ID>`, `?view=source` or `?view=cards`. Those keys are mutually exclusive. The title-bar arrow follows the page hierarchy, or the Hub page that opened Catalog source or Manage installed cards. Browser Back and Forward restore the visit order.
 

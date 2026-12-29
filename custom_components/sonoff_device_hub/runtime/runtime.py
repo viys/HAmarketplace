@@ -1,6 +1,7 @@
 """Entry-owned C1 state shared by the panel API and diagnostic providers."""
 
 import asyncio
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
@@ -51,6 +52,17 @@ async def _async_installed_filename_version(hass: HomeAssistant, extension_id: s
     )
 
 
+@dataclass(slots=True)
+class OverviewSnapshot:
+    """Hold only projected rows for a single unfinished administrator request."""
+
+    items: list[dict]
+    inventory: str
+    catalog: str | None
+    nonce: str
+    expiry: asyncio.TimerHandle | None = None
+
+
 class Runtime:
     """Own catalog, local inventory projections and sanitized diagnostics."""
 
@@ -74,6 +86,9 @@ class Runtime:
         self.quirks: QuirkLifecycle | None = None
         self.reviewed_quirks: dict[str, ReviewedQuirkBinding] = {}
         self.cursor_key = token_bytes(32)
+        self.overview_pages: dict[tuple[str, str], OverviewSnapshot] = {}
+        self.inventory_revision = 0
+        self.update_revision = 0
         self._extension_updates: set[tuple[str, str]] = set()
         self.discovery = ExtensionDiscovery(self.registry)
         self.notifications = ExtensionNotifications(self)
@@ -246,9 +261,11 @@ class Runtime:
         installed = set()
         failed = set()
         try:
-            for extension_id, item in catalog.get("blueprints", {}).items():
+            blueprints = catalog.get("blueprints", {})
+            statuses = await self.blueprints.async_statuses(list(blueprints))
+            for extension_id, item in blueprints.items():
                 # Status also reads native HA imports that are absent from the Hub journal.
-                status = await self.blueprints.async_status("", extension_id)
+                status = statuses[extension_id]
                 if status["imported"]:
                     installed.add(("blueprint", extension_id))
                 elif status["source_url"] and not status["recovery_required"]:
@@ -297,8 +314,20 @@ class Runtime:
             )
         return updates, installable, installed, failed
 
+    def clear_overview_pages(self) -> None:
+        """Drop unfinished overview snapshots and cancel their idle timers."""
+        snapshots = list(self.overview_pages.values())
+        self.overview_pages.clear()
+        for snapshot in snapshots:
+            if snapshot.expiry is not None:
+                snapshot.expiry.cancel()
+                snapshot.expiry = None
+
     async def async_catalog_changed(self) -> None:
         """Compare catalog bindings only on activation, separate from installed file checks."""
+        # A different source can change the lists without changing any update badges.
+        self.update_revision += 1
+        self.clear_overview_pages()
         await self.discovery.async_catalog_changed()
         await self.async_refresh_extension_updates()
 
@@ -312,13 +341,15 @@ class Runtime:
                     await self._async_extension_updates(current.data) if current else (set(), set(), set(), set())
                 )
                 if current is self.registry.catalog:
+                    if self._extension_updates != updates:
+                        self.update_revision += 1
                     self._extension_updates = updates
                     self.notifications.compare(current, updates, installable, installed, failed)
         except Exception:
             _LOGGER.exception("Extension update comparison failed")
 
     async def async_view(
-        self, *, include_updates: bool = False, unique_matches: bool = False,
+        self, *, include_updates: bool = False, unique_matches: bool = False, overview: bool = False,
     ) -> tuple[DiscoveryView, str | None]:
         """Read HA locally and compute matching from one captured catalog."""
         current = self.registry.catalog
@@ -327,9 +358,11 @@ class Runtime:
         updates = self._extension_updates if include_updates else None
         view = await self.hass.async_add_executor_job(
             lambda: build_view(
-                inventory, data, self.version, updates, unique_matches=unique_matches,
+                inventory, data, self.version, updates, unique_matches=unique_matches, overview=overview,
             ),
         )
+        if view.supported is not None and data:
+            _attach_images(view.supported, data, self.registry.source_key)
         now = monotonic()
         if not unique_matches and view.counts != self._last_counts and now - self._last_count_event >= 10:
             self._last_counts = view.counts
@@ -348,10 +381,7 @@ class Runtime:
             build_supported_devices, inventory, data, self._extension_updates,
         )
         if data:
-            images = {item["id"]: image_id(source, item["image"]) for item in data["devices"] if "image" in item}
-            for row in rows:
-                if row["id"] in images:
-                    row["image_id"] = images[row["id"]]
+            _attach_images(rows, data, source)
         return rows
 
     async def async_catalog_device(self, catalog_device_id: str) -> dict | None:
@@ -434,3 +464,12 @@ def active_runtime(hass: HomeAssistant) -> Runtime | None:
         if runtime := getattr(entry, "runtime_data", None):
             return runtime
     return None
+
+
+def _attach_images(rows: list[dict], data: dict, source: str) -> None:
+    """Use the existing catalog image identifiers for both list endpoints."""
+    # Keep identifiers scoped to the active package.
+    images = {item["id"]: image_id(source, item["image"]) for item in data["devices"] if "image" in item}
+    for row in rows:
+        if row["id"] in images:
+            row["image_id"] = images[row["id"]]

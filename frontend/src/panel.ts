@@ -3,10 +3,10 @@ import { html as staticHtml, literal } from "lit/static-html.js";
 
 import {
   call, errorCode, haBlueprintsPath, haDevicePath, isBlueprint, isBlueprintLifecycle, isBlueprintPlan, isBlueprintResult,
-  isCatalog, isCatalogDeviceDetail, isDashboardCards, isDevice, isHubStatus,
-  isCompared, isQuirkApproval, isQuirkPlan, isQuirkStatus, isSeen, isSupportedDevice, list, openHaBlueprintImport, openHaPath,
+  getOverview, isCatalogDeviceDetail, isDashboardCards,
+  isCompared, isQuirkApproval, isQuirkPlan, isQuirkStatus, isSeen, list, openHaBlueprintImport, openHaPath,
   type Blueprint, type BlueprintLifecycleStatus, type Catalog, type CatalogDeviceDetail, type Connection,
-  type DashboardCard, type Device, type HomeAssistant, type HubStatus, type NewExtension,
+  type DashboardCard, type Device, type HomeAssistant, type NewExtension,
   type QuirkAction, type QuirkStatus, type SupportedDevice,
 } from "./api";
 import {
@@ -69,7 +69,7 @@ class DeviceHubPanel extends LitElement {
     show: { state: true }, page: { state: true }, homeSegment: { state: true },
     deviceFilters: { state: true }, supportedQuery: { state: true }, catalogModelsOpen: { state: true },
     catalog: { state: true },
-    devices: { state: true }, supportedDevices: { state: true }, blueprints: { state: true },
+    devices: { state: true }, supportedDevices: { state: true }, checkingUpdates: { state: true },
     device: { state: true }, catalogDevice: { state: true }, catalogDetail: { state: true },
     deviceMatches: { state: true },
     blueprintStatuses: { state: true },
@@ -137,7 +137,7 @@ class DeviceHubPanel extends LitElement {
     .supported-owned, .variant-count, .update { font-weight: var(--ha-font-weight-medium, 500); }
     h3, .card b, .supported-product b, .preview-notice strong { font-size: var(--ha-font-size-l, 1rem); }
     h3 { margin: 1.35rem 0 0.55rem; }
-    .catalog-foot, .new-badge, .fixture, .supported-owned,
+    .new-badge, .fixture, .supported-owned,
     .variant-count, .detail-groups small { font-size: var(--ha-font-size-s, 0.75rem); }
     .device-filters, .variant-count { font-variant-numeric: tabular-nums; }
     /* Follow the HA app bar, including themes that color it. */
@@ -177,7 +177,7 @@ class DeviceHubPanel extends LitElement {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .muted, .summary, .catalog-foot, .fixture, .detail-groups h3 small { color: var(--hub-secondary); }
+    .muted, .summary, .fixture, .detail-groups h3 small { color: var(--hub-secondary); }
     header button:is(.menu-toggle, .sidebar-toggle, .back-button) {
       flex: none;
       width: 48px;
@@ -234,11 +234,6 @@ class DeviceHubPanel extends LitElement {
     ha-alert { display: block; overflow-wrap: anywhere; }
     ha-alert:not(:defined) { padding: 0.75rem; background: var(--hub-surface); }
     ha-alert[alert-type="error"]:not(:defined) { color: var(--error-color, var(--hub-ink)); }
-    .catalog-foot {
-      margin-top: 1.75rem;
-      padding-top: 0.85rem;
-      border-top: 1px solid var(--hub-edge);
-    }
     .notice { min-height: 1.6rem; margin-block: 0.35rem; }
     .catalog-source {
       display: grid;
@@ -678,7 +673,7 @@ class DeviceHubPanel extends LitElement {
   declare private catalog?: Catalog;
   declare private devices: Device[];
   declare private supportedDevices: SupportedDevice[];
-  declare private blueprints: Blueprint[];
+  declare private checkingUpdates: boolean;
   declare private device?: Device;
   declare private catalogDevice?: SupportedDevice;
   declare private catalogDetail?: CatalogDeviceDetail;
@@ -701,6 +696,7 @@ class DeviceHubPanel extends LitElement {
   private selection = 0;
   private badgeObserver?: IntersectionObserver;
   private newDetail?: { selection: number; submitted: Set<NewExtension> };
+  private listRequest = 0;
   private pendingSeen?: Promise<void>;
   // Session stack of Hub record ids. Remounts lose adjacency and fall back to replace.
   private recordStack: string[] = [];
@@ -725,7 +721,7 @@ class DeviceHubPanel extends LitElement {
     this.homeSegment = "devices";
     this.devices = [];
     this.supportedDevices = [];
-    this.blueprints = [];
+    this.checkingUpdates = false;
     this.deviceMatches = [];
     this.blueprintStatuses = {};
     this.menuOpen = false;
@@ -948,10 +944,12 @@ class DeviceHubPanel extends LitElement {
     if (this.show !== "ready") this.show = "loading";
     try {
       // Keep loading while the config entry is still starting.
-      let hub: HubStatus | undefined;
+      if (this.pendingSeen) await this.pendingSeen;
+      if (sequence !== this.sequence) return;
+      let overview: Awaited<ReturnType<typeof getOverview>> | undefined;
       for (let attempt = 0; attempt < ENTRY_WAIT_LIMIT; attempt += 1) {
         try {
-          hub = await call(hass, "get_status", isHubStatus);
+          overview = await getOverview(hass);
           break;
         } catch (error) {
           if (!entryStillStarting(error) || attempt + 1 === ENTRY_WAIT_LIMIT) throw error;
@@ -959,24 +957,12 @@ class DeviceHubPanel extends LitElement {
           if (sequence !== this.sequence || !this.connection?.connected) return;
         }
       }
-      if (hub === undefined || sequence !== this.sequence) return;
-      const catalog = await call(hass, "get_catalog_status", isCatalog);
-      // Startup can finish without a verified catalog. Keep Retry available.
-      if (catalog.freshness === "missing") throw new Error("missing catalog");
-      // Home Assistant can write a Blueprint while this panel is gone. Re-read
-      // installed files against the catalog already in memory before drawing.
-      await Promise.all([call(hass, "compare_extension_updates", isCompared), this.pendingSeen]);
-      if (sequence !== this.sequence) return;
-      const [devices, supportedDevices, blueprints] = await Promise.all([
-        list(hass, "list_devices", isDevice),
-        list(hass, "list_supported_devices", isSupportedDevice),
-        list(hass, "list_extensions", isBlueprint),
-      ]);
-      if (sequence !== this.sequence) return;
-      this.catalog = catalog;
-      this.devices = devices;
-      this.supportedDevices = supportedDevices;
-      this.blueprints = blueprints;
+      if (!overview || sequence !== this.sequence) return;
+      this.catalog = overview.catalog;
+      this.devices = overview.devices;
+      this.supportedDevices = overview.supported;
+      // Render immediately with the last comparison and refresh badges in the background.
+      void this.refreshList(overview.revision);
       // Reloading the same detail keeps the Quirk restart reminder until the user leaves.
       const keepRestart = this.quirkRestart &&
         (this.page === "detail" || this.page === "catalog");
@@ -1443,7 +1429,7 @@ class DeviceHubPanel extends LitElement {
 
   /** Return to the searchable list without clearing the current filter. */
   private async backToList() {
-    const selection = ++this.selection;
+    ++this.selection;
     this.page = "list";
     this.device = undefined;
     this.catalogDevice = undefined;
@@ -1457,21 +1443,29 @@ class DeviceHubPanel extends LitElement {
     }
     this.detailLoading = false;
     this.announcement = undefined;
-    // Detail reads installed files directly. The list badges do not, so compare first.
+    await this.refreshList();
+  }
+
+  /** Keep the first list usable while HA checks for edits outside Hub. */
+  private async refreshList(revision?: number) {
     const hass = this.hass;
     if (!hass || !this.connection?.connected) return;
+    const sequence = this.sequence;
+    const request = ++this.listRequest;
+    this.checkingUpdates = true;
     try {
-      await Promise.all([call(hass, "compare_extension_updates", isCompared), this.pendingSeen]);
-      if (selection !== this.selection) return;
-      const [devices, supported] = await Promise.all([
-        list(hass, "list_devices", isDevice),
-        list(hass, "list_supported_devices", isSupportedDevice),
-      ]);
-      if (selection !== this.selection) return;
-      this.devices = devices;
-      this.supportedDevices = supported;
+      const [comparison] = await Promise.all([call(hass, "compare_extension_updates", isCompared), this.pendingSeen]);
+      // Returning from detail also refreshes inventory and per-user NEW badges.
+      if (sequence !== this.sequence || request !== this.listRequest || comparison.update_revision === revision) return;
+      const overview = await getOverview(hass);
+      if (sequence !== this.sequence || request !== this.listRequest) return;
+      this.devices = overview.devices;
+      this.supportedDevices = overview.supported;
+      this.catalog = overview.catalog;
     } catch {
-      if (selection === this.selection) this.announcement = "error";
+      if (sequence === this.sequence && request === this.listRequest && this.page === "list") this.announcement = "error";
+    } finally {
+      if (request === this.listRequest) this.checkingUpdates = false;
     }
   }
 
@@ -1502,20 +1496,21 @@ class DeviceHubPanel extends LitElement {
     this.announcement = undefined;
     let incomplete = false;
     try {
-      const [matches] = await Promise.all([
-        list(this.hass, "list_extensions", isBlueprint, { device_id: device.id }),
+      // Only Blueprint lifecycle reads depend on the device match response.
+      const [, , quirks] = await Promise.all([
+        list(this.hass, "list_extensions", isBlueprint, { device_id: device.id }).then(async matches => {
+          if (selection !== this.selection) return;
+          this.deviceMatches = matches;
+          await this.loadBlueprintStatuses(matches);
+        }),
         this.loadDashboardCards(selection).catch(() => { incomplete = true; }),
+        device.integration === "zha"
+          ? call(this.hass, "get_quirk", isQuirkStatus, { device_id: device.id })
+            .catch(() => { incomplete = true; return { quirk: null }; })
+          : undefined,
       ]);
       if (selection !== this.selection) return;
-      this.deviceMatches = matches;
-      await this.loadBlueprintStatuses(matches);
-      if (selection !== this.selection) return;
-      if (device.integration === "zha") {
-        const quirks = await call(this.hass, "get_quirk", isQuirkStatus, { device_id: device.id })
-          .catch(() => { incomplete = true; return { quirk: null }; });
-        if (selection !== this.selection) return;
-        this.quirk = quirks.quirk ?? undefined;
-      }
+      this.quirk = quirks?.quirk ?? undefined;
       if (incomplete) this.announcement = "detailIncomplete";
       if (device.new_extensions?.length) this.newDetail = { selection, submitted: new Set() };
     } catch (error) {
@@ -1640,17 +1635,17 @@ class DeviceHubPanel extends LitElement {
         test_only: item.test_only,
         selection: { version: null, state: "available" as const },
       }));
-      await this.loadBlueprintStatuses(this.deviceMatches);
+      // All three extension types can now resolve independently.
+      const [, , quirks] = await Promise.all([
+        this.loadBlueprintStatuses(this.deviceMatches),
+        this.loadDashboardCards(selection).catch(() => { incomplete = true; }),
+        detail.quirks.length
+          ? call(this.hass, "get_quirk", isQuirkStatus, { extension_id: detail.quirks[0].id })
+            .catch(() => { incomplete = true; return { quirk: null }; })
+          : undefined,
+      ]);
       if (selection !== this.selection) return;
-      await this.loadDashboardCards(selection).catch(() => { incomplete = true; });
-      if (selection !== this.selection) return;
-      if (detail.quirks.length) {
-        const quirks = await call(this.hass, "get_quirk", isQuirkStatus, {
-          extension_id: detail.quirks[0].id,
-        }).catch(() => { incomplete = true; return { quirk: null }; });
-        if (selection !== this.selection) return;
-        this.quirk = quirks.quirk ?? undefined;
-      }
+      this.quirk = quirks?.quirk ?? undefined;
       if (incomplete) this.announcement = "detailIncomplete";
     } catch (error) {
       if (selection === this.selection) {
@@ -2176,7 +2171,7 @@ class DeviceHubPanel extends LitElement {
     const filtered = filters.query !== "" || filters.integration !== "all" || filters.status !== "all";
     const choices = [
       ["all", t.all, matches.length],
-      ["updates", t.updates, updates.length],
+      ["updates", t.updates, this.checkingUpdates ? "…" : updates.length],
       ["new", t.newFilter, added.length],
     ] as const;
     return staticHtml`
@@ -2254,7 +2249,7 @@ class DeviceHubPanel extends LitElement {
           </span>
           ${entryChevron}
         </button></li>`)}</ul>` : html`<p role="status">${!this.devices.length ? t.noDevices :
-          !matches.length ? t.noFilterMatches : filters.status === "new" ? t.noNew : t.noUpdates}</p>`}
+          !matches.length ? t.noFilterMatches : filters.status === "new" ? t.noNew : this.checkingUpdates ? t.loading : t.noUpdates}</p>`}
     `;
   }
 
@@ -2395,7 +2390,7 @@ class DeviceHubPanel extends LitElement {
       }}><main>
         <div class="notice" role=${issue && customElements.get("ha-alert") ? nothing : "status"}>
           ${issue ? html`<ha-alert alert-type=${warning ? "warning" : "error"}>${t[issue]}</ha-alert>`
-            : this.show !== "ready" ? t[this.show] : ""}
+            : this.show !== "ready" ? t[this.show] : this.checkingUpdates && this.page === "list" && this.homeSegment === "supported" ? t.updates + "…" : ""}
         </div>
         ${this.show === "error" ? staticHtml`<${action} appearance="outlined" @click=${this.load}><span>${t.retry}</span></${action}>` : null}
         ${this.show === "ready" && catalog ? html`
@@ -2403,8 +2398,6 @@ class DeviceHubPanel extends LitElement {
             ${this.renderDashboardCards() ?? html`<p>${t.noCards}</p>`}
           ` : this.page === "detail" || this.page === "catalog" ? this.renderDetail()
             : this.renderList()}
-          ${this.blueprints.some((item) => item.test_only) ? html`
-            <footer class="catalog-foot">${t.synthetic}</footer>` : null}
         ` : null}
       </main></div>
     `;

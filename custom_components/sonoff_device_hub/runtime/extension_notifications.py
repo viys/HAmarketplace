@@ -164,11 +164,17 @@ class ExtensionNotifications:
             device = dr.async_get(self.hass).async_get(device_id)
             if device and not any(domain in {"zha", "mqtt"} for domain, _ in device.identifiers):
                 return
-        if event.data["action"] == "update" and not {
-            "disabled_by", "model", "model_id", "manufacturer", "config_entries",
-            "identifiers", "connections", "entry_type",
-        }.intersection(event.data.get("changes", {})):
-            return
+        if event.data["action"] == "update":
+            changes = event.data.get("changes", {})
+            if not {
+                "disabled_by", "model", "model_id", "manufacturer", "config_entries",
+                "identifiers", "connections", "entry_type",
+            }.intersection(changes):
+                # A rename changes list order without affecting notifications.
+                if {"name", "name_by_user"}.intersection(changes):
+                    self.runtime.inventory_revision += 1
+                return
+        self.runtime.inventory_revision += 1
         # A continuous stream of joins must not postpone the first scan indefinitely.
         now = self.hass.loop.time()
         if self.timer:

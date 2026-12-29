@@ -4,6 +4,12 @@
 
 Hub 负责 Home Assistant 集成、管理面板、设备匹配、目录读取和扩展生命周期。设备匹配数据、蓝图、Quirk 来源和 Dashboard 卡片在 `extensions/`。在隔离的 Home Assistant 中验证。 [extensions 贡献指南](CONTRIBUTING.zh-CN.md)
 
+## 面板加载
+
+每次加载时，`get_overview` 只扫描和匹配一次设备，从同一份结果生成“我的设备”和“支持的设备”，两类合计每页最多 100 条。多页结果按管理员和加载请求隔离。Hub 最多保留 8 份未完成的结果，读完即释放，空闲 30 秒后过期。目录、设备匹配、更新或已读状态变化导致游标失效时，面板从第一页重试一次。
+
+面板无需等待 `compare_extension_updates` 完成本地文件检查即可显示列表。每次检查将蓝图读取合并到一个后台任务中。目录切换或可更新扩展集合变化时，面板重新读取列表。详情页返回列表时还会刷新设备和用户已读状态。
+
 ## 本地构建
 
 以下命令均从 Hub 仓库根目录执行。前端使用 **Node.js 24** 和 npm，本地打包使用 Python。Python 单元测试需要能导入 Home Assistant 及 ZHA 依赖的环境。浏览器测试使用 Playwright Chromium。 [前端脚本](../../frontend/package.json) · [测试入口](../../tests/README.md)

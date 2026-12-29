@@ -19,12 +19,6 @@ export interface HomeAssistant {
   fetchWithAuth(path: string, init?: RequestInit): Promise<Response>;
 }
 
-export interface HubStatus {
-  api_version: 1;
-  app_version: string;
-  readiness: "ready";
-  capabilities: string[];
-}
 export interface DashboardCard {
   id: string;
   title: string;
@@ -197,13 +191,6 @@ export function isDashboardCards(value: unknown): value is { items: DashboardCar
     typeof item.owned === "boolean" && typeof item.withdrawn === "boolean");
 }
 
-/** Keep untrusted or incomplete version contracts outside panel state. */
-export function isHubStatus(value: unknown): value is HubStatus {
-  return record(value) && value.api_version === 1 && value.readiness === "ready" &&
-    typeof value.app_version === "string" && strings(value.capabilities) &&
-    ["status", "catalog", "discovery", "diagnostics"].every((feature) => (value.capabilities as string[]).includes(feature));
-}
-
 // Same device ID format as the Hub WebSocket commands.
 const DEVICE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -242,8 +229,8 @@ export function isQuirkPlan(value: unknown): value is QuirkPlan {
 }
 
 /** Validate a local extension comparison that did not fetch the catalog. */
-export function isCompared(value: unknown): value is { compared: true } {
-  return record(value) && value.compared === true;
+export function isCompared(value: unknown): value is { compared: true; update_revision: number } {
+  return record(value) && value.compared === true && Number.isSafeInteger(value.update_revision);
 }
 
 /** A stale discovery snapshot is never treated as a successful acknowledgement. */
@@ -408,8 +395,9 @@ export async function call<T>(
 
 /** Get the complete cursor-bound list or restart once on concurrent edits. */
 export async function list<T>(
-  hass: HomeAssistant, command: "list_devices" | "list_extensions" | "list_supported_devices",
+  hass: HomeAssistant, command: "get_overview" | "list_extensions",
   isItem: (value: unknown) => value is T, filter: Record<string, unknown> = {},
+  onPage?: (page: Page<T>) => void,
 ): Promise<T[]> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const collected: T[] = [];
@@ -429,6 +417,7 @@ export async function list<T>(
         const revision = JSON.stringify([page.inventory_revision, page.catalog_revision]);
         if (binding !== undefined && binding !== revision) throw { code: "stale_cursor" };
         binding = revision;
+        onPage?.(page);
         next = page.next_cursor;
         if (next !== null) {
           if (!page.items.length || tokens.has(next) || tokens.size >= 100) throw new Error("format");
@@ -442,4 +431,20 @@ export async function list<T>(
     }
   }
   throw new Error("format");
+}
+
+/** Read both lists with their catalog and the version check used for their badges. */
+export async function getOverview(hass: HomeAssistant) {
+  let catalog: Catalog | undefined;
+  let revision = -1;
+  // Both projections share a signed cursor, including the update generation.
+  const rows = await list(hass, "get_overview",
+    (row): row is Device | SupportedDevice => isDevice(row) || isSupportedDevice(row), {}, page => {
+      if (!record(page) || !isCatalog(page.catalog) || page.catalog.freshness === "missing" ||
+          !Number.isSafeInteger(page.update_revision)) throw new Error("invalid overview");
+      catalog = page.catalog;
+      revision = Number(page.update_revision);
+    });
+  if (!catalog) throw new Error("missing catalog");
+  return { catalog, revision, devices: rows.filter(isDevice), supported: rows.filter(isSupportedDevice) };
 }
