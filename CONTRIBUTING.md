@@ -57,4 +57,7 @@ python -m tools.blueprints.run_coverage
 npm ci --prefix extensions/dashboard
 node tools/dashboard/run_coverage.mjs
 python -B -m unittest discover -s tools/catalog/tests
+python -B -m unittest discover -s tools/pr_bot/tests -t .
 ```
+
+GitHub pull requests also publish a downloadable Local ZIP when packaging is enabled. See the [development guide](docs/development.md#github-development-and-pull-requests).

@@ -109,9 +109,13 @@ Blueprint coverage, Dashboard coverage, and catalog tests run from the repositor
 
 ## GitHub development and pull requests
 
-Create a personal branch from GitHub `master` and open a pull request targeting `master`. Branch pushes and pull requests run GitHub Actions CI. The suite includes release safeguards, Hub Python tests, panel checks, Blueprint tests and coverage, Dashboard coverage, and Catalog tests. Tests must pass before merging.
+Create a personal branch from GitHub `master` and open a pull request targeting `master`. Forks use the same pull request path. Branch pushes and pull requests run GitHub Actions CI. The suite includes release safeguards, Hub Python tests, panel checks, Blueprint tests and coverage, Dashboard coverage, and Catalog tests. Tests must pass before merging.
 
 Coverage jobs compare against the pull request base SHA or the previous push tip. Without a baseline, they run with overall coverage only.
+
+After CI completes on a pull request, the PR bot updates one review comment with the Blueprint coverage report, the Dashboard coverage report, and a Local ZIP link when a package was built. The comment job runs from the default branch and does not execute pull request code. First-time fork contributors still need a maintainer to approve the workflow run.
+
+`PR_PACKAGE_ALL` in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) is `"true"` during the early rollout, so every pull request publishes a Local ZIP. Set it to `"false"` or comment the switch out later. With the switch off or absent, CI packages only when every changed path is under `extensions/`. The ZIP keeps the local package name with the UTC build time, such as `sonoff-extensions-local-20261218T073042Z.zip`. Download the ZIP from the bot comment or the `extensions-package` artifact. Enable Hub developer mode and upload it from Catalog source. Artifact download requires a signed-in GitHub account with read access.
 
 Before opening a pull request, test the exact source SHA in an isolated HA instance. Fill in the [pull request template](../.github/pull_request_template.md) with the test source, observations and SHA. Record a local test when no test URL exists. Do not include credentials. The reviewer must match the current source SHA to the evidence and the CI commit. Repeat testing and approval after changes or a rebase.
 
@@ -119,7 +123,7 @@ Maintainers should protect `master`, restrict direct pushes, disable force pushe
 
 ## CI and publication checks
 
-CI runs TypeScript, Oxlint, a panel build, Playwright Chromium, and the full Hub Python suite in a pinned Home Assistant image with networking disabled. The release safeguards, Blueprint tests and coverage, Dashboard coverage and Catalog tests also run.
+CI runs TypeScript, Oxlint, a panel build, Playwright Chromium, and the full Hub Python suite in a pinned Home Assistant image with networking disabled. The release safeguards, Blueprint tests and coverage, Dashboard coverage, and Catalog tests also run. Pull request CI uploads coverage reports and, when packaging is enabled for that diff, an extensions Local ZIP.
 
 For a manual Hub rebuild, select `master` in **Accept Hub package** and enter the full 40-character SHA of its current tip. The latest CI run for that SHA on master must have succeeded on a push or manual dispatch. Missing, pending, failed or unreadable results block the rebuild. Run **CI** on master first if needed.
 

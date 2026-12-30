@@ -15,6 +15,9 @@ concurrency:
 
 env:
   PYTHONDONTWRITEBYTECODE: "1"
+  # Early rollout: package every pull request, including mixed documentation changes.
+  # Set to "false" or comment this line out later to package only extensions-only diffs.
+  PR_PACKAGE_ALL: "true"
 
 jobs:
   release-safeguards:
@@ -119,6 +122,14 @@ jobs:
           else
             python -m tools.blueprints.run_coverage
           fi
+      - name: Upload blueprint coverage report
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blueprint-coverage
+          path: coverage-report/
+          if-no-files-found: warn
+          retention-days: 14
 
   dashboard:
     name: Dashboard coverage
@@ -147,6 +158,14 @@ jobs:
           else
             node tools/dashboard/run_coverage.mjs
           fi
+      - name: Upload dashboard coverage report
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-coverage
+          path: dashboard-coverage-report/
+          if-no-files-found: warn
+          retention-days: 14
 
   catalog:
     name: Catalog tests
@@ -163,3 +182,66 @@ jobs:
           cache-dependency-path: config/testing/requirements.txt
       - run: python -m pip install -r config/testing/requirements.txt
       - run: python -m unittest discover -s tools/catalog/tests -v
+      - run: python -B -m unittest discover -s tools/pr_bot/tests -t . -v
+
+  package-extensions:
+    name: Package extensions ZIP
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: config/testing/requirements.txt
+      - run: python -m pip install -r config/testing/requirements.txt
+      - name: Package a Local ZIP when the switch or diff allows it
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BASE_SHA"
+          fi
+          mkdir -p pr-artifacts
+          python -m tools.pr_bot.package_scope \
+            --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --output pr-artifacts/decision.json
+          python - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+          from tools.package.package_extensions import export
+
+          decision = json.loads(Path("pr-artifacts/decision.json").read_text(encoding="utf-8"))
+          report = {"packaged": False, "reason": decision["reason"], "head": os.environ["HEAD_SHA"]}
+          if decision["package"]:
+              try:
+                  built = export(Path("pr-artifacts/build"), [], mode="auto")
+                  target = Path("pr-artifacts") / built.name
+                  shutil.copyfile(built, target)
+                  digest = hashlib.sha256(target.read_bytes()).hexdigest()
+                  report.update(packaged=True, filename=target.name, sha256=digest)
+              except Exception as error:
+                  report.update(reason="failed", error=str(error))
+                  Path("pr-artifacts/package.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                  raise
+          Path("pr-artifacts/package.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Upload extensions package report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extensions-package
+          path: |
+            pr-artifacts/package.json
+            pr-artifacts/sonoff-extensions-local-*.zip
+          if-no-files-found: warn
+          retention-days: 14

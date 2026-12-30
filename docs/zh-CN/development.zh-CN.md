@@ -109,9 +109,13 @@ Hub 发版会随集成一起发布目录。
 
 ## GitHub 开发与拉取请求
 
-从 GitHub 最新的 `master` 创建个人分支，并向 `master` 提交拉取请求。分支推送和拉取请求都会运行 GitHub Actions CI。检查包括发布保护、Hub Python 测试、面板检查、蓝图测试与覆盖率、Dashboard 覆盖率和 Catalog 测试。测试通过后才可合并。
+从 GitHub 最新的 `master` 创建个人分支，并向 `master` 提交拉取请求。Fork 仓库使用同一条拉取请求路径。分支推送和拉取请求都会运行 GitHub Actions CI。检查包括发布保护、Hub Python 测试、面板检查、蓝图测试与覆盖率、Dashboard 覆盖率和 Catalog 测试。测试通过后才可合并。
 
 覆盖率任务与拉取请求的基准提交或推送前的提交比较。无法确定基准时，只检查整体覆盖率。
+
+拉取请求的 CI 完成后，PR 机器人会更新一条评审评论，贴出蓝图覆盖率报告、Dashboard 覆盖率报告，以及在已打包时给出 Local ZIP 链接。评论任务从默认分支运行，不执行拉取请求中的代码。首次从 fork 贡献的作者仍需维护者批准工作流运行。
+
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) 中的 `PR_PACKAGE_ALL` 在前期为 `"true"`，因此每个拉取请求都会发布 Local ZIP。后期把它改成 `"false"`，或注释掉该开关。开关关闭或未设置时，仅当每一个变更路径都位于 `extensions/` 下时才打包。ZIP 沿用本地打包文件名，并带上 UTC 构建时间，例如 `sonoff-extensions-local-20261218T073042Z.zip`。从机器人评论或 `extensions-package` 产物下载 ZIP。启用 Hub 开发者模式后，从目录来源上传。下载产物需要已登录且具备仓库读取权限的 GitHub 账号。
 
 提交拉取请求前，在隔离的 HA 环境验证源分支当前 SHA。在[拉取请求模板](../../.github/pull_request_template.md)中填写测试来源、结果和 SHA。没有测试地址时记录本地验证方式，不填写凭据。负责人核对源分支最新 SHA、验收记录和 CI 记录的提交。追加提交或变基后重新测试并审批。
 
@@ -119,7 +123,7 @@ Hub 发版会随集成一起发布目录。
 
 ## CI 与发布检查
 
-CI 执行 TypeScript 类型检查、Oxlint、面板构建和 Playwright Chromium 测试，并在固定版本的断网 Home Assistant 镜像中运行完整 Hub Python 测试。发布保护、蓝图测试与覆盖率、Dashboard 覆盖率和 Catalog 测试也会执行。
+CI 执行 TypeScript 类型检查、Oxlint、面板构建和 Playwright Chromium 测试，并在固定版本的断网 Home Assistant 镜像中运行完整 Hub Python 测试。发布保护、蓝图测试与覆盖率、Dashboard 覆盖率和 Catalog 测试也会执行。拉取请求 CI 会上传覆盖率报告，并在该 diff 允许打包时上传 extensions Local ZIP。
 
 手动重建 Hub 时，在 **Accept Hub package** 中选择 `master`，输入当前分支顶端的完整 40 位 SHA。该提交在 master 上最新一次由推送或手动触发的 CI 必须成功。缺少记录、检查未完成、检查失败或查询失败都会阻止重建。必要时先在 master 上运行 **CI**。
 

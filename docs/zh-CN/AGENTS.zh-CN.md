@@ -155,6 +155,7 @@ python -m tools.blueprints.run_coverage
 npm ci --prefix extensions/dashboard
 node tools/dashboard/run_coverage.mjs
 python -B -m unittest discover -s tests
+python -B -m unittest discover -s tools/pr_bot/tests -t .
 npm --prefix frontend test
 ```
 
@@ -162,4 +163,4 @@ Hub 的 Python 测试需要能导入 Home Assistant 和 ZHA 的环境。浏览�
 
 仅 Hub 使用发布标签。`vX.Y.Z` 必须指向当前 master 顶端，用于发布该提交已构建的安装包。该安装包包含随包目录。工作流还没运行时，执行上面的本地检查。
 
-CI 同时运行隔离 HA 镜像中的完整 Hub Python 测试及面板类型、规范和 Chromium 检查。手动验收要求当前 master 顶端提交的最新 CI 成功。Hub 发布使用独立队列。详见[发布检查](development.zh-CN.md#ci-与发布检查)。
+CI 同时运行隔离 HA 镜像中的完整 Hub Python 测试、面板类型、规范和 Chromium 检查，以及 PR 机器人评论。手动验收要求当前 master 顶端提交的最新 CI 成功。Hub 发布使用独立队列。详见[发布检查](development.zh-CN.md#ci-与发布检查)。

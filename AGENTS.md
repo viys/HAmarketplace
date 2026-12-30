@@ -155,6 +155,7 @@ python -m tools.blueprints.run_coverage
 npm ci --prefix extensions/dashboard
 node tools/dashboard/run_coverage.mjs
 python -B -m unittest discover -s tests
+python -B -m unittest discover -s tools/pr_bot/tests -t .
 npm --prefix frontend test
 ```
 
@@ -162,4 +163,4 @@ Hub Python tests need an environment that can import Home Assistant and ZHA. Bro
 
 Only Hub uses a release tag. `vX.Y.Z` must point at the current master tip and publishes the package already built for that commit. That package includes the bundled extensions catalog. Run the local checks above when CI has not run.
 
-CI also runs the Hub Python suite in an isolated HA image and the panel type, lint and Chromium checks. Manual acceptance requires the latest successful master CI result for the current tip. Hub releases use their own queue. See [publication checks](docs/development.md#ci-and-publication-checks).
+CI also runs the Hub Python suite in an isolated HA image, the panel type, lint and Chromium checks, and the PR bot comment. Manual acceptance requires the latest successful master CI result for the current tip. Hub releases use their own queue. See [publication checks](docs/development.md#ci-and-publication-checks).

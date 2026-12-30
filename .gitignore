@@ -238,6 +238,7 @@ __pycache__/
 
 /coverage-report/
 /dashboard-coverage-report/
+/pr-artifacts/
 /extensions/dashboard/node_modules/
 /extensions/dashboard/coverage/
 

@@ -1,3 +1,5 @@
+The PR bot comment posts the Blueprint and Dashboard coverage reports, and a Local ZIP link when a package is built. 机器人评论会贴出蓝图和 Dashboard 覆盖率报告，以及在已打包时给出 Local ZIP 链接。
+
 ## Change / 变更内容
 
 - Scope and reason / 范围与原因

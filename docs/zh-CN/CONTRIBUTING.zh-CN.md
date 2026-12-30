@@ -55,4 +55,7 @@ python -m tools.blueprints.run_coverage
 npm ci --prefix extensions/dashboard
 node tools/dashboard/run_coverage.mjs
 python -B -m unittest discover -s tools/catalog/tests
+python -B -m unittest discover -s tools/pr_bot/tests -t .
 ```
+
+GitHub 拉取请求在允许打包时还会发布可下载的 Local ZIP。参见[开发指南](development.zh-CN.md#github-开发与拉取请求)。
